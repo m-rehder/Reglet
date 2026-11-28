@@ -135,6 +135,33 @@ try
         Console.WriteLine("note: symbolic links cannot be created here; the dangling link check is skipped.");
     }
 
+    // Audit 2026-11-28: a link whose target runs through another link out of the root is refused too, for reading,
+    // writing and a dangling target; a link loop is an error, not a hang.
+    try
+    {
+        Directory.CreateDirectory(Path.Combine(root.FullName, "folder"));
+        Directory.CreateSymbolicLink(Path.Combine(root.FullName, "folder", "out"), Path.Combine("..", "..", outside.Name));
+        File.CreateSymbolicLink(Path.Combine(root.FullName, "chain.docx"), Path.Combine("folder", "out", "secret.docx"));
+        File.CreateSymbolicLink(Path.Combine(root.FullName, "chain-new.docx"), Path.Combine("folder", "out", "chained.docx"));
+        File.CreateSymbolicLink(Path.Combine(root.FullName, "loop-a.docx"), Path.Combine(root.FullName, "loop-b.docx"));
+        File.CreateSymbolicLink(Path.Combine(root.FullName, "loop-b.docx"), Path.Combine(root.FullName, "loop-a.docx"));
+        Throws(() => tools.ReadDocument("chain.docx"), "outside", "A link chain out of the root is refused for reading.");
+        Throws(() => tools.CreateDocumentAsync("chain-new.docx", "x", overwrite: true).GetAwaiter().GetResult(), "outside", "A link chain out of the root is refused for writing.");
+        Check(!File.Exists(Path.Combine(outside.FullName, "chained.docx")), "Nothing was written outside the root through a link chain.");
+        Throws(() => tools.CreateDocumentAsync("loop-a.docx", "x", overwrite: true).GetAwaiter().GetResult(), "symbolic links", "A link loop is refused.");
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        Console.WriteLine("note: symbolic links cannot be created here; the link chain checks are skipped.");
+    }
+
+    // The check compares the spelling on disk: on a case-insensitive volume a differently written root is still inside.
+    var upper = Path.Combine(root.Parent!.FullName, root.Name.ToUpperInvariant(), "report.docx");
+    if (File.Exists(upper))
+    {
+        Check(tools.ReadDocument(upper).Length > 0, "A differently written path to the root is inside on a case-insensitive volume.");
+    }
+
     foreach (var (value, number) in new[] { ("01234", false), ("+4930123", false), ("-012", false), ("0", true), ("0.5", true), ("-0.5", true), ("1e3", true), (" 5 ", true), ("12,5", false), ("NaN", false) })
     {
         Check(DocumentTools.IsNumber(value, out _) == number, $"'{value}' is {(number ? "a number" : "text")}.");

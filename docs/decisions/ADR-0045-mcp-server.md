@@ -26,7 +26,9 @@ backend for such a server. The library itself must stay free of dependencies.
   and `extract_pdf_pages`. Reading tools are marked read-only.
 - **Files only inside roots**: `--root` (repeatable) or the working directory. Every path is made absolute against the
   first root and must lie inside a root after following symbolic links of the file and its folders; `..` and links do
-  not lead out, a link whose target does not exist yet included. Writing needs an existing folder, and an existing file
+  not lead out, a link whose target does not exist yet included. A link target is resolved again as a whole, so a chain
+  of links (`a → sub/x`, `sub → ../outside`) is followed to its end, and existing parts are compared in their spelling
+  on disk, so a neighbour `reports` of the root `Reports` stays outside on a case-sensitive volume. Writing needs an existing folder, and an existing file
   is replaced only with `overwrite: true`; every file is written to a temporary file beside it and moved into place
   only when the write succeeded, so a failed write neither leaves half a file nor destroys the one it was to replace.
 - **No silent data change in workbooks**: a cell becomes a number only when it is a plain number; values with leading
@@ -45,6 +47,6 @@ backend for such a server. The library itself must stay free of dependencies.
 
 - A tenth package with a different dependency policy; it is versioned and released with the library.
 - Tested by `tests/Reglet.Mcp.Tests`: the tools in-process, the path policy (relative and absolute escapes, folder and
-  file links, overwrite) and one session over stdio (initialize, tools/list, tools/call, a refused path).
+  file links, link chains and loops, overwrite) and one session over stdio (initialize, tools/list, tools/call, a refused path).
 - HTTP transport, MCP resources and prompts, and roots negotiated with the client are not offered; they can follow when
   a client needs them.

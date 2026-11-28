@@ -91,35 +91,91 @@ public sealed class PathPolicy
         return real;
     }
 
-    /// <summary>The final target of a path whose parts may be symbolic links (missing parts stay as they are).</summary>
-    private static string Real(string path)
+    /// <summary>
+    /// The real path: every part followed through links, one part at a time, and the target of a link resolved again as a
+    /// whole, so a link inside it is followed too (a dangling link included: writing to it would create the target).
+    /// An existing part takes its spelling on disk, so the check also holds on a case-sensitive volume.
+    /// </summary>
+    private static string Real(string path) => Real(path, 0);
+
+    private static string Real(string path, int hops)
     {
         var parent = Path.GetDirectoryName(path);
-        var resolvedParent = parent is null ? null : Real(parent);
-        var current = resolvedParent is null ? path : Path.Combine(resolvedParent, Path.GetFileName(path));
-        try
+        if (parent is null)
         {
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (info.LinkTarget is not null)
-            {
-                // The final target, also when it does not exist (then the chain ends at the missing path).
-                var target = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? Path.GetFullPath(info.LinkTarget, Path.GetDirectoryName(current) ?? current);
-                return Path.GetFullPath(target);
-            }
-        }
-        catch (IOException)
-        {
-            // A link that cannot be resolved is checked as written.
+            return path;
         }
 
-        return current;
+        var folder = Real(parent, hops);
+        var name = Path.GetFileName(path);
+        if (name.Length == 0 || name == ".")
+        {
+            return folder;
+        }
+
+        if (name == "..")
+        {
+            return Path.GetDirectoryName(folder) ?? folder;
+        }
+
+        var current = Path.Combine(folder, NameOnDisk(folder, name));
+        string? target;
+        try
+        {
+            target = (Directory.Exists(current) ? new DirectoryInfo(current) : (FileSystemInfo)new FileInfo(current)).LinkTarget;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new ModelContextProtocol.McpException($"'{path}' cannot be resolved: {exception.Message}");
+        }
+
+        if (target is null)
+        {
+            return current;
+        }
+
+        if (hops >= 40)
+        {
+            throw new ModelContextProtocol.McpException($"'{path}' has too many levels of symbolic links.");
+        }
+
+        return Real(Path.Combine(folder, target), hops + 1);
+    }
+
+    /// <summary>The spelling of an entry on disk: on a case-insensitive volume <c>reports</c> opens <c>Reports</c>.</summary>
+    private static string NameOnDisk(string folder, string name)
+    {
+        try
+        {
+            string? other = null;
+            foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos(name, new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0 }))
+            {
+                if (entry.Name == name)
+                {
+                    return name;
+                }
+
+                if (string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    other ??= entry.Name;
+                }
+            }
+
+            // Only where the given spelling opens the other entry is it the same entry.
+            return other is not null && Path.Exists(Path.Combine(folder, name)) ? other : name;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return name;
+        }
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(path);
 
     private static bool IsInside(string path, string root)
     {
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        // Existing parts carry their spelling on disk (Real), so only Windows, whose paths ignore case anyway, compares without it.
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
     }
 }
