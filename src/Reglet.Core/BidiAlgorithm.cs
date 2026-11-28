@@ -600,7 +600,8 @@ internal static class BidiAlgorithm
         var pairs = new List<(int Open, int Close)>();
         for (var i = 0; i < work.Length; i++)
         {
-            if (!BidiData.TryGetBracket(codePoints[sequence[i]], out var paired, out var isOpen))
+            // BD14/BD15: only a bracket whose current type is ON counts (an override LRO/RLO turns it into L/R).
+            if (!BidiData.TryGetBracket(codePoints[sequence[i]], out var paired, out var isOpen) || work[i] != BidiClass.ON)
             {
                 continue;
             }

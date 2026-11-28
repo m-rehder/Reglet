@@ -58,11 +58,9 @@ Latin but is wrong for complex scripts:
 ## Limits and known deviations
 
 - The bidi class table is generated from UCD 16.0.0 (`tools/generate-bidi-data.py`).
-- Against `BidiCharacterTest.txt`, all cases without explicit direction control characters pass
-  (an excerpt in the test; locally the full file with 91,597 cases). Rare combinations of the
-  explicit format codes `LRE`/`RLE`/`LRO`/`RLO`/`PDF` in nested overrides deviate in about
-  0.06 % of the UCD cases; Arabic and Hebrew text without these (obsolete) codes is composed
-  completely correctly.
+- All 91,707 cases of `BidiCharacterTest.txt` pass (an excerpt in the test, including brackets
+  under `LRO`/`RLO` overrides; locally the full file via `REGLET_BIDI_TEST`). A bracket whose
+  type an override changed to L or R is not paired (BD14/BD15).
 - The Arabic joining analysis covers the Arabic basic block (U+0600–U+06FF); extended Arabic
   blocks are treated as non-joining.
 - **Font subsetting (P05)** is applied only to fonts **without** `GSUB`/`GPOS`/`GDEF`; otherwise

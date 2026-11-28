@@ -335,9 +335,8 @@ from UCD 18.0.0 (`tools/generate-bidi-data.py`); mirrored characters such as `(`
 their mirror glyph in right-to-left runs (L4). Each word is shaped with the levels of its whole line, so
 neutral characters at word edges (a final period) follow the line context.
 Characters removed by X9 (ZWJ, ZWNJ, …) keep the level of their neighbour, so they never split a
-right-to-left word. Against the complete `BidiCharacterTest.txt`, 91 691 of 91 707 cases pass
-(`BidiTest.txt`: 99.8 %); the deviations are rare combinations of the explicit format codes
-`LRE`/`RLE`/`LRO`/`RLO`/`PDF` with brackets or nested isolates. The words of a line are placed in
+right-to-left word. All 91 707 cases of the complete `BidiCharacterTest.txt` pass
+(`BidiTest.txt`: 99.8 %); a bracket forced to L or R by `LRO`/`RLO` does not pair (BD14/BD15). The words of a line are placed in
 visual order (also between tab stops); the base direction is the paragraph direction
 (`RightToLeft`). Fonts without GSUB/GPOS/GDEF still get the bidi order, only without ligatures
 and kerning. Indents of a right-to-left paragraph count from the start edge in all three
