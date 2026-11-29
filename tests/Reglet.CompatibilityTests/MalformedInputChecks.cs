@@ -847,15 +847,30 @@ internal static class MalformedInputChecks
             "ODT: the decryption is bounded.");
     }
 
+    private static PortableDocument BandDocument(int pages)
+    {
+        var header = new HeaderFooter(new Paragraph(new TextRun("HEAD " + string.Concat(Enumerable.Repeat("ab ", 10_000)))));
+        return new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, pages)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = header });
+    }
+
+    private static TimeSpan Time(PortableDocument document)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Write(document, DocumentFormat.Pdf);
+        return watch.Elapsed;
+    }
+
     private static void RepeatedBandIsLaidOutOnce()
     {
         // A header was laid out again on every page and in every layout pass: 10,000 words on 400 pages took 7 s.
-        var header = new HeaderFooter(new Paragraph(new TextRun("HEAD " + string.Concat(Enumerable.Repeat("ab ", 10_000)))));
-        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 400)
-            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = header });
+        // Measured against one page with the same header, since a fixed limit failed on slower CI machines (4.99 s on
+        // a Raspberry Pi): laid out once, 400 pages cost 20 to 40 times one page (the header is drawn on each page);
+        // laid out per page, over 400 times.
+        var onePage = Enumerable.Range(0, 3).Select(_ => Time(BandDocument(1))).Min();
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var pdf = Write(document, DocumentFormat.Pdf);
-        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a repeated header is laid out once ({watch.Elapsed}).");
+        var pdf = Write(BandDocument(400), DocumentFormat.Pdf);
+        Require(watch.Elapsed < onePage * 200, $"PDF: a repeated header is laid out once ({watch.Elapsed} for 400 pages, {onePage} for one).");
         var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
         Require(pages.Count >= 400 && pages.All(page => page.Contains("HEAD", StringComparison.Ordinal)), $"PDF: every one of the {pages.Count} pages has the header.");
     }
