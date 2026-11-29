@@ -16,6 +16,7 @@ internal static class OdtSignatureChecks
             RoundTripsSignature();
             DetectsTampering();
             SignsEncryptedPackage();
+            SignsReadDocumentWithDeeplyNestedPart();
             Console.WriteLine("ODT signatures (OF-E05): all checks passed.");
             return 0;
         }
@@ -92,6 +93,49 @@ internal static class OdtSignatureChecks
         Require(Text(read.Document).Contains("Signed content", StringComparison.Ordinal),
             "The encrypted signed ODT is readable with its password.");
     }
+
+    /// <summary>
+    /// A read document keeps its foreign parts, and signing parses them: a part nested 100,000 deep overflowed the
+    /// stack in the recursive canonicalizer, which ends a .NET process. It is now signed raw; a part at the depth limit
+    /// is still canonicalized.
+    /// </summary>
+    private static void SignsReadDocumentWithDeeplyNestedPart()
+    {
+        using var certificate = Certificate();
+        var plain = Write(Document(), new OdtWriteOptions());
+        using var output = new MemoryStream();
+        using (var source = new ZipArchive(new MemoryStream(plain), ZipArchiveMode.Read))
+        using (var target = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var entry in source.Entries)
+            {
+                AddEntry(target, entry.FullName, Read(entry));
+            }
+
+            AddEntry(target, "deep.xml", Encoding.UTF8.GetBytes(Nested(100_000)));
+            AddEntry(target, "edge.xml", Encoding.UTF8.GetBytes(Nested(ReaderGuardDepth + 1)));
+        }
+
+        var read = new OdtDocumentReader().Read(new MemoryStream(output.ToArray())).Document;
+        var signed = Write(read, new OdtWriteOptions { Signature = new OdtSignatureOptions(certificate) });
+        var signature = OdtSignatureReader.Read(signed).Single();
+        Require(signature.IsValid, "The signature over the deep part is valid: " + string.Join(" | ", signature.Problems));
+        Require(signature.SignedParts.Contains("deep.xml", StringComparer.Ordinal)
+            && signature.SignedParts.Contains("edge.xml", StringComparer.Ordinal),
+            "Both foreign parts are covered: " + string.Join(", ", signature.SignedParts));
+
+        static string Nested(int levels) => string.Concat(Enumerable.Repeat("<a>", levels)) + string.Concat(Enumerable.Repeat("</a>", levels));
+
+        static void AddEntry(ZipArchive zip, string name, byte[] data)
+        {
+            var entry = zip.CreateEntry(name, name == "mimetype" ? CompressionLevel.NoCompression : CompressionLevel.Optimal);
+            using var stream = entry.Open();
+            stream.Write(data);
+        }
+    }
+
+    /// <summary>The root has depth 0, so this many levels reach exactly ReaderGuard.MaxXmlDepth.</summary>
+    private const int ReaderGuardDepth = 1024;
 
     private static X509Certificate2 Certificate()
     {

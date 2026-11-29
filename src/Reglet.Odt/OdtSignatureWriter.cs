@@ -40,7 +40,7 @@ internal static class OdtSignatureWriter
         var encrypted = EncryptedParts(entries);
         var existingSignature = entries.FirstOrDefault(entry => entry.Name == SignaturePartName);
         var signatures = existingSignature is null ? new XElement(Dsig + "document-signatures", new XAttribute(Dsig + "version", "1.2"))
-            : XDocument.Parse(Encoding.UTF8.GetString(existingSignature.Data)).Root
+            : ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(existingSignature.Data)).Root
                 ?? throw new DocumentValidationException("The ODF signature part has no root element.");
 
         var references = new List<XElement>();
@@ -169,7 +169,7 @@ internal static class OdtSignatureWriter
 
         try
         {
-            var document = XDocument.Parse(Encoding.UTF8.GetString(manifest.Data));
+            var document = ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(manifest.Data));
             foreach (var entry in document.Descendants(Manifest + "file-entry"))
             {
                 if ((string?)entry.Attribute(Manifest + "full-path") is { } name
@@ -191,7 +191,7 @@ internal static class OdtSignatureWriter
     {
         try
         {
-            var root = XDocument.Parse(Encoding.UTF8.GetString(data)).Root;
+            var root = ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(data)).Root;
             canonical = root is null ? null : XmlCanonicalizer.Canonicalize(root);
             return canonical is not null;
         }

@@ -94,6 +94,21 @@ internal static class ReaderGuard
         return XDocument.Load(LimitXmlDepth(reader));
     }
 
+    /// <summary>
+    /// Parses a foreign XML text like <see cref="XDocument.Parse(string)"/> (insignificant whitespace dropped), but
+    /// without DTD processing and within the depth limit. The signature writers parse the parts of a read package
+    /// with it: the canonicalizer walks them recursively, and a stack overflow ends a .NET process.
+    /// </summary>
+    public static XDocument ParseXmlIgnoringWhitespace(string xml)
+    {
+        using var text = new StringReader(xml);
+        using var reader = XmlReader.Create(text, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreWhitespace = true,
+        });
+        return XDocument.Load(LimitXmlDepth(reader));
+    }
+
     /// <summary>Opens a ZIP entry such that at most <see cref="MaxDecodedBytes"/> are read.</summary>
     public static Stream OpenBounded(ZipArchiveEntry entry)
     {

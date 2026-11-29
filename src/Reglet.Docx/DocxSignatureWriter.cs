@@ -285,7 +285,7 @@ internal static class DocxSignatureWriter
     private static byte[] ContentTypes(byte[] data, string signaturePartName)
     {
         XNamespace contentTypes = OpcNamespaces.ContentTypes;
-        var document = XDocument.Parse(Encoding.UTF8.GetString(data));
+        var document = ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(data));
         var root = document.Root ?? throw new DocumentValidationException("The package has no content types part.");
 
         var existing = root.Elements(contentTypes + "Override")
@@ -311,7 +311,7 @@ internal static class DocxSignatureWriter
     private static byte[] RootRelationships(byte[] data)
     {
         XNamespace relationships = OpcNamespaces.Relationships;
-        var document = XDocument.Parse(Encoding.UTF8.GetString(data));
+        var document = ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(data));
         var root = document.Root ?? throw new DocumentValidationException("The package has no relationships part.");
         if (!root.Elements(relationships + "Relationship")
             .Any(element => (string?)element.Attribute("Type") == OriginRelationship))
@@ -338,7 +338,7 @@ internal static class DocxSignatureWriter
         }
         else
         {
-            document = XDocument.Parse(Encoding.UTF8.GetString(data));
+            document = ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(data));
         }
 
         var root = document.Root ?? throw new DocumentValidationException("The signature origin has no relationships part.");
