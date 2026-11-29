@@ -1,5 +1,23 @@
 # Reglet – Release notes
 
+## 1.7.18
+
+### Security
+
+- Signing a document that was read from a file parsed its parts without a depth limit, and the canonicalizer walks
+  them recursively: an ODT or DOCX with a part nested 100,000 levels deep overflowed the stack, which ends a .NET
+  process. The signature writers now parse foreign parts without DTD and within `MaxXmlDepth` (1,024 levels); a part
+  beyond the limit is signed as it is.
+- MCP server: a chain of symbolic links (`a → sub/x`, `sub → ../outside`) could reach files outside the allowed roots,
+  and on case-sensitive file systems a differently spelled root was accepted. The path policy now follows link chains
+  to their end (at most 40 links, also for loops) and compares paths with their spelling on disk; ignoring case is
+  left to Windows.
+
+### Bidi
+
+- A bracket forced to L or R by LRO/RLO is no longer paired (BD14/BD15); all 91,707 cases of the Unicode
+  BidiCharacterTest pass.
+
 ## 1.7.17
 
 ### PDF
