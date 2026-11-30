@@ -47,8 +47,13 @@ public sealed class FontCollection
     /// <summary>Number of styles across all families.</summary>
     public int Count => _families.Values.Sum(faces => faces.Count);
 
-    /// <summary>Loads all <c>.ttf</c> files and every font of the <c>.ttc</c> collections of a directory (non-recursive) under their family name.</summary>
-    /// <exception cref="FontException">A file is corrupted, or two files use the same style.</exception>
+    /// <summary>
+    /// Loads all <c>.ttf</c> files and every font of the <c>.ttc</c> collections of a directory (non-recursive) under
+    /// their family name. When several fonts claim the same family and style (Light, Condensed and Regular of one
+    /// family are all "normal"), one is chosen as described at <see cref="FromSystem"/>.
+    /// </summary>
+    /// <exception cref="FontException">A file is corrupted.</exception>
+    /// <exception cref="UnsupportedFeatureException">A font has outlines Reglet does not read (CFF).</exception>
     public static FontCollection FromDirectory(string directory)
     {
         ArgumentException.ThrowIfNullOrEmpty(directory);
@@ -63,29 +68,21 @@ public sealed class FontCollection
             throw new FontException("The font directory could not be read.", exception);
         }
 
-        var collection = Empty;
-        foreach (var file in files)
-        {
-            foreach (var face in FontFace.LoadCollectionFile(file))
-            {
-                collection = collection.Add(face);
-            }
-        }
-
-        return collection;
+        return Choose(files.SelectMany(FontFace.LoadCollectionFile));
     }
 
     /// <summary>
     /// Loads the installed TrueType fonts from the standard font directories of the platform.
-    /// Files that are not TrueType outlines, are corrupted or repeat an existing family/style are
-    /// skipped; directories that cannot be read are ignored.
+    /// Files that are not TrueType outlines or are corrupted are skipped; directories that cannot be read are ignored.
+    /// When several fonts claim the same family and style, the one whose weight is closest to 400 (700 for bold) wins,
+    /// then the one with a plain style name (Regular, Bold, Italic, …), then the first in file order.
     /// </summary>
     public static FontCollection FromSystem() => FromDirectories(SystemFontDirectories());
 
     internal static FontCollection FromDirectories(IEnumerable<string> directories)
     {
         ArgumentNullException.ThrowIfNull(directories);
-        var collection = Empty;
+        var faces = new List<FontFace>();
         foreach (var directory in directories
                      .Where(path => !string.IsNullOrWhiteSpace(path))
                      .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -117,15 +114,44 @@ public sealed class FontCollection
                 {
                     try
                     {
-                        collection = collection.Add(FontFace.Load(member));
+                        faces.Add(FontFace.Load(member));
                     }
                     catch (Exception exception) when (exception is FontException or UnsupportedFeatureException or DocumentValidationException)
                     {
-                        // A system directory may contain CFF outlines, broken files or a second file for an already
-                        // loaded family/style: that font is skipped, the others stay.
+                        // A system directory may contain CFF outlines or broken files: that font is skipped, the others stay.
                     }
                 }
             }
+        }
+
+        return Choose(faces);
+    }
+
+    private static readonly HashSet<string> PlainStyles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Regular", "Normal", "Plain", "Roman", "Book", "Bold", "Italic", "Oblique", "Bold Italic", "Bold Oblique",
+    };
+
+    /// <summary>
+    /// One font per family and style from fonts in file order: the weight closest to 400 (700 for bold), then a plain
+    /// style name, then the first. A family's Light, Condensed and Regular all claim "normal"; the first was taken
+    /// before, so Chalkboard SE came out as Light.
+    /// </summary>
+    private static FontCollection Choose(IEnumerable<FontFace> faces)
+    {
+        var chosen = faces
+            .Select((face, order) => (Face: face, Order: order))
+            .GroupBy(entry => (Family: entry.Face.FamilyName.ToUpperInvariant(), entry.Face.IsBold, entry.Face.IsItalic))
+            .Select(group => group
+                .OrderBy(entry => Math.Abs(entry.Face.Weight - (entry.Face.IsBold ? 700 : 400)))
+                .ThenBy(entry => PlainStyles.Contains(entry.Face.StyleName.Trim()) ? 0 : 1)
+                .ThenBy(entry => entry.Order)
+                .First())
+            .OrderBy(entry => entry.Order);
+        var collection = Empty;
+        foreach (var (face, _) in chosen)
+        {
+            collection = collection.Add(face);
         }
 
         return collection;

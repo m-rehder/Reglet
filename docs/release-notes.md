@@ -15,6 +15,13 @@
   content is only a placeholder). Fields have no format of their own, so the paragraph takes the font size and family
   around its first field.
 
+### Fonts
+
+- `FontCollection.FromDirectory` no longer fails when several fonts claim the same family and style, as the Light,
+  Condensed and Regular fonts of one macOS `.ttc` all do. It now chooses, as `FromSystem` does: the weight closest to
+  400 (700 for bold), then a plain style name (Regular, Bold, Italic, …), then the first file. `FromSystem` took the
+  first font before, so Chalkboard SE came out as Light. An unusable file still makes `FromDirectory` fail.
+
 ### PDF
 
 - A table column sized to its longest word (AutoFit) could split that word through rounding ("Pos" and "." on two

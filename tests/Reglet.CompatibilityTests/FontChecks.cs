@@ -150,6 +150,17 @@ internal static class FontChecks
             Require(collection.Count == 2 && collection.Families.SequenceEqual(["Dir"]), "All .ttf files under their family.");
             Require(collection.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]),
                 "Styles in a fixed order (normal before bold).");
+
+            // Light, Condensed and Regular all claim "normal" (as in a macOS .ttc): the directory still loads, and the
+            // weight closest to 400 with a plain style name wins, not the first file. The same for bold.
+            File.WriteAllBytes(Path.Combine(directory.FullName, "0-light.ttf"), BuildFont("Dir", "Light", weight: 300));
+            File.WriteAllBytes(Path.Combine(directory.FullName, "1-condensed.ttf"), BuildFont("Dir", "Condensed", weight: 400));
+            File.WriteAllBytes(Path.Combine(directory.FullName, "2-semibold.ttf"), BuildFont("Dir", "Semibold", weight: 600, fsSelection: 0x20));
+            var crowded = FontCollection.FromDirectory(directory.FullName);
+            Require(crowded.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]),
+                "Regular and Bold win over Light, Condensed and Semibold: " + string.Join(",", crowded.GetFaces("Dir").Select(face => face.StyleName)));
+            var system = FontCollection.FromDirectories([directory.FullName]);
+            Require(system.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]), "FromSystem chooses the same way.");
         }
         finally
         {
