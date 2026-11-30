@@ -1,5 +1,13 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### DOCX
+
+- Reading a DOCX took time quadratic in the number of body elements since 1.7.8: the check for the paragraph Reglet
+  writes after a closing table looked at all earlier siblings of every element. It now checks only the last element, so
+  reading 10 000 paragraphs takes 37 ms again instead of 340 ms (on the Raspberry Pi CI 870 ms instead of 150 ms).
+
 ## 1.8.0
 
 ### HTML

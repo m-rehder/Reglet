@@ -910,6 +910,9 @@ public sealed class DocxDocumentReader : IDocumentReader
         var currentBlocks = new BlockCollector();
         SectionProps? pendingSectionProps = null;
 
+        // Only the last element before the body's sectPr can be the closing paragraph; checking every child was quadratic.
+        var closing = body.Elements().LastOrDefault(element => element.Name != W + "sectPr") is { } last && IsBodyClosingParagraph(last) ? last : null;
+
         foreach (var child in body.Elements())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -929,7 +932,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 continue;
             }
 
-            if (!IsBodyClosingParagraph(child))
+            if (child != closing)
             {
                 ParseBodyElement(child, currentBlocks, numbering, resources, warnings);
             }
