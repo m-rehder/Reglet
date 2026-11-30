@@ -592,7 +592,7 @@ internal static class CellFormatter
     }
 
     /// <summary>An <c>m</c> right after an hour or right before a second is minutes.</summary>
-    private static bool IsMinute(List<Token> tokens, int index)
+    internal static bool IsMinute(List<Token> tokens, int index)
     {
         if (tokens[index].Value.Length > 2)
         {
@@ -608,7 +608,7 @@ internal static class CellFormatter
     private static char Letter(Token token) => char.ToLowerInvariant(token.Value[0] == '[' ? token.Value[1] : token.Value[0]);
 
     /// <summary>Splits a code at the semicolons outside quotes, escapes and brackets.</summary>
-    private static List<string> Sections(string code)
+    internal static List<string> Sections(string code)
     {
         var sections = new List<string>();
         var start = 0;
@@ -636,7 +636,7 @@ internal static class CellFormatter
         return sections;
     }
 
-    private enum TokenKind
+    internal enum TokenKind
     {
         Literal,
         Digits,
@@ -649,9 +649,9 @@ internal static class CellFormatter
         Exponent,
     }
 
-    private readonly record struct Token(TokenKind Kind, string Value);
+    internal readonly record struct Token(TokenKind Kind, string Value);
 
-    private static List<Token> Tokens(string section)
+    internal static List<Token> Tokens(string section)
     {
         var tokens = new List<Token>();
         for (var index = 0; index < section.Length; index++)

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml;
+using System.Xml.Linq;
 
 namespace Reglet;
 
@@ -7,7 +8,7 @@ namespace Reglet;
 /// Writes a <see cref="Workbook"/> as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich
 /// text, numbers, dates, booleans, formulas (translated to OpenFormula without cached values; LibreOffice calculates
 /// them on load), cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row
-/// heights. Number formats, images and the page setup follow in later steps and are reported.
+/// heights, number formats as ODF data styles. Images and the page setup follow in a later step and are reported.
 /// </summary>
 public sealed class OdsWorkbookWriter
 {
@@ -447,23 +448,21 @@ public sealed class OdsWorkbookWriter
     /// </summary>
     private sealed class Styles
     {
-        private const string DateStyle = "N1";
-        private const string DateTimeStyle = "N2";
-        private const string BooleanStyle = "N3";
-
         private readonly Dictionary<(CellStyle Style, string? Data), string> _cells = [];
         private readonly Dictionary<CellFont, string> _texts = [];
         private readonly Dictionary<double, string> _columns = [];
         private readonly Dictionary<double, string> _rows = [];
         private readonly SortedSet<string> _fonts = new(StringComparer.Ordinal) { DefaultFont };
-        private readonly HashSet<string> _data = [];
+        private readonly Dictionary<string, string?> _dataNames = new(StringComparer.Ordinal);
+        private readonly List<XElement> _dataStyles = [];
+        private UnsupportedFeatureHandler? _handler;
         private readonly Dictionary<WorksheetCell, string> _formulas = [];
 
         public IEnumerable<string> Fonts => _fonts;
 
         public static Styles Collect(Workbook workbook, UnsupportedFeatureHandler handler, List<WriteWarning> warnings)
         {
-            var styles = new Styles();
+            var styles = new Styles { _handler = handler };
             foreach (var sheet in workbook.Worksheets)
             {
                 foreach (var cell in sheet.Cells)
@@ -501,11 +500,6 @@ public sealed class OdsWorkbookWriter
                     }
                 }
 
-                if (sheet.Cells.Any(cell => cell.Style.NumberFormat is { } format && !format.Equals("General", StringComparison.OrdinalIgnoreCase)))
-                {
-                    handler.Report($"ODS: number formats are not written yet (sheet '{sheet.Name}'); numbers show as General, dates as yyyy-mm-dd.");
-                }
-
                 if (sheet.Images.Count > 0)
                 {
                     handler.Report($"ODS: images are not written yet (sheet '{sheet.Name}').");
@@ -541,12 +535,7 @@ public sealed class OdsWorkbookWriter
         /// <summary>The automatic style of a cell; null when it has none (default style, a text or number value).</summary>
         public string? CellStyleName(WorksheetCell cell)
         {
-            var data = cell.Value switch
-            {
-                DateTime date => date.TimeOfDay == TimeSpan.Zero ? DateStyle : DateTimeStyle,
-                bool => BooleanStyle,
-                _ => null,
-            };
+            var data = DataStyle(cell.Style.NumberFormat, cell.Value);
 
             // An indented General cell is written left aligned, as Excel indents only left or right aligned text (ADR-0046).
             var style = cell.Style with { NumberFormat = null };
@@ -565,12 +554,66 @@ public sealed class OdsWorkbookWriter
                 name = "ce" + (_cells.Count + 1).ToString(CultureInfo.InvariantCulture);
                 _cells.Add((style, data), name);
                 Font(style.Font);
-                if (data is not null)
-                {
-                    _data.Add(data);
-                }
             }
 
+            return name;
+        }
+
+        /// <summary>
+        /// The data style of a number format, or of a date or boolean without one; registered on first use. A format ODF
+        /// cannot show is reported once and the value's default is used.
+        /// </summary>
+        private string? DataStyle(string? format, object? value)
+        {
+            var key = format is not null && !format.Equals("General", StringComparison.OrdinalIgnoreCase)
+                ? "code:" + format
+                : value switch
+                {
+                    DateTime date => date.TimeOfDay == TimeSpan.Zero ? "#date" : "#datetime",
+                    bool => "#bool",
+                    _ => null,
+                };
+            if (key is null)
+            {
+                return null;
+            }
+
+            if (_dataNames.TryGetValue(key, out var existing))
+            {
+                return existing ?? DataStyle(null, value);
+            }
+
+            var name = "N" + (_dataNames.Values.Count(entry => entry is not null) + 1).ToString(CultureInfo.InvariantCulture);
+            List<XElement>? elements;
+            switch (key)
+            {
+                case "#date" or "#datetime":
+                    elements = [OdsNumberFormat.DefaultDate(name, withTime: key == "#datetime")];
+                    break;
+                case "#bool":
+                    elements = [new XElement(XName.Get("boolean-style", Number), new XAttribute(XName.Get("name", Style), name), new XElement(XName.Get("boolean", Number)))];
+                    break;
+                default:
+                    var (translated, problem) = OdsNumberFormat.ToDataStyles(format!, name);
+                    elements = translated;
+                    if (problem is not null)
+                    {
+                        _handler!.Report(elements is null
+                            ? $"ODS: the number format \"{format}\" uses {problem}; the value is shown without it."
+                            : $"ODS: the number format \"{format}\" uses {problem}, which is left out.");
+                    }
+
+                    break;
+            }
+
+            if (elements is null)
+            {
+                _dataNames.Add(key, null);
+                return DataStyle(null, value);
+            }
+
+            _dataNames.Add(key, name);
+            _dataStyles.AddRange(elements);
             return name;
         }
 
@@ -654,48 +697,41 @@ public sealed class OdsWorkbookWriter
 
         private void WriteDataStyles(XmlWriter writer)
         {
-            // shortcut: dates show as ISO 8601 (Excel's locale short date has no locale-free ODF form); number formats
-            // replace this in ADR-0047 step 3.
-            if (_data.Contains(DateStyle) || _data.Contains(DateTimeStyle))
+            foreach (var style in _dataStyles)
             {
-                foreach (var (name, withTime) in new[] { (DateStyle, false), (DateTimeStyle, true) }.Where(entry => _data.Contains(entry.Item1)))
-                {
-                    writer.WriteStartElement("number", "date-style", Number);
-                    writer.WriteAttributeString("style", "name", Style, name);
-                    Part(writer, "year");
-                    Literal(writer, "-");
-                    Part(writer, "month");
-                    Literal(writer, "-");
-                    Part(writer, "day");
-                    if (withTime)
-                    {
-                        Literal(writer, " ");
-                        Part(writer, "hours");
-                        Literal(writer, ":");
-                        Part(writer, "minutes");
-                    }
+                WriteElement(writer, style);
+            }
+        }
 
-                    writer.WriteEndElement();
+        /// <summary>A data style element with the document's prefixes (number, style, fo), attributes in their order.</summary>
+        private static void WriteElement(XmlWriter writer, XElement element)
+        {
+            writer.WriteStartElement(Prefix(element.Name.Namespace), element.Name.LocalName, element.Name.NamespaceName);
+            foreach (var attribute in element.Attributes())
+            {
+                writer.WriteAttributeString(Prefix(attribute.Name.Namespace), attribute.Name.LocalName, attribute.Name.NamespaceName, attribute.Value);
+            }
+
+            foreach (var node in element.Nodes())
+            {
+                if (node is XElement child)
+                {
+                    WriteElement(writer, child);
+                }
+                else if (node is XText text)
+                {
+                    writer.WriteString(text.Value);
                 }
             }
 
-            if (_data.Contains(BooleanStyle))
-            {
-                writer.WriteStartElement("number", "boolean-style", Number);
-                writer.WriteAttributeString("style", "name", Style, BooleanStyle);
-                writer.WriteStartElement("number", "boolean", Number);
-                writer.WriteEndElement();
-                writer.WriteEndElement();
-            }
+            writer.WriteEndElement();
 
-            static void Part(XmlWriter writer, string name)
+            static string Prefix(XNamespace ns) => ns.NamespaceName switch
             {
-                writer.WriteStartElement("number", name, Number);
-                writer.WriteAttributeString("number", "style", Number, "long");
-                writer.WriteEndElement();
-            }
-
-            static void Literal(XmlWriter writer, string text) => writer.WriteElementString("number", "text", Number, text);
+                Number => "number",
+                Fo => "fo",
+                _ => "style",
+            };
         }
 
         private static void WriteCellStyle(XmlWriter writer, string name, CellStyle style, string? data)

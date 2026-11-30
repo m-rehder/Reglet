@@ -24,6 +24,7 @@ internal static class OdsChecks
             WritesGeometry();
             ReportsLaterSteps();
             TranslatesFormulas();
+            TranslatesNumberFormats();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -191,11 +192,12 @@ internal static class OdsChecks
         var sheet = workbook.AddWorksheet("Later");
         sheet.Cell("A1").Value = 2;
         sheet.Cell("A2").Formula = "Total*2";
-        sheet.Cell("A3").Style = new CellStyle { NumberFormat = "0.00" };
+        sheet.Cell("A3").Style = new CellStyle { NumberFormat = "##0.0E+0" };
+        sheet.Cell("A3").Value = 12345;
         sheet.PageSetup = sheet.PageSetup with { Orientation = PageOrientation.Landscape };
         var warnings = Write(workbook).Result.Warnings.Select(warning => warning.Message).ToList();
         Require(warnings.Count == 3 && warnings.Any(message => message.Contains("'Later'!A2 uses the name 'Total'", StringComparison.Ordinal))
-            && warnings.Any(message => message.Contains("number formats", StringComparison.Ordinal))
+            && warnings.Any(message => message.Contains("\"##0.0E+0\" uses engineering notation", StringComparison.Ordinal))
             && warnings.Any(message => message.Contains("page setup", StringComparison.Ordinal)), "later steps are reported: " + string.Join("; ", warnings));
 
         try
@@ -254,6 +256,98 @@ internal static class OdsChecks
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
     }
 
+    /// <summary>
+    /// Every format code on every value: LibreOffice reads the ODF styles and saves them as XLSX codes, and those codes
+    /// show each value as the original code does (Excel's text in German).
+    /// </summary>
+    private static void ShowsFormatsAsLibreOfficeReadsThem(string soffice, string work)
+    {
+        var workbook = new Workbook();
+        var sheet = workbook.AddWorksheet("Formats");
+        for (var row = 0; row < FormatCodes.Length; row++)
+        {
+            for (var column = 0; column < FormatValues.Length; column++)
+            {
+                var cell = sheet.Cell(row + 1, column + 1);
+                cell.Value = FormatCodes[row].Contains('@', StringComparison.Ordinal) ? "text" : FormatValues[column];
+                cell.Style = new CellStyle { NumberFormat = FormatCodes[row] };
+            }
+        }
+
+        var source = Path.Combine(work, "formats.ods");
+        File.WriteAllBytes(source, Write(workbook).Bytes);
+        using (var process = Process.Start(new ProcessStartInfo(soffice, ["--headless", $"-env:UserInstallation=file://{work}/profile", "--convert-to", "xlsx", "--outdir", work, source])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!)
+        {
+            process.WaitForExit(120_000);
+        }
+
+        using var xlsx = File.OpenRead(Path.Combine(work, "formats.xlsx"));
+        var back = new XlsxWorkbookReader().Read(xlsx)["Formats"];
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        var mismatches = new List<string>();
+        for (var row = 0; row < FormatCodes.Length; row++)
+        {
+            for (var column = 0; column < FormatValues.Length; column++)
+            {
+                var original = sheet.Cell(row + 1, column + 1);
+                var read = back.Cell(row + 1, column + 1);
+                var expected = original.GetFormattedText(german);
+                // Saving XLSX, LibreOffice writes a date's '.' as Excel's '/' (the reader's date separator); in the ODS it
+                // shows the dot (checked in its PDF: 15.3.2023, Mittwoch, 15. März 2023).
+                var readCode = CellFormatter.IsDateFormat(FormatCodes[row]) && FormatCodes[row].Contains('.', StringComparison.Ordinal)
+                    ? read.Style.NumberFormat?.Replace('/', '.')
+                    : read.Style.NumberFormat;
+                var actual = CellFormatter.Format(original.Value, readCode, german);
+                if (expected != actual)
+                {
+                    mismatches.Add($"{FormatCodes[row]} (LibreOffice: {read.Style.NumberFormat}) on {original.Value}: '{actual}', expected '{expected}'");
+                }
+            }
+        }
+
+        Require(mismatches.Count == 0, "LibreOffice shows formats differently:\n" + string.Join("\n", mismatches));
+    }
+
+    /// <summary>Format codes and values: the code read back from its ODF styles shows every value as the original does.</summary>
+    private static readonly string[] FormatCodes =
+    [
+        "0", "0.00", "#,##0", "#,##0.00", "#,##0.00;[Red]-#,##0.00", "#,##0.00;(#,##0.00);\"-\"", "0%", "0.0%", "0.00E+00",
+        "# ?/?", "?/?", "# ?/8", "000-00-0000", "#,##0,", "[$€-407] #,##0.00", "#,##0.00 [$€-407]",
+        "[>=100]\"big \"0;[<0]\"neg \"0;\"small \"0", "d.m.yyyy", "dd.mm.yyyy hh:mm", "dddd, d. mmmm yyyy", "mmm yy",
+        "h:mm AM/PM", "[h]:mm:ss", "mm:ss.0", "@", "\"Nr. \"@", "General", "0.0#", "#.00", "0.00\" kg\"", "yyyy-mm-dd",
+    ];
+
+    private static readonly double[] FormatValues = [1234.567, -1234.567, 0, 0.125, 45000.75, 1.5, 123456789];
+
+    private static void TranslatesNumberFormats()
+    {
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        foreach (var code in FormatCodes)
+        {
+            var (styles, problem) = OdsNumberFormat.ToDataStyles(code, "N9");
+            Require(styles is not null && problem is null, $"{code}: {problem}");
+            var byName = styles!.ToDictionary(style => (string)style.Attribute(XName.Get("name", Style.NamespaceName))!);
+            var back = OdsNumberFormat.ToExcel(styles![^1], name => byName.GetValueOrDefault(name));
+            Require(back is not null, $"{code} reads back");
+            foreach (var value in FormatValues)
+            {
+                object input = code.Contains('@', StringComparison.Ordinal) ? "text" : value;
+                var expected = CellFormatter.Format(input, code, german);
+                var actual = CellFormatter.Format(input, back, german);
+                Require(expected == actual, $"{code} → {back}: {value} shows '{actual}', expected '{expected}'");
+            }
+        }
+
+        foreach (var (code, problem) in new[] { ("##0.0E+0", "engineering"), ("[Color12]0", "indexed colour"), ("0;-0;0;@", "text section") })
+        {
+            Require(OdsNumberFormat.ToDataStyles(code, "N9").Problem?.Contains(problem, StringComparison.Ordinal) == true, $"{code} reports {problem}");
+        }
+    }
+
     private static void WritesDeterministically()
         => Require(Write(Sample()).Bytes.AsSpan().SequenceEqual(Write(Sample()).Bytes), "the same workbook gives the same bytes");
 
@@ -292,6 +386,7 @@ internal static class OdsChecks
             Require(sheet.MergedRanges.Any(range => range.ToString() == "A5:C5") && Math.Abs(sheet.ColumnWidths[1] - 20) < 0.5 && Math.Abs(sheet.RowHeights[1] - 30) < 0.5,
                 $"merge and geometry: widths {string.Join(",", sheet.ColumnWidths)} heights {string.Join(",", sheet.RowHeights)}");
             Require(back["Second"].Cell("A1").Value is 1.0, "second sheet");
+            ShowsFormatsAsLibreOfficeReadsThem(soffice, work.FullName);
             for (var index = 0; index < Formulas.Length; index++)
             {
                 var cell = back["Second"].Cell(Formulas[index].Reference);

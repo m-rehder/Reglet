@@ -2658,7 +2658,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### OdsWorkbookWriter
 
-`sealed class OdsWorkbookWriter` — Writes a `Workbook` as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich text, numbers, dates, booleans, formulas (translated to OpenFormula without cached values; LibreOffice calculates them on load), cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row heights. Number formats, images and the page setup follow in later steps and are reported.
+`sealed class OdsWorkbookWriter` — Writes a `Workbook` as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich text, numbers, dates, booleans, formulas (translated to OpenFormula without cached values; LibreOffice calculates them on load), cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row heights, number formats as ODF data styles. Images and the page setup follow in a later step and are reported.
 
 - `new OdsWorkbookWriter()`
 - `Task<WriteResult> WriteAsync(Workbook workbook, Stream output, OdsWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the workbook to the stream.

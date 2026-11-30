@@ -1,6 +1,6 @@
 # ADR-0047: Workbooks as ODS (LibreOffice Calc)
 
-Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); steps 1 and 2 done.
+Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); steps 1–3 done.
 
 ## Context
 
@@ -33,7 +33,10 @@ calculations. `Reglet.Validation` already validates ODS against the ODF 1.3/1.4 
    `number:percentage-style`, `number:currency-style`, `number:date-style`, `number:time-style`): digits, decimals,
    grouping, percent, scientific, literals, currency tokens, dates and times, sections (positive; negative;
    zero) through `style:map`, and a red negative section. Codes outside that subset are reported and the cell is
-   written with the default format. `GetFormattedText` stays the reference for what a code shows.
+   written with the default format. `GetFormattedText` stays the reference for what a code shows. Step 3 added General
+   (a number element without decimal places, as LibreOffice writes its standard format), fractions, scaling, embedded
+   text and explicit conditions; a date without a format gets an `automatic-order` date style, which LibreOffice shows
+   in the reader's language, as Excel shows its built-in short date.
 6. **Styles** become automatic cell styles: font (`style:text-properties`), fill, borders per side, horizontal and
    vertical alignment, wrap, indent. Equal styles are shared, as in `styles.xml` for XLSX.
 7. **Geometry**: merged ranges (`table:number-columns-spanned`/`-rows-spanned` and `table:covered-table-cell`), column

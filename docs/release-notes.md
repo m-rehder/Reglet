@@ -7,8 +7,10 @@
 - New package `Reglet.Ods` (ADR-0047, step 1): `OdsWorkbookWriter` writes a `Workbook` as ODS for LibreOffice Calc —
   text (spaces and tabs kept), rich text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap,
   indent), merged ranges, column widths and row heights. Column widths follow LibreOffice's reading of Excel widths, so
-  a workbook looks the same there as XLSX and as ODS. Number formats, images and the page setup are reported until the next steps
-  add them. Files pass the ODF 1.3 schema; LibreOffice opens them and saves the same values.
+  a workbook looks the same there as XLSX and as ODS. Images and the page setup are reported until the next step adds them. Files pass the ODF 1.3 schema; LibreOffice opens them and saves the same values.
+- Number formats (step 3) become ODF data styles: digits, grouping, scaling, percent, currency, scientific, fractions,
+  text, dates and times, sections with conditions and colours. A date without a format shows in the reader's short
+  date. Engineering notation, indexed colours and a fourth (text) section are reported.
 - Formulas (step 2) are translated to OpenFormula without cached values; LibreOffice calculates them on load. Newer
   Excel functions get the `COM.MICROSOFT.` prefix LibreOffice expects. Defined names, unions, array constants and
   structured or external references are reported and written as text.
