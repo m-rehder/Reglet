@@ -13,6 +13,7 @@ internal static class HtmlChecks
             IsSafe();
             WriterKeepsCssClosed();
             ReadsTables();
+            ReadsPageFields();
             WritesAndRoundTrips();
             ConvertsToOtherFormats();
             Console.WriteLine("HTML: all checks passed.");
@@ -130,6 +131,27 @@ internal static class HtmlChecks
         var text = DocumentReader.ReadPdfPages(pdf)[0];
         Require(text.StartsWith("Pos. B", StringComparison.Ordinal), "an AutoFit column keeps its longest word: " + text);
         Require(((TableBlock)Blocks(tooWide)[0]).ColumnWidthPercents is null && tooWide.Warnings.Count == 1, "widths over 100 % are ignored and reported");
+    }
+
+    private static void ReadsPageFields()
+    {
+        // <span data-field="page|pages"> become page fields; the paragraph takes the font around the first field.
+        var html = "<p><span style=\"font-size:8pt\">Seite <span data-field=\"page\">9</span> von <span data-field=\"pages\">9</span></span></p>";
+        var paragraph = (Paragraph)Blocks(Read(html))[0];
+        Require(paragraph.Inlines is [TextRun { Text: "Seite " }, PageNumberField, TextRun { Text: " von " }, PageCountField],
+            "page fields: " + string.Join("|", paragraph.Inlines.Select(inline => inline.GetType().Name)));
+        Require(paragraph.Style.FontSize == Length.FromPoints(8), "the field's font size reaches the paragraph");
+        Require(Blocks(Read("<p><span data-field=\"other\">x</span></p>"))[0] is Paragraph { Inlines: [TextRun { Text: "x" }] }, "an unknown field stays text");
+
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { new Paragraph(new TextRun("a")), new PageBreak(), new Paragraph(new TextRun("b")) })
+        {
+            Footer = new HeaderFooter(paragraph),
+        });
+        using var pdf = new MemoryStream();
+        DocumentWriter.WriteAsync(document, pdf, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        pdf.Position = 0;
+        var pages = DocumentReader.ReadPdfPages(pdf);
+        Require(pages.Count == 2 && pages[1].Contains("Seite 2 von 2", StringComparison.Ordinal), "footer fields in the PDF: " + string.Join(" / ", pages));
     }
 
     private static PortableDocument Sample()

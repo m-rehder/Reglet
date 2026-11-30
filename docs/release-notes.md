@@ -11,6 +11,9 @@
   percent `width` becomes its width. Pixel widths are still ignored.
   HTML→ODT now reports once that ODT has no column widths by content (the columns stay equal, as before).
 - A paragraph right after a table gets the paragraph spacing before it, so the text no longer touches the table.
+- `<span data-field="page">` and `<span data-field="pages">` are read as page number and page count fields (their
+  content is only a placeholder). Fields have no format of their own, so the paragraph takes the font size and family
+  around its first field.
 
 ### PDF
 

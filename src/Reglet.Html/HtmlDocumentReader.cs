@@ -227,6 +227,9 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
 
         internal bool PendingSpace { get; set; }
 
+        /// <summary>The format around the first page field; fields have no format of their own and take the paragraph's.</summary>
+        internal HtmlFormat? FieldFormat { get; set; }
+
         /// <summary>How often the inlines were flushed into a paragraph (a block inside a link does that).</summary>
         internal int Flushes { get; set; }
 
@@ -345,6 +348,14 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         {
             Count();
             var style = builder.Style ?? ParagraphStyle.Default;
+            if (builder.FieldFormat is { } field && style.FontSize is null && style.FontFamily is null)
+            {
+                style = style with
+                {
+                    FontSize = field.Size is { } size ? Length.FromPoints(size) : null,
+                    FontFamily = field.Family,
+                };
+            }
 
             // A browser puts a paragraph's top margin after a table; the model only has the space after paragraphs.
             if (output.Count > 0 && output[^1] is TableBlock && style.SpaceBefore is null)
@@ -359,6 +370,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         builder.Inlines.Clear();
         builder.Images.Clear();
         builder.PendingSpace = false;
+        builder.FieldFormat = null;
         builder.Flushes++;
     }
 
@@ -427,6 +439,16 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             }
 
             var inner = HtmlStyles.Apply(format, child, BaseSize);
+            if (child.Attribute("data-field") is { } field && PageField(field) is { } pageField)
+            {
+                // <span data-field="page"> and "pages": the content is only a placeholder for the browser.
+                CloseRun(builder);
+                builder.Inlines.Add(pageField);
+                builder.FieldFormat ??= inner;
+                builder.PendingSpace = false;
+                continue;
+            }
+
             if (name == "a" && child.Attribute("href") is { Length: > 0 } href)
             {
                 CloseRun(builder);
@@ -458,6 +480,13 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             Flow(child, inner, builder, output, depth + 1, listDepth);
         }
     }
+
+    private static Inline? PageField(string name) => name.Trim().ToLowerInvariant() switch
+    {
+        "page" => new PageNumberField(),
+        "pages" => new PageCountField(),
+        _ => null,
+    };
 
     private void Block(HtmlNode element, HtmlFormat format, List<Block> output, int depth, int listDepth, ParagraphStyle? outerStyle)
     {
