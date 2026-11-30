@@ -60,6 +60,19 @@ internal sealed class OdsPackageWriter : IDisposable
         _parts.Add((path, "text/xml"));
     }
 
+    /// <summary>Writes a binary part (an image) with its media type.</summary>
+    public void AddBinaryPart(string path, string mediaType, ReadOnlySpan<byte> content)
+    {
+        var entry = _archive.CreateEntry(path, CompressionLevel.Optimal);
+        entry.LastWriteTime = FixedTimestamp;
+        using (var stream = entry.Open())
+        {
+            stream.Write(content);
+        }
+
+        _parts.Add((path, mediaType));
+    }
+
     public void Dispose()
     {
         if (_disposed)

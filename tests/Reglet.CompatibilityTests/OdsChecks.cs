@@ -25,6 +25,7 @@ internal static class OdsChecks
             ReportsLaterSteps();
             TranslatesFormulas();
             TranslatesNumberFormats();
+            WritesImagesAndPageSetup();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -194,11 +195,9 @@ internal static class OdsChecks
         sheet.Cell("A2").Formula = "Total*2";
         sheet.Cell("A3").Style = new CellStyle { NumberFormat = "##0.0E+0" };
         sheet.Cell("A3").Value = 12345;
-        sheet.PageSetup = sheet.PageSetup with { Orientation = PageOrientation.Landscape };
         var warnings = Write(workbook).Result.Warnings.Select(warning => warning.Message).ToList();
-        Require(warnings.Count == 3 && warnings.Any(message => message.Contains("'Later'!A2 uses the name 'Total'", StringComparison.Ordinal))
-            && warnings.Any(message => message.Contains("\"##0.0E+0\" uses engineering notation", StringComparison.Ordinal))
-            && warnings.Any(message => message.Contains("page setup", StringComparison.Ordinal)), "later steps are reported: " + string.Join("; ", warnings));
+        Require(warnings.Count == 2 && warnings.Any(message => message.Contains("'Later'!A2 uses the name 'Total'", StringComparison.Ordinal))
+            && warnings.Any(message => message.Contains("\"##0.0E+0\" uses engineering notation", StringComparison.Ordinal)), "what ODS cannot show is reported: " + string.Join("; ", warnings));
 
         try
         {
@@ -254,6 +253,32 @@ internal static class OdsChecks
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]+['x'.A1:'y'.B2]") is (null, _), "a 3-D reference is refused");
         Require(OdsFormula.ToExcel("of:=['A1'.A1]") is ("'A1'!A1", null), "a sheet named like a cell stays quoted");
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
+    }
+
+    /// <summary>LibreOffice reads images and the page setup and saves them back as XLSX.</summary>
+    private static void KeepsImagesAndPageSetupInLibreOffice(string soffice, string work)
+    {
+        var source = Path.Combine(work, "pages.ods");
+        File.WriteAllBytes(source, Write(Pages()).Bytes);
+        using (var process = Process.Start(new ProcessStartInfo(soffice, ["--headless", $"-env:UserInstallation=file://{work}/profile", "--convert-to", "xlsx", "--outdir", work, source])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!)
+        {
+            process.WaitForExit(120_000);
+        }
+
+        using var xlsx = File.OpenRead(Path.Combine(work, "pages.xlsx"));
+        var sheet = new XlsxWorkbookReader().Read(xlsx)["My Sheet"];
+        var setup = sheet.PageSetup;
+        Require(setup.Orientation == PageOrientation.Landscape && setup.PaperSize == SheetPaperSize.Letter && setup.FitToPagesWide == 1 && setup.FitToPagesTall == 0,
+            $"page: {setup.Orientation} {setup.PaperSize} fit {setup.FitToPagesWide}×{setup.FitToPagesTall}");
+        Require(Math.Abs(setup.Margins.Left.Points - Length.FromCentimeters(4).Points) < 0.5 && Math.Abs(setup.Margins.Top.Points - Length.FromCentimeters(1).Points) < 0.5, "margins");
+        Require(setup.PrintArea == "A1:D20" && setup.RepeatRows == (2, 3), $"print area {setup.PrintArea}, rows {setup.RepeatRows}");
+        var image = sheet.Images.FirstOrDefault(image => image.Row == 2 && image.Column == 3);
+        Require(sheet.Images.Count == 2 && image is not null && image.AlternativeText == "Logo" && Math.Abs((image.WidthPixels ?? 0) - 80) <= 1,
+            $"images: {string.Join(", ", sheet.Images.Select(i => $"{i.Row}/{i.Column} {i.WidthPixels}x{i.HeightPixels} {i.AlternativeText}"))}");
     }
 
     /// <summary>
@@ -348,6 +373,67 @@ internal static class OdsChecks
         }
     }
 
+    private static readonly byte[] Png = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZGBgAJPIF+08CpZgAAAAASUVORK5CYII=");
+
+    private static Workbook Pages()
+    {
+        var workbook = new Workbook();
+        var sheet = workbook.AddWorksheet("My Sheet");
+        for (var row = 1; row <= 5; row++)
+        {
+            sheet.Cell(row, 1).Value = row;
+        }
+
+        sheet.Images.Add(new WorksheetImage(Png, 2, 3) { WidthPixels = 80, HeightPixels = 40, AlternativeText = "Logo" });
+        sheet.Images.Add(new WorksheetImage(Png, 7, 1));
+        sheet.PageSetup = sheet.PageSetup with
+        {
+            Orientation = PageOrientation.Landscape,
+            PaperSize = SheetPaperSize.Letter,
+            FitToPagesWide = 1,
+            FitToPagesTall = 0,
+            Margins = new PageMargins(Length.FromCentimeters(1), Length.FromCentimeters(2), Length.FromCentimeters(3), Length.FromCentimeters(4)),
+            PrintArea = "A1:D20",
+            RepeatRows = (2, 3),
+        };
+        workbook.AddWorksheet("Plain").Cell("A1").Value = "x";
+        return workbook;
+    }
+
+    private static void WritesImagesAndPageSetup()
+    {
+        var (bytes, result) = Write(Pages());
+        Require(result.Warnings.Count == 0, "no warnings: " + string.Join("; ", result.Warnings));
+        var report = new DocumentValidator().Validate(new MemoryStream(bytes));
+        Require(report.IsValid, "valid ODF 1.3: " + string.Join("; ", report.Issues));
+
+        var content = Part(bytes, "content.xml");
+        XNamespace draw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+        XNamespace xlink = "http://www.w3.org/1999/xlink";
+        var table = content.Descendants(Table + "table").First();
+        Require((string?)table.Attribute(Table + "print-ranges") == "'My Sheet'.A1:'My Sheet'.D20", "print range");
+        var header = table.Element(Table + "table-header-rows");
+        Require(header is not null && header.Elements(Table + "table-row").Count() == 2
+            && header.Elements(Table + "table-row").First().Elements().First().Attribute(Office + "value")?.Value == "2", "rows 2-3 repeated");
+        var frames = content.Descendants(draw + "frame").ToList();
+        Require(frames.Count == 2 && (string?)frames[0].Attribute(XName.Get("width", "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0")) == "60pt"
+            && frames[0].Element(XName.Get("desc", "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"))?.Value == "Logo"
+            && (string?)frames[1].Element(draw + "image")!.Attribute(xlink + "href") == "Pictures/image2.png", "frames: " + frames.Count);
+        using (var zip = new ZipArchive(new MemoryStream(bytes)))
+        {
+            Require(zip.GetEntry("Pictures/image1.png") is not null && Part(bytes, "META-INF/manifest.xml").ToString().Contains("Pictures/image1.png", StringComparison.Ordinal), "picture and manifest");
+        }
+
+        var styles = Part(bytes, "styles.xml");
+        var layouts = styles.Descendants(Style + "page-layout-properties").ToList();
+        Require(layouts.Count == 2, "a layout per distinct page setup: " + layouts.Count);
+        Require((string?)layouts[0].Attribute(Fo + "page-width") == "792pt" && (string?)layouts[0].Attribute(Style + "print-orientation") == "landscape"
+            && (string?)layouts[0].Attribute(Style + "scale-to-X") == "1" && layouts[0].Attribute(Style + "scale-to-Y") is null
+            && (string?)layouts[0].Attribute(Fo + "margin-left") == "113.386pt", "Letter landscape, one page wide, margins: " + layouts[0]);
+        Require((string?)layouts[1].Attribute(Fo + "page-width") == "595.276pt" && (string?)layouts[1].Attribute(Fo + "margin-top") == "54pt", "A4 with Excel's margins");
+    }
+
     private static void WritesDeterministically()
         => Require(Write(Sample()).Bytes.AsSpan().SequenceEqual(Write(Sample()).Bytes), "the same workbook gives the same bytes");
 
@@ -387,6 +473,7 @@ internal static class OdsChecks
                 $"merge and geometry: widths {string.Join(",", sheet.ColumnWidths)} heights {string.Join(",", sheet.RowHeights)}");
             Require(back["Second"].Cell("A1").Value is 1.0, "second sheet");
             ShowsFormatsAsLibreOfficeReadsThem(soffice, work.FullName);
+            KeepsImagesAndPageSetupInLibreOffice(soffice, work.FullName);
             for (var index = 0; index < Formulas.Length; index++)
             {
                 var cell = back["Second"].Cell(Formulas[index].Reference);

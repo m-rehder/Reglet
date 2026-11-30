@@ -8,7 +8,8 @@ namespace Reglet;
 /// Writes a <see cref="Workbook"/> as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich
 /// text, numbers, dates, booleans, formulas (translated to OpenFormula without cached values; LibreOffice calculates
 /// them on load), cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row
-/// heights, number formats as ODF data styles. Images and the page setup follow in a later step and are reported.
+/// heights, number formats as ODF data styles, images anchored at cells, and the page setup (paper, orientation, margins,
+/// fit to pages, print area, repeated rows).
 /// </summary>
 public sealed class OdsWorkbookWriter
 {
@@ -19,6 +20,9 @@ public sealed class OdsWorkbookWriter
     internal const string Fo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
     internal const string Svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
     internal const string Number = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
+
+    internal const string Draw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+    internal const string XLink = "http://www.w3.org/1999/xlink";
 
     /// <summary>OpenFormula; without this declaration LibreOffice does not read <c>of:=</c> and every formula is Err:510.</summary>
     internal const string OpenFormula = "urn:oasis:names:tc:opendocument:xmlns:of:1.2";
@@ -69,8 +73,13 @@ public sealed class OdsWorkbookWriter
             {
                 var styles = Styles.Collect(workbook, handler, warnings);
                 using var package = new OdsPackageWriter(stream, effective.InvalidXmlCharacters);
-                package.AddXmlPart("styles.xml", WriteStyles);
+                package.AddXmlPart("styles.xml", writer => WriteStyles(writer, styles));
                 package.AddXmlPart("content.xml", writer => WriteContent(writer, workbook, styles, cancellationToken));
+                foreach (var (image, path) in styles.Images)
+                {
+                    package.AddBinaryPart(path, image.Info.MediaType == ImageMediaType.Png ? "image/png" : "image/jpeg", image.Data.Span);
+                }
+
                 return null;
             },
             warnings,
@@ -78,7 +87,7 @@ public sealed class OdsWorkbookWriter
             cancellationToken);
     }
 
-    private static void WriteStyles(XmlWriter writer)
+    private static void WriteStyles(XmlWriter writer, Styles styles)
     {
         writer.WriteStartElement("office", "document-styles", Office);
         Namespaces(writer);
@@ -99,6 +108,7 @@ public sealed class OdsWorkbookWriter
         writer.WriteAttributeString("style", "family", Style, "table-cell");
         writer.WriteEndElement();
         writer.WriteEndElement();
+        styles.WritePageLayouts(writer);
         writer.WriteEndElement();
     }
 
@@ -132,12 +142,22 @@ public sealed class OdsWorkbookWriter
     {
         writer.WriteStartElement("table", "table", Table);
         writer.WriteAttributeString("table", "name", Table, sheet.Name);
+        writer.WriteAttributeString("table", "style-name", Table, styles.TableStyle(sheet));
+        if (sheet.PageSetup.PrintArea is { } area)
+        {
+            // 'Sheet'.A1:'Sheet'.D20, as LibreOffice writes a print range.
+            var quoted = "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'";
+            writer.WriteAttributeString("table", "print-ranges", Table, string.Join(":", area.Split(':').Select(part => quoted + "." + part)));
+        }
 
         var cells = sheet.Cells.ToDictionary(cell => (cell.Row, cell.Column));
-        var lastColumn = new[] { 1, cells.Keys.Select(key => key.Column).DefaultIfEmpty(1).Max(), sheet.ColumnWidths.Keys.DefaultIfEmpty(1).Max(),
+        var lastColumnOfCells = new[] { 1, cells.Keys.Select(key => key.Column).DefaultIfEmpty(1).Max(), sheet.ColumnWidths.Keys.DefaultIfEmpty(1).Max(),
             sheet.MergedRanges.Select(range => range.Last.Column).DefaultIfEmpty(1).Max() }.Max();
+        var images = sheet.Images.ToLookup(image => (image.Row, image.Column));
+        var lastColumn = Math.Max(lastColumnOfCells, sheet.Images.Select(image => image.Column).DefaultIfEmpty(1).Max());
         var lastRow = new[] { 1, cells.Keys.Select(key => key.Row).DefaultIfEmpty(1).Max(), sheet.RowHeights.Keys.DefaultIfEmpty(1).Max(),
-            sheet.MergedRanges.Select(range => range.Last.Row).DefaultIfEmpty(1).Max() }.Max();
+            sheet.MergedRanges.Select(range => range.Last.Row).DefaultIfEmpty(1).Max(), sheet.Images.Select(image => image.Row).DefaultIfEmpty(1).Max(),
+            sheet.PageSetup.RepeatRows?.Last ?? 1 }.Max();
 
         // Columns: runs of equal width share one element.
         for (var column = 1; column <= lastColumn;)
@@ -165,60 +185,111 @@ public sealed class OdsWorkbookWriter
             Enumerable.Range(range.First.Row, range.Last.Row - range.First.Row + 1)
                 .SelectMany(row => Enumerable.Range(range.First.Column, range.Last.Column - range.First.Column + 1).Select(column => (row, column)))
                 .Where(position => position != range.First)));
-        var usedRows = new HashSet<int>(cells.Keys.Select(key => key.Row).Concat(covered.Select(position => position.Row)).Concat(anchors.Keys.Select(position => position.Row)));
+        var usedRows = new HashSet<int>(cells.Keys.Select(key => key.Row).Concat(covered.Select(position => position.Row))
+            .Concat(anchors.Keys.Select(position => position.Row)).Concat(sheet.Images.Select(image => image.Row)));
 
-        for (var row = 1; row <= lastRow;)
+        // Repeated rows are wrapped in table:table-header-rows, so the rows before, inside and after are written apart.
+        if (sheet.PageSetup.RepeatRows is { } repeat)
         {
-            var rowStyle = styles.RowStyle(sheet, row);
-            if (!usedRows.Contains(row))
-            {
-                // Empty rows with the same height are one element.
-                var run = 1;
-                while (row + run <= lastRow && !usedRows.Contains(row + run) && styles.RowStyle(sheet, row + run) == rowStyle)
-                {
-                    run++;
-                }
+            WriteRows(1, repeat.First - 1);
+            writer.WriteStartElement("table", "table-header-rows", Table);
+            WriteRows(repeat.First, repeat.Last);
+            writer.WriteEndElement();
+            WriteRows(repeat.Last + 1, lastRow);
+        }
+        else
+        {
+            WriteRows(1, lastRow);
+        }
 
-                RowStart(writer, rowStyle, run);
-                writer.WriteStartElement("table", "table-cell", Table);
-                Repeated(writer, "number-columns-repeated", lastColumn);
-                writer.WriteEndElement();
-                writer.WriteEndElement();
-                row += run;
-                continue;
-            }
+        writer.WriteEndElement();
 
-            RowStart(writer, rowStyle, 1);
-            var empty = 0;
-            for (var column = 1; column <= lastColumn; column++)
+        void WriteRows(int from, int to)
+        {
+            for (var row = from; row <= to;)
             {
-                var cell = cells.GetValueOrDefault((row, column));
-                var isCovered = covered.Contains((row, column));
-                if (cell is null && !isCovered && !anchors.ContainsKey((row, column)))
+                var rowStyle = styles.RowStyle(sheet, row);
+                if (!usedRows.Contains(row))
                 {
-                    empty++;
+                    // Empty rows with the same height are one element.
+                    var run = 1;
+                    while (row + run <= to && !usedRows.Contains(row + run) && styles.RowStyle(sheet, row + run) == rowStyle)
+                    {
+                        run++;
+                    }
+
+                    RowStart(writer, rowStyle, run);
+                    writer.WriteStartElement("table", "table-cell", Table);
+                    Repeated(writer, "number-columns-repeated", lastColumn);
+                    writer.WriteEndElement();
+                    writer.WriteEndElement();
+                    row += run;
                     continue;
                 }
 
+                RowStart(writer, rowStyle, 1);
+                var empty = 0;
+                for (var column = 1; column <= lastColumn; column++)
+                {
+                    var cell = cells.GetValueOrDefault((row, column));
+                    var isCovered = covered.Contains((row, column));
+                    if (cell is null && !isCovered && !anchors.ContainsKey((row, column)) && !images.Contains((row, column)))
+                    {
+                        empty++;
+                        continue;
+                    }
+
+                    EmptyCells(writer, ref empty);
+                    writer.WriteStartElement("table", isCovered ? "covered-table-cell" : "table-cell", Table);
+                    if (anchors.TryGetValue((row, column), out var merged))
+                    {
+                        Repeated(writer, "number-rows-spanned", merged.Last.Row - merged.First.Row + 1);
+                        Repeated(writer, "number-columns-spanned", merged.Last.Column - merged.First.Column + 1);
+                    }
+
+                    if (cell is not null)
+                    {
+                        WriteCell(writer, cell, styles);
+                    }
+
+                    foreach (var image in images[(row, column)])
+                    {
+                        WriteImage(writer, image, styles);
+                    }
+
+                    writer.WriteEndElement();
+                }
+
                 EmptyCells(writer, ref empty);
-                writer.WriteStartElement("table", isCovered ? "covered-table-cell" : "table-cell", Table);
-                if (anchors.TryGetValue((row, column), out var merged))
-                {
-                    Repeated(writer, "number-rows-spanned", merged.Last.Row - merged.First.Row + 1);
-                    Repeated(writer, "number-columns-spanned", merged.Last.Column - merged.First.Column + 1);
-                }
-
-                if (cell is not null)
-                {
-                    WriteCell(writer, cell, styles);
-                }
-
                 writer.WriteEndElement();
+                row++;
             }
+        }
+    }
 
-            EmptyCells(writer, ref empty);
-            writer.WriteEndElement();
-            row++;
+    /// <summary>An image whose top-left corner sits in its cell, as LibreOffice anchors one to a cell.</summary>
+    private static void WriteImage(XmlWriter writer, WorksheetImage image, Styles styles)
+    {
+        var (path, number) = styles.Image(image);
+        writer.WriteStartElement("draw", "frame", Draw);
+        writer.WriteAttributeString("draw", "z-index", Draw, (number - 1).ToString(CultureInfo.InvariantCulture));
+        writer.WriteAttributeString("draw", "name", Draw, "Image " + number.ToString(CultureInfo.InvariantCulture));
+        writer.WriteAttributeString("svg", "width", Svg, Points((image.WidthPixels ?? image.Info.PixelWidth) * 0.75));
+        writer.WriteAttributeString("svg", "height", Svg, Points((image.HeightPixels ?? image.Info.PixelHeight) * 0.75));
+        writer.WriteAttributeString("svg", "x", Svg, "0pt");
+        writer.WriteAttributeString("svg", "y", Svg, "0pt");
+        writer.WriteStartElement("draw", "image", Draw);
+        writer.WriteAttributeString("xlink", "href", XLink, path);
+        writer.WriteAttributeString("xlink", "type", XLink, "simple");
+        writer.WriteAttributeString("xlink", "show", XLink, "embed");
+        writer.WriteAttributeString("xlink", "actuate", XLink, "onLoad");
+        writer.WriteAttributeString("draw", "mime-type", Draw, image.Info.MediaType == ImageMediaType.Png ? "image/png" : "image/jpeg");
+        writer.WriteStartElement("text", "p", Text);
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+        if (image.AlternativeText is { } alternative)
+        {
+            writer.WriteElementString("svg", "desc", Svg, alternative);
         }
 
         writer.WriteEndElement();
@@ -420,6 +491,8 @@ public sealed class OdsWorkbookWriter
         writer.WriteAttributeString("xmlns", "svg", null, Svg);
         writer.WriteAttributeString("xmlns", "number", null, Number);
         writer.WriteAttributeString("xmlns", "of", null, OpenFormula);
+        writer.WriteAttributeString("xmlns", "draw", null, Draw);
+        writer.WriteAttributeString("xmlns", "xlink", null, XLink);
     }
 
     private static void FontFace(XmlWriter writer, string name)
@@ -457,6 +530,80 @@ public sealed class OdsWorkbookWriter
         private readonly List<XElement> _dataStyles = [];
         private UnsupportedFeatureHandler? _handler;
         private readonly Dictionary<WorksheetCell, string> _formulas = [];
+        private readonly Dictionary<WorksheetImage, (string Path, int Number)> _images = new(ReferenceEqualityComparer.Instance);
+        private readonly List<SheetPageSetup> _pages = [];
+        private readonly Dictionary<Worksheet, string> _tables = [];
+
+        public IEnumerable<(WorksheetImage Image, string Path)> Images => _images.Select(entry => (entry.Key, entry.Value.Path));
+
+        public (string Path, int Number) Image(WorksheetImage image) => _images[image];
+
+        public string TableStyle(Worksheet sheet) => _tables[sheet];
+
+        /// <summary>A page layout and a master page per distinct page setup (in styles.xml).</summary>
+        public void WritePageLayouts(XmlWriter writer)
+        {
+            writer.WriteStartElement("office", "automatic-styles", Office);
+            for (var index = 0; index < _pages.Count; index++)
+            {
+                var page = _pages[index];
+                var (width, height) = page.PaperSize == SheetPaperSize.Letter ? (612.0, 792.0) : (Length.FromMillimeters(210).Points, Length.FromMillimeters(297).Points);
+                if (page.Orientation == PageOrientation.Landscape)
+                {
+                    (width, height) = (height, width);
+                }
+
+                writer.WriteStartElement("style", "page-layout", Style);
+                writer.WriteAttributeString("style", "name", Style, "pm" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteStartElement("style", "page-layout-properties", Style);
+                writer.WriteAttributeString("fo", "page-width", Fo, Points(width));
+                writer.WriteAttributeString("fo", "page-height", Fo, Points(height));
+                writer.WriteAttributeString("style", "print-orientation", Style, page.Orientation == PageOrientation.Landscape ? "landscape" : "portrait");
+                writer.WriteAttributeString("fo", "margin-top", Fo, Points(page.Margins.Top.Points));
+                writer.WriteAttributeString("fo", "margin-bottom", Fo, Points(page.Margins.Bottom.Points));
+                writer.WriteAttributeString("fo", "margin-left", Fo, Points(page.Margins.Left.Points));
+                writer.WriteAttributeString("fo", "margin-right", Fo, Points(page.Margins.Right.Points));
+                if (page.FitToPagesWide is not null || page.FitToPagesTall is not null)
+                {
+                    // Fit to N × M pages, as for XLSX: a missing count is 1, a 0 means as many as needed (left out).
+                    var wide = page.FitToPagesWide ?? 1;
+                    var tall = page.FitToPagesTall ?? 1;
+                    if (wide > 0)
+                    {
+                        writer.WriteAttributeString("style", "scale-to-X", Style, wide.ToString(CultureInfo.InvariantCulture));
+                    }
+
+                    if (tall > 0)
+                    {
+                        writer.WriteAttributeString("style", "scale-to-Y", Style, tall.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+            writer.WriteStartElement("office", "master-styles", Office);
+            for (var index = 0; index < _pages.Count; index++)
+            {
+                writer.WriteStartElement("style", "master-page", Style);
+                writer.WriteAttributeString("style", "name", Style, "PageStyle" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("style", "page-layout-name", Style, "pm" + (index + 1).ToString(CultureInfo.InvariantCulture));
+
+                // Without these LibreOffice Calc gives the page its default header and footer, and Excel's margins (to the
+                // cells) grow by their height.
+                writer.WriteStartElement("style", "header", Style);
+                writer.WriteAttributeString("style", "display", Style, "false");
+                writer.WriteEndElement();
+                writer.WriteStartElement("style", "footer", Style);
+                writer.WriteAttributeString("style", "display", Style, "false");
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
 
         public IEnumerable<string> Fonts => _fonts;
 
@@ -500,15 +647,23 @@ public sealed class OdsWorkbookWriter
                     }
                 }
 
-                if (sheet.Images.Count > 0)
+                foreach (var image in sheet.Images)
                 {
-                    handler.Report($"ODS: images are not written yet (sheet '{sheet.Name}').");
+                    var number = styles._images.Count + 1;
+                    var extension = image.Info.MediaType == ImageMediaType.Png ? "png" : "jpeg";
+                    styles._images.Add(image, ($"Pictures/image{number.ToString(CultureInfo.InvariantCulture)}.{extension}", number));
                 }
 
-                if (sheet.PageSetup != new SheetPageSetup())
+                // Equal page setups (without print area and repeated rows, which belong to the table) share one layout.
+                var page = sheet.PageSetup with { PrintArea = null, RepeatRows = null };
+                var index = styles._pages.IndexOf(page);
+                if (index < 0)
                 {
-                    handler.Report($"ODS: the page setup is not written yet (sheet '{sheet.Name}').");
+                    styles._pages.Add(page);
+                    index = styles._pages.Count - 1;
                 }
+
+                styles._tables.Add(sheet, "ta" + (index + 1).ToString(CultureInfo.InvariantCulture));
 
                 var hidden = sheet.MergedRanges
                     .SelectMany(range => sheet.Cells.Where(cell => cell.Value is not null && (cell.Row, cell.Column) != range.First
@@ -654,6 +809,18 @@ public sealed class OdsWorkbookWriter
         {
             writer.WriteStartElement("office", "automatic-styles", Office);
             WriteDataStyles(writer);
+            for (var index = 0; index < _pages.Count; index++)
+            {
+                writer.WriteStartElement("style", "style", Style);
+                writer.WriteAttributeString("style", "name", Style, "ta" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("style", "family", Style, "table");
+                writer.WriteAttributeString("style", "master-page-name", Style, "PageStyle" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteStartElement("style", "table-properties", Style);
+                writer.WriteAttributeString("table", "display", Table, "true");
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
             foreach (var (width, name) in _columns)
             {
                 writer.WriteStartElement("style", "style", Style);
