@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>ODS (OpenDocument Spreadsheet, LibreOffice Calc) workbook writer for Reglet.</Description>
+    <Description>ODS (OpenDocument Spreadsheet, LibreOffice Calc) workbook writer and reader for Reglet.</Description>
     <PackageTags>ods;opendocument;libreoffice;calc;spreadsheet;workbook</PackageTags>
   </PropertyGroup>
 

@@ -8,6 +8,8 @@
   text (spaces and tabs kept), rich text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap,
   indent), merged ranges, column widths and row heights. Column widths follow LibreOffice's reading of Excel widths, so
   a workbook looks the same there as XLSX and as ODS. Files pass the ODF 1.3 schema; LibreOffice opens them and saves the same values.
+- `OdsWorkbookReader` (step 5) reads ODS workbooks: values, formulas (back to Excel's syntax), number formats, styles,
+  rich text, merged ranges, column widths, row heights, images and the page setup; also the files LibreOffice saves.
 - Images (step 4) are anchored at their cell with size and alternative text, and the page setup is written: paper,
   orientation, margins, fit to pages, print area and repeated rows.
 - Number formats (step 3) become ODF data styles: digits, grouping, scaling, percent, currency, scientific, fractions,

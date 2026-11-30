@@ -83,6 +83,16 @@ internal static class ReaderGuard
         return XDocument.Load(LimitXmlDepth(reader));
     }
 
+    /// <summary>
+    /// Loads a foreign XML part like <see cref="LoadXml(Stream)"/>, keeping whitespace-only text: in ODF a single space
+    /// between two spans of a paragraph is text.
+    /// </summary>
+    public static XDocument LoadXmlPreservingWhitespace(Stream stream)
+    {
+        using var reader = XmlReader.Create(stream, SafeXml);
+        return XDocument.Load(LimitXmlDepth(reader), LoadOptions.PreserveWhitespace);
+    }
+
     /// <summary>Loads foreign XML bytes; see <see cref="LoadXml(Stream)"/>.</summary>
     public static XDocument LoadXml(byte[] data) => LoadXml(new MemoryStream(data, writable: false));
 

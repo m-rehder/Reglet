@@ -26,6 +26,8 @@ internal static class OdsChecks
             TranslatesFormulas();
             TranslatesNumberFormats();
             WritesImagesAndPageSetup();
+            ReadsWhatItWrites();
+            ReadsTolerantly();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -434,6 +436,198 @@ internal static class OdsChecks
         Require((string?)layouts[1].Attribute(Fo + "page-width") == "595.276pt" && (string?)layouts[1].Attribute(Fo + "margin-top") == "54pt", "A4 with Excel's margins");
     }
 
+    private static Workbook Read(byte[] bytes) => new OdsWorkbookReader().Read(new MemoryStream(bytes));
+
+    /// <summary>Two workbooks hold the same: cells (value, formula, style), merges, widths, heights, images and page setup.</summary>
+    private static void RequireSame(Workbook expected, Workbook actual, string what, bool exactFormulas = true)
+    {
+        Require(expected.Worksheets.Select(sheet => sheet.Name).SequenceEqual(actual.Worksheets.Select(sheet => sheet.Name)), $"{what}: sheet names");
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        foreach (var sheet in expected.Worksheets)
+        {
+            var other = actual[sheet.Name];
+            foreach (var cell in sheet.Cells)
+            {
+                var read = other.Cell(cell.Row, cell.Column);
+                var where = $"{what}: '{sheet.Name}'!{cell.Reference}";
+                Require(cell.Formula is null ? read.Formula is null : (!exactFormulas || read.Formula == cell.Formula.Replace("_xlfn.", string.Empty, StringComparison.Ordinal)),
+                    $"{where} formula {read.Formula}, expected {cell.Formula}");
+                if (cell.Formula is null)
+                {
+                    var same = cell.Value switch
+                    {
+                        RichText rich => read.Value is RichText back && back.ToString() == rich.ToString()
+                            && back.Runs.Select(run => run.Font ?? CellFont.Default).SequenceEqual(rich.Runs.Select(run => run.Font ?? CellFont.Default)),
+                        DateOnly date => read.Value is DateTime back && back == date.ToDateTime(TimeOnly.MinValue),
+                        _ => Equals(cell.Value, read.Value),
+                    };
+                    Require(same, $"{where} value '{read.Value}' ({read.Value?.GetType().Name}), expected '{cell.Value}'");
+                }
+
+                var style = cell.Style with { NumberFormat = null };
+                if (style.Indent > 0 && style.HorizontalAlignment == CellHorizontalAlignment.General)
+                {
+                    style = style with { HorizontalAlignment = CellHorizontalAlignment.Left };
+                }
+
+                Require(read.Style with { NumberFormat = null } == style, $"{where} style {read.Style}, expected {style}");
+                Require(cell.Formula is not null || cell.GetFormattedText(german) == read.GetFormattedText(german),
+                    $"{where} shows '{read.GetFormattedText(german)}' ({read.Style.NumberFormat}), expected '{cell.GetFormattedText(german)}' ({cell.Style.NumberFormat})");
+            }
+
+            Require(sheet.MergedRanges.SequenceEqual(other.MergedRanges), $"{what}: merges of '{sheet.Name}'");
+            Require(sheet.ColumnWidths.All(entry => other.ColumnWidths.TryGetValue(entry.Key, out var width) && Math.Abs(width - entry.Value) < 0.02),
+                $"{what}: widths {string.Join(",", other.ColumnWidths)}");
+            Require(sheet.RowHeights.All(entry => other.RowHeights.TryGetValue(entry.Key, out var height) && Math.Abs(height - entry.Value) < 0.01), $"{what}: heights");
+            Require(sheet.Images.Count == other.Images.Count && sheet.Images.Zip(other.Images).All(pair => pair.First.Row == pair.Second.Row
+                && pair.First.Column == pair.Second.Column && pair.First.AlternativeText == pair.Second.AlternativeText
+                && (pair.First.WidthPixels ?? pair.First.Info.PixelWidth) == pair.Second.WidthPixels && pair.First.Data.Span.SequenceEqual(pair.Second.Data.Span)),
+                $"{what}: images of '{sheet.Name}'");
+            var setup = other.PageSetup;
+            Require(setup.Orientation == sheet.PageSetup.Orientation && setup.PaperSize == sheet.PageSetup.PaperSize
+                && setup.PrintArea == sheet.PageSetup.PrintArea && setup.RepeatRows == sheet.PageSetup.RepeatRows
+                && (setup.FitToPagesWide, setup.FitToPagesTall) == (sheet.PageSetup.FitToPagesWide is null && sheet.PageSetup.FitToPagesTall is null
+                    ? ((int?, int?))(null, null) : (sheet.PageSetup.FitToPagesWide ?? 1, sheet.PageSetup.FitToPagesTall ?? 1))
+                && Math.Abs(setup.Margins.Left.Points - sheet.PageSetup.Margins.Left.Points) < 0.01, $"{what}: page setup of '{sheet.Name}': {setup}");
+        }
+    }
+
+    private static Workbook Everything()
+    {
+        var workbook = Sample();
+        var formats = workbook.AddWorksheet("Formats");
+        for (var row = 0; row < FormatCodes.Length; row++)
+        {
+            for (var column = 0; column < 3; column++)
+            {
+                var cell = formats.Cell(row + 1, column + 1);
+                cell.Value = FormatCodes[row].Contains('@', StringComparison.Ordinal) ? "text" : FormatValues[column];
+                cell.Style = new CellStyle { NumberFormat = FormatCodes[row] };
+            }
+        }
+
+        var pages = Pages();
+        var page = workbook.AddWorksheet("My Sheet");
+        foreach (var cell in pages["My Sheet"].Cells)
+        {
+            page.Cell(cell.Row, cell.Column).Value = cell.Value;
+        }
+
+        foreach (var image in pages["My Sheet"].Images)
+        {
+            page.Images.Add(image);
+        }
+
+        page.PageSetup = pages["My Sheet"].PageSetup;
+        return workbook;
+    }
+
+    private static void ReadsWhatItWrites()
+    {
+        var workbook = Everything();
+        RequireSame(workbook, Read(Write(workbook).Bytes), "round trip");
+    }
+
+    private static void ReadsTolerantly()
+    {
+        // Rows and cells repeated to the sheet's end (as LibreOffice writes them) are not expanded into cells.
+        const string content = """
+            <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+            <office:automatic-styles><style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style></office:automatic-styles>
+            <office:body><office:spreadsheet><table:table table:name="T"><table:table-column table:number-columns-repeated="16384"/>
+            <table:table-row><table:table-cell office:value-type="float" office:value="1"/><table:table-cell table:number-columns-repeated="16383"/></table:table-row>
+            <table:table-row table:number-rows-repeated="3"><table:table-cell office:value-type="string"><text:p>  a <text:span>b</text:span>  c<text:s text:c="2"/>d</text:p><text:p>x</text:p></table:table-cell><table:table-cell table:style-name="ce1" table:number-columns-repeated="16383"/></table:table-row>
+            <table:table-row table:number-rows-repeated="1048572"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """;
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var writer = new StreamWriter(zip.CreateEntry("mimetype").Open()))
+            {
+                writer.Write("application/vnd.oasis.opendocument.spreadsheet");
+            }
+
+            using (var writer = new StreamWriter(zip.CreateEntry("content.xml").Open()))
+            {
+                writer.Write(content);
+            }
+        }
+
+        var sheet = Read(buffer.ToArray())["T"];
+        Require(sheet.Cells.Count(cell => cell.Value is not null) == 4 && sheet.Cell("A1").Value is 1.0, "values: " + sheet.Cells.Count());
+        Require(sheet.Cell("A2").Value is "a b c  d\nx" && sheet.Cell("A4").Value is "a b c  d\nx", "whitespace and repeated rows: '" + sheet.Cell("A2").Value + "'");
+        Require(!sheet.Cells.Any(cell => cell.Column > 1), "a styled cell repeated to the sheet's end is not expanded: " + sheet.Cells.Count());
+
+        try
+        {
+            new OdsWorkbookReader().Read(new MemoryStream([1, 2, 3]));
+            throw new InvalidOperationException("garbage was read");
+        }
+        catch (DocumentValidationException)
+        {
+        }
+    }
+
+    /// <summary>LibreOffice saves the XLSX of the sample as ODS in its own way; the reader gets the same workbook back.</summary>
+    private static void ReadsLibreOfficeFiles(string soffice, string work)
+    {
+        var workbook = Everything();
+        var source = Path.Combine(work, "everything.xlsx");
+        using (var file = File.Create(source))
+        {
+            new XlsxWorkbookWriter().WriteAsync(workbook, file).GetAwaiter().GetResult();
+        }
+
+        using (var process = Process.Start(new ProcessStartInfo(soffice, ["--headless", $"-env:UserInstallation=file://{work}/profile", "--convert-to", "ods", "--outdir", work, source])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!)
+        {
+            process.WaitForExit(120_000);
+        }
+
+        var read = Read(File.ReadAllBytes(Path.Combine(work, "everything.ods")));
+        var second = read["Second"];
+        for (var index = 0; index < Formulas.Length; index++)
+        {
+            // CONCAT without Excel's _xlfn. prefix in the XLSX is unknown to LibreOffice's import (the XLSX writer's
+            // matter, not the ODS reader's); TEXTJOIN, written with the prefix, is checked.
+            if (Formulas[index].Formula.StartsWith("CONCAT", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var cell = second.Cell(Formulas[index].Reference);
+            Require(cell.Formula is not null && Equals(cell.Value, FormulaValues[index]), $"LibreOffice's ODS: {Formulas[index].Formula} reads as {cell.Formula} = {cell.Value}");
+        }
+
+        var costs = read["Costs 2026"];
+        Require(costs.Cell("B1").Value?.ToString() == "  two  spaces\tand a tab" && costs.Cell("C1").Value?.ToString() == "line 1\nline 2"
+            && costs.Cell("E2").Value is RichText rich && rich.Runs.Count == 2 && rich.Runs[1].Font?.Bold == true, "LibreOffice's texts: " + costs.Cell("B1").Value);
+        Require(costs.Cell("A1").Style.Fill == Color.FromHex("DDEEFF") && costs.Cell("A1").Style.Font.Bold && costs.MergedRanges.Any(range => range.ToString() == "A5:C5")
+            && Math.Abs(costs.ColumnWidths[1] - 20) < 0.5 && Math.Abs(costs.RowHeights[1] - 30) < 0.5, $"LibreOffice's styles and geometry: widths {string.Join(",", costs.ColumnWidths.Take(3))}");
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        var formats = read["Formats"];
+        var mismatches = new List<string>();
+        for (var row = 0; row < FormatCodes.Length; row++)
+        {
+            var original = workbook["Formats"].Cell(row + 1, 1);
+            var cell = formats.Cell(row + 1, 1);
+            if (original.GetFormattedText(german) != cell.GetFormattedText(german))
+            {
+                mismatches.Add($"{FormatCodes[row]} reads as {cell.Style.NumberFormat}: '{cell.GetFormattedText(german)}', expected '{original.GetFormattedText(german)}'");
+            }
+        }
+
+        Require(mismatches.Count == 0, "LibreOffice's number formats:\n" + string.Join("\n", mismatches));
+        var page = read["My Sheet"];
+        Require(page.Images.Count == 2 && page.Images[0].AlternativeText == "Logo" && page.PageSetup.Orientation == PageOrientation.Landscape
+            && page.PageSetup.PrintArea == "A1:D20" && page.PageSetup.RepeatRows == (2, 3) && page.PageSetup.FitToPagesWide == 1,
+            $"LibreOffice's images and page: {page.Images.Count} {page.PageSetup}");
+    }
+
     private static void WritesDeterministically()
         => Require(Write(Sample()).Bytes.AsSpan().SequenceEqual(Write(Sample()).Bytes), "the same workbook gives the same bytes");
 
@@ -474,6 +668,7 @@ internal static class OdsChecks
             Require(back["Second"].Cell("A1").Value is 1.0, "second sheet");
             ShowsFormatsAsLibreOfficeReadsThem(soffice, work.FullName);
             KeepsImagesAndPageSetupInLibreOffice(soffice, work.FullName);
+            ReadsLibreOfficeFiles(soffice, work.FullName);
             for (var index = 0; index < Formulas.Length; index++)
             {
                 var cell = back["Second"].Cell(Formulas[index].Reference);
