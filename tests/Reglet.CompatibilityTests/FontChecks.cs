@@ -161,6 +161,12 @@ internal static class FontChecks
                 "Regular and Bold win over Light, Condensed and Semibold: " + string.Join(",", crowded.GetFaces("Dir").Select(face => face.StyleName)));
             var system = FontCollection.FromDirectories([directory.FullName]);
             Require(system.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]), "FromSystem chooses the same way.");
+
+            // A corrupted file and a CFF font (as in every macOS font directory) are skipped, the others stay.
+            File.WriteAllBytes(Path.Combine(directory.FullName, "3-broken.ttf"), [1, 2, 3, 4]);
+            File.WriteAllBytes(Path.Combine(directory.FullName, "4-cff.ttf"), [(byte)'O', (byte)'T', (byte)'T', (byte)'O', 0, 0, 0, 0, 0, 0, 0, 0]);
+            var skipped = FontCollection.FromDirectory(directory.FullName);
+            Require(skipped.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]), "unusable files are skipped");
         }
         finally
         {

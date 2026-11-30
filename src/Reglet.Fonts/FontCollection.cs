@@ -50,10 +50,11 @@ public sealed class FontCollection
     /// <summary>
     /// Loads all <c>.ttf</c> files and every font of the <c>.ttc</c> collections of a directory (non-recursive) under
     /// their family name. When several fonts claim the same family and style (Light, Condensed and Regular of one
-    /// family are all "normal"), one is chosen as described at <see cref="FromSystem"/>.
+    /// family are all "normal"), one is chosen as described at <see cref="FromSystem"/>. Fonts that cannot be used
+    /// (CFF outlines, a corrupted file) are skipped, as in <see cref="FromSystem"/>: a font directory in the wild
+    /// usually holds some.
     /// </summary>
-    /// <exception cref="FontException">A file is corrupted.</exception>
-    /// <exception cref="UnsupportedFeatureException">A font has outlines Reglet does not read (CFF).</exception>
+    /// <exception cref="FontException">The directory cannot be read.</exception>
     public static FontCollection FromDirectory(string directory)
     {
         ArgumentException.ThrowIfNullOrEmpty(directory);
@@ -68,7 +69,7 @@ public sealed class FontCollection
             throw new FontException("The font directory could not be read.", exception);
         }
 
-        return Choose(files.SelectMany(FontFace.LoadCollectionFile));
+        return Choose(LoadUsable(files));
     }
 
     /// <summary>
@@ -98,33 +99,42 @@ public sealed class FontCollection
                 continue;
             }
 
-            foreach (var file in files)
+            faces.AddRange(LoadUsable(files));
+        }
+
+        return Choose(faces);
+    }
+
+    /// <summary>The fonts of the files that can be used; CFF outlines, broken files and unreadable files are skipped.</summary>
+    private static List<FontFace> LoadUsable(IEnumerable<string> files)
+    {
+        var faces = new List<FontFace>();
+        foreach (var file in files)
+        {
+            IReadOnlyList<byte[]> members;
+            try
             {
-                IReadOnlyList<byte[]> members;
+                members = TrueTypeFont.CollectionMembers(File.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is FontException or IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var member in members)
+            {
                 try
                 {
-                    members = TrueTypeFont.CollectionMembers(File.ReadAllBytes(file));
+                    faces.Add(FontFace.Load(member));
                 }
-                catch (Exception exception) when (exception is FontException or IOException or UnauthorizedAccessException)
+                catch (Exception exception) when (exception is FontException or UnsupportedFeatureException or DocumentValidationException)
                 {
-                    continue;
-                }
-
-                foreach (var member in members)
-                {
-                    try
-                    {
-                        faces.Add(FontFace.Load(member));
-                    }
-                    catch (Exception exception) when (exception is FontException or UnsupportedFeatureException or DocumentValidationException)
-                    {
-                        // A system directory may contain CFF outlines or broken files: that font is skipped, the others stay.
-                    }
+                    // One unusable font of a collection is skipped, the others stay.
                 }
             }
         }
 
-        return Choose(faces);
+        return faces;
     }
 
     private static readonly HashSet<string> PlainStyles = new(StringComparer.OrdinalIgnoreCase)

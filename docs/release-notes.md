@@ -20,7 +20,10 @@
 - `FontCollection.FromDirectory` no longer fails when several fonts claim the same family and style, as the Light,
   Condensed and Regular fonts of one macOS `.ttc` all do. It now chooses, as `FromSystem` does: the weight closest to
   400 (700 for bold), then a plain style name (Regular, Bold, Italic, …), then the first file. `FromSystem` took the
-  first font before, so Chalkboard SE came out as Light. An unusable file still makes `FromDirectory` fail.
+  first font before, so Chalkboard SE came out as Light.
+- `FontCollection.FromDirectory` skips fonts it cannot use (CFF outlines, corrupted files) instead of failing on the
+  first, as `FromSystem` already did; a macOS font directory always holds some. This reverses the choice of 1.7.13.
+  Only a directory that cannot be read still fails.
 
 ### PDF
 
