@@ -53,6 +53,6 @@ implemented, the known limits, the open work and what is out of scope are kept i
 | [0044](ADR-0044-document-validator.md) | – | Accepted: a document validator for DOCX, XLSX, ODF and PDF in the new package Reglet.Validation (stage 1) |
 | [0045](ADR-0045-mcp-server.md) | – | Accepted: an MCP server (`reglet-mcp`, apps/Reglet.Mcp) with nine tools, files only inside roots |
 | [0046](ADR-0046-workbook-widths-indent-evaluation.md) | – | Accepted: column widths as Excel shows them, indented General cells aligned left, `WorksheetCell.Evaluate` for tests |
-| [0047](ADR-0047-ods-workbooks.md) | – | Proposed: workbooks as ODS in a new package Reglet.Ods, formulas translated to OpenFormula, number formats to ODF data styles |
+| [0047](ADR-0047-ods-workbooks.md) | – | Accepted: workbooks as ODS in a new package Reglet.Ods, formulas translated to OpenFormula, number formats to ODF data styles |
 
 A new ADR is added to this table; a change of a status goes into the feature matrix, not here.

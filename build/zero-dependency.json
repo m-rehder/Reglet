@@ -10,6 +10,7 @@
     "src/Reglet.Fonts/Reglet.Fonts.csproj",
     "src/Reglet.Hyphenation/Reglet.Hyphenation.csproj",
     "src/Reglet.Xlsx/Reglet.Xlsx.csproj",
+    "src/Reglet.Ods/Reglet.Ods.csproj",
     "src/Reglet.Validation/Reglet.Validation.csproj"
   ],
   "forbiddenReferences": ["PackageReference", "NativeReference", "COMReference"],

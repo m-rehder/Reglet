@@ -2652,6 +2652,24 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `new XlsxWriteOptions()`
 - `static XlsxWriteOptions Default { get; }` — Default options.
 
+## Reglet.Ods
+
+### Reglet
+
+#### OdsWorkbookWriter
+
+`sealed class OdsWorkbookWriter` — Writes a `Workbook` as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row heights. Formulas, number formats, images and the page setup follow in later steps and are reported.
+
+- `new OdsWorkbookWriter()`
+- `Task<WriteResult> WriteAsync(Workbook workbook, Stream output, OdsWriteOptions? options = null, CancellationToken cancellationToken = default)` — Writes the workbook to the stream.
+
+#### OdsWriteOptions
+
+`sealed record OdsWriteOptions : WriteOptions` — Options for the ODS writer.
+
+- `new OdsWriteOptions()`
+- `static OdsWriteOptions Default { get; }` — Default options.
+
 ## Reglet.Validation
 
 ### Reglet

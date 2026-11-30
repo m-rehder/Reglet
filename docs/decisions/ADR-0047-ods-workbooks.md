@@ -1,7 +1,6 @@
 # ADR-0047: Workbooks as ODS (LibreOffice Calc)
 
-Status: Proposed (2026-11-30); the product owner asked for ODS as the next step. The details below are recommended
-defaults.
+Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); step 1 done.
 
 ## Context
 
@@ -13,8 +12,9 @@ calculations. `Reglet.Validation` already validates ODS against the ODF 1.3/1.4 
 ## Decision
 
 1. **A new package `Reglet.Ods`** (→ Core) with `OdsWorkbookWriter` and `OdsWorkbookReader`, shaped like the XLSX
-   classes, so a caller switches format by switching the class. The ODF package writer (stored `mimetype` first,
-   `META-INF/manifest.xml`) moves from Reglet.Odt to Core (internal) and serves both, as the OPC writer did for XLSX.
+   classes, so a caller switches format by switching the class. Reglet.Ods has its own small ODF package writer
+   (stored `mimetype` first, `META-INF/manifest.xml`): Reglet.Odt's is tied to ODT encryption, and moving it would change
+   Reglet.Odt for nothing ODS needs yet (changed in step 1; share one in Core when ODS needs encryption).
    The facade does not reference Reglet.Ods.
 2. **Same model, same rules.** Nothing in the model changes. What XLSX writes, ODS writes; what one cannot show is
    reported, not dropped silently.
@@ -55,7 +55,7 @@ calculations. `Reglet.Validation` already validates ODS against the ODF 1.3/1.4 
 Each step is one commit with tests, docs (feature matrix, README table, `llms.txt`) and the Swift port in the same
 step, as usual:
 
-1. Package, ODF package writer in Core, writer for values, rich text, styles and geometry; validator green.
+1. Package, ODF package writer, writer for values, rich text, styles and geometry; validator green.
 2. Formula translation (both directions) and the recalculation check with LibreOffice (decision 4).
 3. Number formats to data styles (and back).
 4. Images and page setup.

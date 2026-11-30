@@ -1,0 +1,786 @@
+using System.Globalization;
+using System.Xml;
+
+namespace Reglet;
+
+/// <summary>
+/// Writes a <see cref="Workbook"/> as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich
+/// text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column
+/// widths and row heights. Formulas, number formats, images and the page setup follow in later steps and are reported.
+/// </summary>
+public sealed class OdsWorkbookWriter
+{
+    internal const string Office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+    internal const string Style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+    internal const string Text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    internal const string Table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+    internal const string Fo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+    internal const string Svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
+    internal const string Number = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
+
+    /// <summary>The workbook's default font, as for XLSX (LibreOffice shows Carlito where Calibri is missing).</summary>
+    private const string DefaultFont = "Calibri";
+    private const double DefaultFontSize = 11;
+
+    /// <summary>One indent step of Excel: three digit widths of the default font (7 px each at 96 dpi).</summary>
+    private const double IndentPoints = 3 * 7 * 0.75;
+
+    /// <summary>Writes the workbook to the stream.</summary>
+    /// <param name="workbook">The workbook; it needs at least one sheet.</param>
+    /// <param name="output">The target stream; it stays open.</param>
+    /// <param name="options">Writer options; null uses <see cref="OdsWriteOptions.Default"/>.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <exception cref="DocumentValidationException">The workbook has no sheet, or a sheet name is invalid or used twice.</exception>
+    public Task<WriteResult> WriteAsync(
+        Workbook workbook,
+        Stream output,
+        OdsWriteOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workbook);
+        ArgumentNullException.ThrowIfNull(output);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (workbook.Worksheets.Count == 0)
+        {
+            throw new DocumentValidationException("ODS: a workbook needs at least one sheet.");
+        }
+
+        // The same names as for XLSX: LibreOffice refuses the same characters, and a workbook stays writable as both.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sheet in workbook.Worksheets)
+        {
+            if (!Workbook.IsValidSheetName(sheet.Name) || !names.Add(sheet.Name))
+            {
+                throw new DocumentValidationException($"ODS: '{sheet.Name}' is not a valid or unique sheet name.");
+            }
+        }
+
+        var effective = options ?? OdsWriteOptions.Default;
+        var warnings = new List<WriteWarning>();
+        var handler = new UnsupportedFeatureHandler(effective.UnsupportedContent, warnings);
+        return WriterOutput.Write(
+            output,
+            stream =>
+            {
+                var styles = Styles.Collect(workbook, handler, warnings);
+                using var package = new OdsPackageWriter(stream, effective.InvalidXmlCharacters);
+                package.AddXmlPart("styles.xml", WriteStyles);
+                package.AddXmlPart("content.xml", writer => WriteContent(writer, workbook, styles, cancellationToken));
+                return null;
+            },
+            warnings,
+            effective,
+            cancellationToken);
+    }
+
+    private static void WriteStyles(XmlWriter writer)
+    {
+        writer.WriteStartElement("office", "document-styles", Office);
+        Namespaces(writer);
+        writer.WriteAttributeString("office", "version", Office, "1.3");
+        writer.WriteStartElement("office", "font-face-decls", Office);
+        FontFace(writer, DefaultFont);
+        writer.WriteEndElement();
+        writer.WriteStartElement("office", "styles", Office);
+        writer.WriteStartElement("style", "default-style", Style);
+        writer.WriteAttributeString("style", "family", Style, "table-cell");
+        writer.WriteStartElement("style", "text-properties", Style);
+        writer.WriteAttributeString("style", "font-name", Style, DefaultFont);
+        writer.WriteAttributeString("fo", "font-size", Fo, Points(DefaultFontSize));
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+        writer.WriteStartElement("style", "style", Style);
+        writer.WriteAttributeString("style", "name", Style, "Default");
+        writer.WriteAttributeString("style", "family", Style, "table-cell");
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+    }
+
+    private static void WriteContent(XmlWriter writer, Workbook workbook, Styles styles, CancellationToken cancellationToken)
+    {
+        writer.WriteStartElement("office", "document-content", Office);
+        Namespaces(writer);
+        writer.WriteAttributeString("office", "version", Office, "1.3");
+        writer.WriteStartElement("office", "font-face-decls", Office);
+        foreach (var font in styles.Fonts)
+        {
+            FontFace(writer, font);
+        }
+
+        writer.WriteEndElement();
+        styles.Write(writer);
+        writer.WriteStartElement("office", "body", Office);
+        writer.WriteStartElement("office", "spreadsheet", Office);
+        foreach (var sheet in workbook.Worksheets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            WriteSheet(writer, sheet, styles);
+        }
+
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+    }
+
+    private static void WriteSheet(XmlWriter writer, Worksheet sheet, Styles styles)
+    {
+        writer.WriteStartElement("table", "table", Table);
+        writer.WriteAttributeString("table", "name", Table, sheet.Name);
+
+        var cells = sheet.Cells.ToDictionary(cell => (cell.Row, cell.Column));
+        var lastColumn = new[] { 1, cells.Keys.Select(key => key.Column).DefaultIfEmpty(1).Max(), sheet.ColumnWidths.Keys.DefaultIfEmpty(1).Max(),
+            sheet.MergedRanges.Select(range => range.Last.Column).DefaultIfEmpty(1).Max() }.Max();
+        var lastRow = new[] { 1, cells.Keys.Select(key => key.Row).DefaultIfEmpty(1).Max(), sheet.RowHeights.Keys.DefaultIfEmpty(1).Max(),
+            sheet.MergedRanges.Select(range => range.Last.Row).DefaultIfEmpty(1).Max() }.Max();
+
+        // Columns: runs of equal width share one element.
+        for (var column = 1; column <= lastColumn;)
+        {
+            var style = styles.ColumnStyle(sheet, column);
+            var run = 1;
+            while (column + run <= lastColumn && styles.ColumnStyle(sheet, column + run) == style)
+            {
+                run++;
+            }
+
+            writer.WriteStartElement("table", "table-column", Table);
+            if (style is not null)
+            {
+                writer.WriteAttributeString("table", "style-name", Table, style);
+            }
+
+            Repeated(writer, "number-columns-repeated", run);
+            writer.WriteEndElement();
+            column += run;
+        }
+
+        var anchors = sheet.MergedRanges.ToDictionary(range => range.First);
+        var covered = new HashSet<(int Row, int Column)>(sheet.MergedRanges.SelectMany(range =>
+            Enumerable.Range(range.First.Row, range.Last.Row - range.First.Row + 1)
+                .SelectMany(row => Enumerable.Range(range.First.Column, range.Last.Column - range.First.Column + 1).Select(column => (row, column)))
+                .Where(position => position != range.First)));
+        var usedRows = new HashSet<int>(cells.Keys.Select(key => key.Row).Concat(covered.Select(position => position.Row)).Concat(anchors.Keys.Select(position => position.Row)));
+
+        for (var row = 1; row <= lastRow;)
+        {
+            var rowStyle = styles.RowStyle(sheet, row);
+            if (!usedRows.Contains(row))
+            {
+                // Empty rows with the same height are one element.
+                var run = 1;
+                while (row + run <= lastRow && !usedRows.Contains(row + run) && styles.RowStyle(sheet, row + run) == rowStyle)
+                {
+                    run++;
+                }
+
+                RowStart(writer, rowStyle, run);
+                writer.WriteStartElement("table", "table-cell", Table);
+                Repeated(writer, "number-columns-repeated", lastColumn);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                row += run;
+                continue;
+            }
+
+            RowStart(writer, rowStyle, 1);
+            var empty = 0;
+            for (var column = 1; column <= lastColumn; column++)
+            {
+                var cell = cells.GetValueOrDefault((row, column));
+                var isCovered = covered.Contains((row, column));
+                if (cell is null && !isCovered && !anchors.ContainsKey((row, column)))
+                {
+                    empty++;
+                    continue;
+                }
+
+                EmptyCells(writer, ref empty);
+                writer.WriteStartElement("table", isCovered ? "covered-table-cell" : "table-cell", Table);
+                if (anchors.TryGetValue((row, column), out var merged))
+                {
+                    Repeated(writer, "number-rows-spanned", merged.Last.Row - merged.First.Row + 1);
+                    Repeated(writer, "number-columns-spanned", merged.Last.Column - merged.First.Column + 1);
+                }
+
+                if (cell is not null)
+                {
+                    WriteCell(writer, cell, styles);
+                }
+
+                writer.WriteEndElement();
+            }
+
+            EmptyCells(writer, ref empty);
+            writer.WriteEndElement();
+            row++;
+        }
+
+        writer.WriteEndElement();
+    }
+
+    private static void RowStart(XmlWriter writer, string? style, int repeated)
+    {
+        writer.WriteStartElement("table", "table-row", Table);
+        if (style is not null)
+        {
+            writer.WriteAttributeString("table", "style-name", Table, style);
+        }
+
+        Repeated(writer, "number-rows-repeated", repeated);
+    }
+
+    private static void EmptyCells(XmlWriter writer, ref int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartElement("table", "table-cell", Table);
+        Repeated(writer, "number-columns-repeated", count);
+        writer.WriteEndElement();
+        count = 0;
+    }
+
+    private static void Repeated(XmlWriter writer, string attribute, int count)
+    {
+        if (count > 1)
+        {
+            writer.WriteAttributeString("table", attribute, Table, count.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static void WriteCell(XmlWriter writer, WorksheetCell cell, Styles styles)
+    {
+        if (styles.CellStyleName(cell) is { } style)
+        {
+            writer.WriteAttributeString("table", "style-name", Table, style);
+        }
+
+        // shortcut: a formula is not written until its translation to OpenFormula exists (ADR-0047 step 2); a cached
+        // value from a read workbook is kept.
+        switch (cell.Value)
+        {
+            case null:
+                break;
+            case double number:
+                writer.WriteAttributeString("office", "value-type", Office, "float");
+                writer.WriteAttributeString("office", "value", Office, number.ToString("R", CultureInfo.InvariantCulture));
+                break;
+            case DateTime date:
+                writer.WriteAttributeString("office", "value-type", Office, "date");
+                writer.WriteAttributeString("office", "date-value", Office, DateValue(date));
+                break;
+            case bool flag:
+                writer.WriteAttributeString("office", "value-type", Office, "boolean");
+                writer.WriteAttributeString("office", "boolean-value", Office, flag ? "true" : "false");
+                break;
+            case string text:
+                writer.WriteAttributeString("office", "value-type", Office, "string");
+                foreach (var line in text.Split('\n'))
+                {
+                    writer.WriteStartElement("text", "p", Text);
+                    WriteText(writer, line.TrimEnd('\r'), atStart: true);
+                    writer.WriteEndElement();
+                }
+
+                break;
+            case RichText rich:
+                writer.WriteAttributeString("office", "value-type", Office, "string");
+                WriteRichText(writer, rich, styles);
+                break;
+        }
+    }
+
+    /// <summary>A date as <c>office:date-value</c>: the day alone, or with the time when it has one.</summary>
+    internal static string DateValue(DateTime date)
+        => date.TimeOfDay == TimeSpan.Zero
+            ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : date.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.');
+
+    private static void WriteRichText(XmlWriter writer, RichText rich, Styles styles)
+    {
+        // Each line of the cell is its own paragraph; a run that holds a line break continues in the next one.
+        writer.WriteStartElement("text", "p", Text);
+        var atStart = true;
+        foreach (var run in rich.Runs)
+        {
+            var parts = run.Text.Split('\n');
+            for (var index = 0; index < parts.Length; index++)
+            {
+                if (index > 0)
+                {
+                    writer.WriteEndElement();
+                    writer.WriteStartElement("text", "p", Text);
+                    atStart = true;
+                }
+
+                var part = parts[index].TrimEnd('\r');
+                if (part.Length == 0)
+                {
+                    continue;
+                }
+
+                var style = styles.TextStyle(run.Font);
+                if (style is not null)
+                {
+                    writer.WriteStartElement("text", "span", Text);
+                    writer.WriteAttributeString("text", "style-name", Text, style);
+                }
+
+                WriteText(writer, part, atStart);
+                atStart = false;
+                if (style is not null)
+                {
+                    writer.WriteEndElement();
+                }
+            }
+        }
+
+        writer.WriteEndElement();
+    }
+
+    /// <summary>
+    /// Text with ODF's white-space rules: a space at the start of a paragraph and every space after another one are
+    /// <c>text:s</c>, a tab is <c>text:tab</c>; otherwise a reader collapses them.
+    /// </summary>
+    private static void WriteText(XmlWriter writer, string text, bool atStart)
+    {
+        var start = 0;
+        var previousSpace = atStart;
+        for (var index = 0; index < text.Length; index++)
+        {
+            var c = text[index];
+            if (c == '\t' || (c == ' ' && previousSpace))
+            {
+                writer.WriteString(text[start..index]);
+                if (c == '\t')
+                {
+                    writer.WriteStartElement("text", "tab", Text);
+                    writer.WriteEndElement();
+                    start = index + 1;
+                    previousSpace = false;
+                    continue;
+                }
+
+                var end = index;
+                while (end < text.Length && text[end] == ' ')
+                {
+                    end++;
+                }
+
+                writer.WriteStartElement("text", "s", Text);
+                Repeated(writer, end - index, "c");
+                writer.WriteEndElement();
+                start = end;
+                index = end - 1;
+                previousSpace = true;
+                continue;
+            }
+
+            previousSpace = c == ' ';
+        }
+
+        writer.WriteString(text[start..]);
+
+        static void Repeated(XmlWriter writer, int count, string attribute)
+        {
+            if (count > 1)
+            {
+                writer.WriteAttributeString("text", attribute, Text, count.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+    }
+
+    private static void Namespaces(XmlWriter writer)
+    {
+        writer.WriteAttributeString("xmlns", "style", null, Style);
+        writer.WriteAttributeString("xmlns", "text", null, Text);
+        writer.WriteAttributeString("xmlns", "table", null, Table);
+        writer.WriteAttributeString("xmlns", "fo", null, Fo);
+        writer.WriteAttributeString("xmlns", "svg", null, Svg);
+        writer.WriteAttributeString("xmlns", "number", null, Number);
+    }
+
+    private static void FontFace(XmlWriter writer, string name)
+    {
+        writer.WriteStartElement("style", "font-face", Style);
+        writer.WriteAttributeString("style", "name", Style, name);
+        writer.WriteAttributeString("svg", "font-family", Svg, name.Contains(' ', StringComparison.Ordinal) ? $"'{name}'" : name);
+        writer.WriteEndElement();
+    }
+
+    /// <summary>
+    /// A column width as LibreOffice reads Excel's: the stored width (digits plus Excel's 5 px padding, in 1/256, as the
+    /// XLSX writer stores it, ADR-0046) times 5.55 pt. Measured on LibreOffice 26.8 (20 → 4.055 cm, 8.43 → 1.79 cm,
+    /// 50 → 9.929 cm), so a workbook shows the same as XLSX and as ODS there, and LibreOffice saves it back as 20.
+    /// </summary>
+    internal static double ColumnWidthPoints(double displayed)
+        => Math.Min(255, Math.Truncate(((displayed * 7) + 5) / 7 * 256) / 256) * 5.55;
+
+    internal static string Points(double points) => points.ToString("0.###", CultureInfo.InvariantCulture) + "pt";
+
+    internal static string Hex(Color color) => $"#{color.Red:x2}{color.Green:x2}{color.Blue:x2}";
+
+    /// <summary>
+    /// The automatic styles of a workbook, collected before the content is written: cell styles, text styles of rich
+    /// text runs, column and row styles, and the data styles of dates and booleans.
+    /// </summary>
+    private sealed class Styles
+    {
+        private const string DateStyle = "N1";
+        private const string DateTimeStyle = "N2";
+        private const string BooleanStyle = "N3";
+
+        private readonly Dictionary<(CellStyle Style, string? Data), string> _cells = [];
+        private readonly Dictionary<CellFont, string> _texts = [];
+        private readonly Dictionary<double, string> _columns = [];
+        private readonly Dictionary<double, string> _rows = [];
+        private readonly SortedSet<string> _fonts = new(StringComparer.Ordinal) { DefaultFont };
+        private readonly HashSet<string> _data = [];
+
+        public IEnumerable<string> Fonts => _fonts;
+
+        public static Styles Collect(Workbook workbook, UnsupportedFeatureHandler handler, List<WriteWarning> warnings)
+        {
+            var styles = new Styles();
+            foreach (var sheet in workbook.Worksheets)
+            {
+                foreach (var cell in sheet.Cells)
+                {
+                    styles.CellStyleName(cell);
+                    if (cell.Value is RichText rich)
+                    {
+                        foreach (var run in rich.Runs)
+                        {
+                            styles.TextStyle(run.Font);
+                        }
+                    }
+                }
+
+                foreach (var width in sheet.ColumnWidths.Values)
+                {
+                    styles.Register(styles._columns, width, "co");
+                }
+
+                foreach (var height in sheet.RowHeights.Values)
+                {
+                    styles.Register(styles._rows, height, "ro");
+                }
+
+                if (sheet.Cells.Any(cell => cell.Formula is not null))
+                {
+                    handler.Report($"ODS: formulas are not written yet (sheet '{sheet.Name}'); the cells keep only a cached value.");
+                }
+
+                if (sheet.Cells.Any(cell => cell.Style.NumberFormat is { } format && !format.Equals("General", StringComparison.OrdinalIgnoreCase)))
+                {
+                    handler.Report($"ODS: number formats are not written yet (sheet '{sheet.Name}'); numbers show as General, dates as yyyy-mm-dd.");
+                }
+
+                if (sheet.Images.Count > 0)
+                {
+                    handler.Report($"ODS: images are not written yet (sheet '{sheet.Name}').");
+                }
+
+                if (sheet.PageSetup != new SheetPageSetup())
+                {
+                    handler.Report($"ODS: the page setup is not written yet (sheet '{sheet.Name}').");
+                }
+
+                var hidden = sheet.MergedRanges
+                    .SelectMany(range => sheet.Cells.Where(cell => cell.Value is not null && (cell.Row, cell.Column) != range.First
+                        && cell.Row >= range.First.Row && cell.Row <= range.Last.Row && cell.Column >= range.First.Column && cell.Column <= range.Last.Column))
+                    .Select(cell => cell.Reference)
+                    .ToList();
+                if (hidden.Count > 0)
+                {
+                    warnings.Add(new WriteWarning($"ODS: in '{sheet.Name}' the cells {string.Join(", ", hidden)} lie inside a merged range; LibreOffice shows only its top-left cell."));
+                }
+            }
+
+            return styles;
+        }
+
+        public string? ColumnStyle(Worksheet sheet, int column)
+            => sheet.ColumnWidths.TryGetValue(column, out var width) ? _columns[width] : null;
+
+        public string? RowStyle(Worksheet sheet, int row)
+            => sheet.RowHeights.TryGetValue(row, out var height) ? _rows[height] : null;
+
+        /// <summary>The automatic style of a cell; null when it has none (default style, a text or number value).</summary>
+        public string? CellStyleName(WorksheetCell cell)
+        {
+            var data = cell.Value switch
+            {
+                DateTime date => date.TimeOfDay == TimeSpan.Zero ? DateStyle : DateTimeStyle,
+                bool => BooleanStyle,
+                _ => null,
+            };
+
+            // An indented General cell is written left aligned, as Excel indents only left or right aligned text (ADR-0046).
+            var style = cell.Style with { NumberFormat = null };
+            if (style.Indent > 0 && style.HorizontalAlignment == CellHorizontalAlignment.General)
+            {
+                style = style with { HorizontalAlignment = CellHorizontalAlignment.Left };
+            }
+
+            if (style == CellStyle.Default && data is null)
+            {
+                return null;
+            }
+
+            if (!_cells.TryGetValue((style, data), out var name))
+            {
+                name = "ce" + (_cells.Count + 1).ToString(CultureInfo.InvariantCulture);
+                _cells.Add((style, data), name);
+                Font(style.Font);
+                if (data is not null)
+                {
+                    _data.Add(data);
+                }
+            }
+
+            return name;
+        }
+
+        public string? TextStyle(CellFont? font)
+        {
+            if (font is null || font == CellFont.Default)
+            {
+                return null;
+            }
+
+            if (!_texts.TryGetValue(font, out var name))
+            {
+                name = "T" + (_texts.Count + 1).ToString(CultureInfo.InvariantCulture);
+                _texts.Add(font, name);
+                Font(font);
+            }
+
+            return name;
+        }
+
+        private void Font(CellFont font)
+        {
+            if (font.Name is { Length: > 0 } family)
+            {
+                _fonts.Add(family);
+            }
+        }
+
+        private void Register(Dictionary<double, string> table, double value, string prefix)
+        {
+            if (!table.ContainsKey(value))
+            {
+                table.Add(value, prefix + (table.Count + 1).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        public void Write(XmlWriter writer)
+        {
+            writer.WriteStartElement("office", "automatic-styles", Office);
+            WriteDataStyles(writer);
+            foreach (var (width, name) in _columns)
+            {
+                writer.WriteStartElement("style", "style", Style);
+                writer.WriteAttributeString("style", "name", Style, name);
+                writer.WriteAttributeString("style", "family", Style, "table-column");
+                writer.WriteStartElement("style", "table-column-properties", Style);
+
+                writer.WriteAttributeString("style", "column-width", Style, Points(ColumnWidthPoints(width)));
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            foreach (var (height, name) in _rows)
+            {
+                writer.WriteStartElement("style", "style", Style);
+                writer.WriteAttributeString("style", "name", Style, name);
+                writer.WriteAttributeString("style", "family", Style, "table-row");
+                writer.WriteStartElement("style", "table-row-properties", Style);
+                writer.WriteAttributeString("style", "row-height", Style, Points(height));
+                writer.WriteAttributeString("style", "use-optimal-row-height", Style, "false");
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            foreach (var ((style, data), name) in _cells)
+            {
+                WriteCellStyle(writer, name, style, data);
+            }
+
+            foreach (var (font, name) in _texts)
+            {
+                writer.WriteStartElement("style", "style", Style);
+                writer.WriteAttributeString("style", "name", Style, name);
+                writer.WriteAttributeString("style", "family", Style, "text");
+                TextProperties(writer, font);
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private void WriteDataStyles(XmlWriter writer)
+        {
+            // shortcut: dates show as ISO 8601 (Excel's locale short date has no locale-free ODF form); number formats
+            // replace this in ADR-0047 step 3.
+            if (_data.Contains(DateStyle) || _data.Contains(DateTimeStyle))
+            {
+                foreach (var (name, withTime) in new[] { (DateStyle, false), (DateTimeStyle, true) }.Where(entry => _data.Contains(entry.Item1)))
+                {
+                    writer.WriteStartElement("number", "date-style", Number);
+                    writer.WriteAttributeString("style", "name", Style, name);
+                    Part(writer, "year");
+                    Literal(writer, "-");
+                    Part(writer, "month");
+                    Literal(writer, "-");
+                    Part(writer, "day");
+                    if (withTime)
+                    {
+                        Literal(writer, " ");
+                        Part(writer, "hours");
+                        Literal(writer, ":");
+                        Part(writer, "minutes");
+                    }
+
+                    writer.WriteEndElement();
+                }
+            }
+
+            if (_data.Contains(BooleanStyle))
+            {
+                writer.WriteStartElement("number", "boolean-style", Number);
+                writer.WriteAttributeString("style", "name", Style, BooleanStyle);
+                writer.WriteStartElement("number", "boolean", Number);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            static void Part(XmlWriter writer, string name)
+            {
+                writer.WriteStartElement("number", name, Number);
+                writer.WriteAttributeString("number", "style", Number, "long");
+                writer.WriteEndElement();
+            }
+
+            static void Literal(XmlWriter writer, string text) => writer.WriteElementString("number", "text", Number, text);
+        }
+
+        private static void WriteCellStyle(XmlWriter writer, string name, CellStyle style, string? data)
+        {
+            writer.WriteStartElement("style", "style", Style);
+            writer.WriteAttributeString("style", "name", Style, name);
+            writer.WriteAttributeString("style", "family", Style, "table-cell");
+            writer.WriteAttributeString("style", "parent-style-name", Style, "Default");
+            if (data is not null)
+            {
+                writer.WriteAttributeString("style", "data-style-name", Style, data);
+            }
+
+            writer.WriteStartElement("style", "table-cell-properties", Style);
+            if (style.Fill is { } fill)
+            {
+                writer.WriteAttributeString("fo", "background-color", Fo, Hex(fill));
+            }
+
+            Border(writer, "border-top", style.Border.Top);
+            Border(writer, "border-bottom", style.Border.Bottom);
+            Border(writer, "border-left", style.Border.Left);
+            Border(writer, "border-right", style.Border.Right);
+            if (style.VerticalAlignment != CellVerticalAlignment.Bottom)
+            {
+                writer.WriteAttributeString("style", "vertical-align", Style, style.VerticalAlignment == CellVerticalAlignment.Top ? "top" : "middle");
+            }
+
+            if (style.WrapText)
+            {
+                writer.WriteAttributeString("fo", "wrap-option", Fo, "wrap");
+            }
+
+            if (style.HorizontalAlignment != CellHorizontalAlignment.General)
+            {
+                writer.WriteAttributeString("style", "text-align-source", Style, "fix");
+            }
+
+            writer.WriteEndElement();
+
+            if (style.HorizontalAlignment != CellHorizontalAlignment.General || style.Indent > 0)
+            {
+                writer.WriteStartElement("style", "paragraph-properties", Style);
+                if (style.HorizontalAlignment != CellHorizontalAlignment.General)
+                {
+                    writer.WriteAttributeString("fo", "text-align", Fo, style.HorizontalAlignment switch
+                    {
+                        CellHorizontalAlignment.Center => "center",
+                        CellHorizontalAlignment.Right => "end",
+                        _ => "start",
+                    });
+                }
+
+                if (style.Indent > 0)
+                {
+                    writer.WriteAttributeString("fo", "margin-left", Fo, Points(style.Indent * IndentPoints));
+                }
+
+                writer.WriteEndElement();
+            }
+
+            if (style.Font != CellFont.Default)
+            {
+                TextProperties(writer, style.Font);
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void Border(XmlWriter writer, string side, CellBorderLine? line)
+        {
+            if (line is null)
+            {
+                return;
+            }
+
+            var width = line.Style switch
+            {
+                CellBorderStyle.Medium => 1.75,
+                CellBorderStyle.Thick => 2.5,
+                _ => 0.75,
+            };
+            writer.WriteAttributeString("fo", side, Fo, $"{Points(width)} solid {Hex(line.Color ?? new Color(0, 0, 0))}");
+        }
+
+        private static void TextProperties(XmlWriter writer, CellFont font)
+        {
+            writer.WriteStartElement("style", "text-properties", Style);
+            if (font.Name is { Length: > 0 } family)
+            {
+                writer.WriteAttributeString("style", "font-name", Style, family);
+            }
+
+            if (font.Size is { } size)
+            {
+                writer.WriteAttributeString("fo", "font-size", Fo, Points(size));
+            }
+
+            if (font.Bold)
+            {
+                writer.WriteAttributeString("fo", "font-weight", Fo, "bold");
+            }
+
+            if (font.Italic)
+            {
+                writer.WriteAttributeString("fo", "font-style", Fo, "italic");
+            }
+
+            if (font.Color is { } color)
+            {
+                writer.WriteAttributeString("fo", "color", Fo, Hex(color));
+            }
+
+            writer.WriteEndElement();
+        }
+    }
+}

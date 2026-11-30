@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Workbooks (ODS)
+
+- New package `Reglet.Ods` (ADR-0047, step 1): `OdsWorkbookWriter` writes a `Workbook` as ODS for LibreOffice Calc —
+  text (spaces and tabs kept), rich text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap,
+  indent), merged ranges, column widths and row heights. Column widths follow LibreOffice's reading of Excel widths, so
+  a workbook looks the same there as XLSX and as ODS. Formulas, number formats, images and the page setup are reported
+  until the next steps add them. Files pass the ODF 1.3 schema; LibreOffice opens them and saves the same values.
+
 ### DOCX
 
 - Reading a DOCX took time quadratic in the number of body elements since 1.7.8: the check for the paragraph Reglet

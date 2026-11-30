@@ -794,9 +794,9 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 
 ## Workbooks (ODS)
 
-[ADR-0047](decisions/ADR-0047-ods-workbooks.md) (proposed 2026-11-30): the same workbook model as ODS in a new package `Reglet.Ods`.
+[ADR-0047](decisions/ADR-0047-ods-workbooks.md) (accepted 2026-11-30): the same workbook model as ODS in a new package `Reglet.Ods`.
 
-- [ ] Package, ODF package writer in Core, writer for values, rich text, styles and geometry
+- [x] Package and writer (2026-11-30): text with spaces and tabs (`text:s`, `text:tab`), line breaks as paragraphs, rich text as spans, numbers, dates (ISO 8601 until number formats exist), booleans, cell styles (font, fill, borders, alignment, wrap, indent; an indented General cell left aligned), merged ranges with covered cells, column widths as LibreOffice reads Excel widths (stored width × 5.55 pt), row heights; ODF 1.3 schema valid; LibreOffice 26.8 opens the file and saves the values, styles, merge and geometry back as XLSX (`OdsChecks`, with `REGLET_SOFFICE`); Swift byte-identical (cross-parity `workbook.ods`). Own small ODF package writer instead of Reglet.Odt's (tied to ODT encryption)
 - [ ] Formulas translated to OpenFormula and back; check whether LibreOffice computes formulas without cached values
 - [ ] Number formats to ODF data styles and back
 - [ ] Images and page setup
