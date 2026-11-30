@@ -24,6 +24,9 @@
 - `FontCollection.FromDirectory` skips fonts it cannot use (CFF outlines, corrupted files) instead of failing on the
   first, as `FromSystem` already did; a macOS font directory always holds some. This reverses the choice of 1.7.13.
   Only a directory that cannot be read still fails.
+- A font whose license forbids embedding (OS/2 fsType) is reported only when text asks for its family and gets another
+  font because of it, once per font. Before, every such font of a `FontCollection` was reported, so a system font
+  directory produced reports for fonts the document never uses, and `UnsupportedContent = Fail` aborted on them.
 
 ### PDF
 

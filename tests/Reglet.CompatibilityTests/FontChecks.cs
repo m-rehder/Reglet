@@ -265,6 +265,21 @@ internal static class FontChecks
         Expect<UnsupportedFeatureException>(
             () => WritePdf(document, new PdfWriteOptions { FontCollection = collection, UnsupportedContent = UnsupportedContentBehavior.Fail }),
             "In fail mode a restricted license aborts.");
+
+        // A restricted font the document does not ask for (one of many in a font directory) is not reported, also not
+        // in fail mode; a restricted bold style is reported when bold text of the family is drawn with its regular style.
+        var unused = PortableDocument.Create().Paragraph(p => p.Span("AB")).Build();
+        var quiet = Write(unused, new PdfWriteOptions { FontCollection = collection, UnsupportedContent = UnsupportedContentBehavior.Fail });
+        Require(!quiet.Warnings.Any(), "an unused restricted font is not reported");
+        var mixed = FontCollection.Empty.Add(FontFace.Load(BuildFont("Mix", "Regular")))
+            .Add(FontFace.Load(BuildFont("Mix", "Bold", weight: 700, fsSelection: 0x20, fsType: 0x0002)));
+        var regularOnly = Write(PortableDocument.Create().Paragraph(p => p.Span("AB", fontFamily: "Mix")).Build(), new PdfWriteOptions { FontCollection = mixed });
+        Require(!regularOnly.Warnings.Any(), "regular text of the family does not touch the restricted bold");
+        var boldText = Write(PortableDocument.Create().Paragraph(p => p.Span("AB", fontFamily: "Mix", bold: true)).Paragraph(p => p.Span("CD", fontFamily: "Mix", bold: true)).Build(), new PdfWriteOptions { FontCollection = mixed });
+        Require(boldText.Warnings.Count(warning => warning.Message.Contains("fsType", StringComparison.Ordinal)) == 1, "bold text reports the restricted bold once");
+
+        static WriteResult Write(PortableDocument document, PdfWriteOptions options)
+            => new PdfDocumentWriter().WriteAsync(document, Stream.Null, options).GetAwaiter().GetResult();
     }
 
     private static void KeepsFullFontWhenSubsettingIsForbidden()

@@ -13,14 +13,21 @@ internal sealed class PdfFontCatalog
     private readonly bool _requireEmbeddedFonts;
     private readonly string? _defaultFamily;
     private readonly Dictionary<string, PdfFontHandle> _handles = new(StringComparer.Ordinal);
+    private readonly FontCollection? _restrictedFonts;
+    private readonly UnsupportedFeatureHandler? _handler;
+    private readonly HashSet<string> _reportedRestricted = new(StringComparer.Ordinal);
 
     public PdfFontCatalog(
         PdfStandardFontManager standardFonts,
         PdfTrueTypeFontManager? embeddedFonts,
         FontCollection? embeddedSources,
         bool requireEmbeddedFonts = false,
-        string? defaultFamily = null)
+        string? defaultFamily = null,
+        FontCollection? restrictedFonts = null,
+        UnsupportedFeatureHandler? handler = null)
     {
+        _restrictedFonts = restrictedFonts;
+        _handler = handler;
         _defaultFamily = defaultFamily;
         ArgumentNullException.ThrowIfNull(standardFonts);
         _standardFonts = standardFonts;
@@ -34,6 +41,7 @@ internal sealed class PdfFontCatalog
 
     public PdfFontHandle GetFont(string? family, bool bold, bool italic)
     {
+        ReportRestricted(family, bold, italic);
         if (_embeddedFonts is not null && _embeddedSources is not null)
         {
             // Without its own family, the default font is searched under the key ""
@@ -93,6 +101,34 @@ internal sealed class PdfFontCatalog
         }
 
         return standardHandle;
+    }
+
+    /// <summary>
+    /// Reports a font whose license forbids embedding once, when text asks for its family and gets another font
+    /// because of it; a restricted font the document never asks for is not reported.
+    /// </summary>
+    private void ReportRestricted(string? family, bool bold, bool italic)
+    {
+        if (_restrictedFonts is null || _handler is null)
+        {
+            return;
+        }
+
+        var lookup = string.IsNullOrEmpty(family) ? string.Empty : family;
+        if (lookup.Length == 0 && !_restrictedFonts.Contains(lookup) && !string.IsNullOrEmpty(_defaultFamily))
+        {
+            lookup = _defaultFamily;
+        }
+
+        // Reported when the family has no embeddable font at all (its text falls back), or when the requested style
+        // exists only as a restricted font (an embeddable style of the family is drawn instead).
+        if (_restrictedFonts.Match(lookup, bold, italic) is { } restricted
+            && (_embeddedSources?.Match(lookup, bold, italic) is not { } embeddable
+                || (restricted is { SyntheticBold: false, SyntheticItalic: false } && embeddable is not { SyntheticBold: false, SyntheticItalic: false }))
+            && _reportedRestricted.Add(restricted.Face.PostScriptName))
+        {
+            _handler.Report($"PDF: the font '{restricted.Face.PostScriptName}' does not permit embedding according to its license (OS/2 fsType) and is not used.");
+        }
     }
 
     private static byte[] EncodeGlyphs(PdfEmbeddedFont embedded, string text)

@@ -68,7 +68,7 @@ public sealed class PdfCanvas
         _measureFonts = new PdfFontCatalog(
             new PdfStandardFontManager(file, resources),
             new PdfTrueTypeFontManager(file, resources, _options.Kerning, _options.Ligatures),
-            PdfDocumentBuilder.ResolveFonts(_options, new UnsupportedFeatureHandler(UnsupportedContentBehavior.Warn, [])),
+            PdfDocumentBuilder.ResolveFonts(_options),
             requireEmbeddedFonts: _options.PdfA != PdfAConformance.None);
     }
 

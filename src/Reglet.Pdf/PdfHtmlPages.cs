@@ -27,7 +27,7 @@ internal static class PdfHtmlWriter
         using var buffer = new MemoryStream();
         var result = await new PdfDocumentWriter().WriteAsync(document, buffer, pdf, cancellationToken).ConfigureAwait(false);
         var warnings = result.Warnings.ToList();
-        var fonts = PdfDocumentBuilder.ResolveFonts(pdf, new UnsupportedFeatureHandler(UnsupportedContentBehavior.Warn, []));
+        var fonts = PdfDocumentBuilder.ResolveFonts(pdf);
         var html = PdfDocumentReader.PagesToHtml(
             buffer.ToArray(), document.Metadata, fonts, settings, new UnsupportedFeatureHandler(pdf.UnsupportedContent, warnings), cancellationToken);
         await output.WriteAsync(new UTF8Encoding(false).GetBytes(html), cancellationToken).ConfigureAwait(false);

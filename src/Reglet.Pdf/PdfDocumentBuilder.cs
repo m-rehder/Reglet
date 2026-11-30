@@ -284,14 +284,16 @@ internal static class PdfDocumentBuilder
         }
 
         var standardFonts = new PdfStandardFontManager(file, resources);
-        var fonts = ResolveFonts(options, handler);
+        var allFonts = MergeFonts(options);
         var embeddedFonts = new PdfTrueTypeFontManager(file, resources, options.Kerning, options.Ligatures);
         var fontCatalog = new PdfFontCatalog(
             standardFonts,
             embeddedFonts,
-            fonts,
+            allFonts?.Where(face => face.CanEmbed),
             requireEmbeddedFonts: options.PdfA != PdfAConformance.None,
-            defaultFamily: document.Defaults.FontFamily);
+            defaultFamily: document.Defaults.FontFamily,
+            restrictedFonts: allFonts?.Where(face => !face.CanEmbed),
+            handler: handler);
 
         // Headers, footers and page decoration are drawn on every page (a footer twice: measured,
         // then drawn); their warnings are collected here and reported once each.
@@ -955,11 +957,15 @@ internal static class PdfDocumentBuilder
     }
 
     /// <summary>
-    /// merges <see cref="PdfWriteOptions.FontCollection"/> and <see cref="PdfWriteOptions.Fonts"/>
-    /// together and checks the embedding rights. A font that per OS/2 must not be embedded
-    /// is allowed is reported (warning or error depending on <c>UnsupportedContent</c>).
+    /// The fonts of <see cref="PdfWriteOptions.FontCollection"/> and <see cref="PdfWriteOptions.Fonts"/> that may be
+    /// embedded. A font whose license (OS/2 fsType) forbids embedding is left out; its text falls back to the standard
+    /// fonts (or, for PDF/A, is rejected). The writer reports such a font only when text asks for it
+    /// (<see cref="PdfFontCatalog"/>), not for every font of a directory.
     /// </summary>
-    internal static FontCollection? ResolveFonts(PdfWriteOptions options, UnsupportedFeatureHandler handler)
+    internal static FontCollection? ResolveFonts(PdfWriteOptions options) => MergeFonts(options)?.Where(face => face.CanEmbed);
+
+    /// <summary>Merges <see cref="PdfWriteOptions.FontCollection"/> and <see cref="PdfWriteOptions.Fonts"/>.</summary>
+    internal static FontCollection? MergeFonts(PdfWriteOptions options)
     {
         var fonts = options.FontCollection;
         if (options.Fonts is { Count: > 0 } legacy)
@@ -979,24 +985,6 @@ internal static class PdfDocumentBuilder
             }
         }
 
-        if (fonts is null)
-        {
-            return null;
-        }
-
-        foreach (var family in fonts.Families.Order(StringComparer.Ordinal))
-        {
-            foreach (var face in fonts.GetFaces(family))
-            {
-                if (!face.CanEmbed)
-                {
-                    handler.Report($"PDF: the font '{face.PostScriptName}' does not permit embedding according to its license (OS/2 fsType) and is not used.");
-                }
-            }
-        }
-
-        // A font whose license forbids embedding is not embedded; its text falls back to the
-        // standard fonts (or, for PDF/A, is rejected as text without an embedded font).
-        return fonts.Where(face => face.CanEmbed);
+        return fonts;
     }
 }
