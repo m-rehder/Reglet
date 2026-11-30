@@ -23,6 +23,7 @@ internal static class OdsChecks
             WritesCellsAndStyles();
             WritesGeometry();
             ReportsLaterSteps();
+            TranslatesFormulas();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -72,9 +73,25 @@ internal static class OdsChecks
         sheet.ColumnWidths[1] = 20;
         sheet.ColumnWidths[2] = 20;
         sheet.RowHeights[1] = 30;
-        workbook.AddWorksheet("Second").Cell("A1").Value = 1;
+        var second = workbook.AddWorksheet("Second");
+        second.Cell("A1").Value = 1;
+        foreach (var (reference, formula) in Formulas)
+        {
+            second.Cell(reference).Formula = formula;
+        }
+
         return workbook;
     }
+
+    /// <summary>Formulas of the sample's second sheet and the value LibreOffice calculates for each.</summary>
+    private static readonly (string Reference, string Formula)[] Formulas =
+    [
+        ("B1", "A1*2"), ("C1", "SUM(A1:B1)"), ("D1", "'Costs 2026'!A2+1"), ("E1", "IF(A1>0,\"pos\",\"neg\")"),
+        ("F1", "CONCAT(\"a\",\"b\")"), ("G1", "AND(TRUE,NOT(FALSE))"), ("H1", "ROUND(2.345,2)"),
+        ("I1", "_xlfn.TEXTJOIN(\"-\",TRUE,\"x\",\"y\")"), ("J1", "SUM($A$1:B1)*(1+1)"),
+    ];
+
+    private static readonly object[] FormulaValues = [2.0, 3.0, 13.5, "pos", "ab", true, 2.35, "x-y", 6.0];
 
     private static (byte[] Bytes, WriteResult Result) Write(Workbook workbook, OdsWriteOptions? options = null)
     {
@@ -173,11 +190,11 @@ internal static class OdsChecks
         var workbook = new Workbook();
         var sheet = workbook.AddWorksheet("Later");
         sheet.Cell("A1").Value = 2;
-        sheet.Cell("A2").Formula = "A1*2";
+        sheet.Cell("A2").Formula = "Total*2";
         sheet.Cell("A3").Style = new CellStyle { NumberFormat = "0.00" };
         sheet.PageSetup = sheet.PageSetup with { Orientation = PageOrientation.Landscape };
         var warnings = Write(workbook).Result.Warnings.Select(warning => warning.Message).ToList();
-        Require(warnings.Count == 3 && warnings.Any(message => message.Contains("formulas", StringComparison.Ordinal))
+        Require(warnings.Count == 3 && warnings.Any(message => message.Contains("'Later'!A2 uses the name 'Total'", StringComparison.Ordinal))
             && warnings.Any(message => message.Contains("number formats", StringComparison.Ordinal))
             && warnings.Any(message => message.Contains("page setup", StringComparison.Ordinal)), "later steps are reported: " + string.Join("; ", warnings));
 
@@ -198,6 +215,43 @@ internal static class OdsChecks
         catch (DocumentValidationException)
         {
         }
+    }
+
+    private static void TranslatesFormulas()
+    {
+        foreach (var (excel, open) in new[]
+        {
+            ("A1*2", "of:=[.A1]*2"),
+            ("SUM($A$1:B$2,7)", "of:=SUM([.$A$1:.B$2];7)"),
+            ("'My sheet'!A1+Data!B2:C3", "of:=['My sheet'.A1]+['Data'.B2:.C3]"),
+            ("'It''s'!A1", "of:=['It''s'.A1]"),
+            ("SUM(A:C)+SUM(2:3)", "of:=SUM([.A:.C])+SUM([.2:.3])"),
+            ("IF(A1>=1,\"a,b\"\"c\",FALSE)", "of:=IF([.A1]>=1;\"a,b\"\"c\";FALSE())"),
+            ("LOG10(100)+(1+2)*3", "of:=LOG10(100)+(1+2)*3"),
+            ("_xlfn.CONCAT(\"a\",T.DIST(1,5,TRUE))", "of:=COM.MICROSOFT.CONCAT(\"a\";COM.MICROSOFT.T.DIST(1;5;TRUE()))"),
+            ("IFERROR(1/0,#N/A)&\"x\"", "of:=IFERROR(1/0;#N/A)&\"x\""),
+            ("-A1%^2<>1.5E+3", "of:=-[.A1]%^2<>1.5E+3"),
+        })
+        {
+            var (translated, problem) = OdsFormula.ToOpenFormula(excel);
+            Require(translated == open, $"{excel} → {translated ?? problem}, expected {open}");
+            var (back, backProblem) = OdsFormula.ToExcel(open);
+            var expected = excel.Replace("_xlfn.", string.Empty, StringComparison.Ordinal).Replace("Data!", "Data!", StringComparison.Ordinal);
+            Require(back == expected, $"{open} → {back ?? backProblem}, expected {expected}");
+        }
+
+        foreach (var (excel, problem) in new[]
+        {
+            ("Total*2", "the name 'Total'"), ("SUM((A1,B1))", "union"), ("{1,2}", "array"), ("Table1[Col]", "name"),
+            ("[Book.xlsx]Sheet!A1", "structured"), ("SUM(A1", "unbalanced"), ("\"open", "unterminated"),
+        })
+        {
+            Require(OdsFormula.ToOpenFormula(excel) is (null, { } found) && found.Contains(problem, StringComparison.Ordinal), $"{excel} is refused for {problem}: {OdsFormula.ToOpenFormula(excel)}");
+        }
+
+        Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]+['x'.A1:'y'.B2]") is (null, _), "a 3-D reference is refused");
+        Require(OdsFormula.ToExcel("of:=['A1'.A1]") is ("'A1'!A1", null), "a sheet named like a cell stays quoted");
+        Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
     }
 
     private static void WritesDeterministically()
@@ -238,6 +292,12 @@ internal static class OdsChecks
             Require(sheet.MergedRanges.Any(range => range.ToString() == "A5:C5") && Math.Abs(sheet.ColumnWidths[1] - 20) < 0.5 && Math.Abs(sheet.RowHeights[1] - 30) < 0.5,
                 $"merge and geometry: widths {string.Join(",", sheet.ColumnWidths)} heights {string.Join(",", sheet.RowHeights)}");
             Require(back["Second"].Cell("A1").Value is 1.0, "second sheet");
+            for (var index = 0; index < Formulas.Length; index++)
+            {
+                var cell = back["Second"].Cell(Formulas[index].Reference);
+                Require(cell.Formula is not null && Equals(cell.Value, FormulaValues[index]),
+                    $"LibreOffice calculates {Formulas[index].Formula}: {cell.Value} ({cell.Formula}), expected {FormulaValues[index]}");
+            }
         }
         finally
         {

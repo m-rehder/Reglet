@@ -5,8 +5,9 @@ namespace Reglet;
 
 /// <summary>
 /// Writes a <see cref="Workbook"/> as ODS (OpenDocument Spreadsheet, LibreOffice Calc; ADR-0047): sheets, text, rich
-/// text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column
-/// widths and row heights. Formulas, number formats, images and the page setup follow in later steps and are reported.
+/// text, numbers, dates, booleans, formulas (translated to OpenFormula without cached values; LibreOffice calculates
+/// them on load), cell styles (font, fill, borders, alignment, wrap, indent), merged ranges, column widths and row
+/// heights. Number formats, images and the page setup follow in later steps and are reported.
 /// </summary>
 public sealed class OdsWorkbookWriter
 {
@@ -17,6 +18,9 @@ public sealed class OdsWorkbookWriter
     internal const string Fo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
     internal const string Svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
     internal const string Number = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
+
+    /// <summary>OpenFormula; without this declaration LibreOffice does not read <c>of:=</c> and every formula is Err:510.</summary>
+    internal const string OpenFormula = "urn:oasis:names:tc:opendocument:xmlns:of:1.2";
 
     /// <summary>The workbook's default font, as for XLSX (LibreOffice shows Carlito where Calibri is missing).</summary>
     private const string DefaultFont = "Calibri";
@@ -258,8 +262,21 @@ public sealed class OdsWorkbookWriter
             writer.WriteAttributeString("table", "style-name", Table, style);
         }
 
-        // shortcut: a formula is not written until its translation to OpenFormula exists (ADR-0047 step 2); a cached
-        // value from a read workbook is kept.
+        if (styles.Formula(cell) is { } formula)
+        {
+            writer.WriteAttributeString("table", "formula", Table, formula);
+        }
+        else if (cell.Formula is { } untranslated)
+        {
+            // A formula the translator cannot read is shown as its text (reported when the styles were collected).
+            writer.WriteAttributeString("office", "value-type", Office, "string");
+            writer.WriteStartElement("text", "p", Text);
+            WriteText(writer, "=" + untranslated, atStart: true);
+            writer.WriteEndElement();
+            return;
+        }
+
+        // A formula cell keeps the value a reader cached; LibreOffice calculates it again anyway.
         switch (cell.Value)
         {
             case null:
@@ -401,6 +418,7 @@ public sealed class OdsWorkbookWriter
         writer.WriteAttributeString("xmlns", "fo", null, Fo);
         writer.WriteAttributeString("xmlns", "svg", null, Svg);
         writer.WriteAttributeString("xmlns", "number", null, Number);
+        writer.WriteAttributeString("xmlns", "of", null, OpenFormula);
     }
 
     private static void FontFace(XmlWriter writer, string name)
@@ -439,6 +457,7 @@ public sealed class OdsWorkbookWriter
         private readonly Dictionary<double, string> _rows = [];
         private readonly SortedSet<string> _fonts = new(StringComparer.Ordinal) { DefaultFont };
         private readonly HashSet<string> _data = [];
+        private readonly Dictionary<WorksheetCell, string> _formulas = [];
 
         public IEnumerable<string> Fonts => _fonts;
 
@@ -469,9 +488,17 @@ public sealed class OdsWorkbookWriter
                     styles.Register(styles._rows, height, "ro");
                 }
 
-                if (sheet.Cells.Any(cell => cell.Formula is not null))
+                foreach (var cell in sheet.Cells.Where(cell => cell.Formula is not null))
                 {
-                    handler.Report($"ODS: formulas are not written yet (sheet '{sheet.Name}'); the cells keep only a cached value.");
+                    var (formula, problem) = OdsFormula.ToOpenFormula(cell.Formula!);
+                    if (formula is not null)
+                    {
+                        styles._formulas.Add(cell, formula);
+                    }
+                    else
+                    {
+                        handler.Report($"ODS: the formula of '{sheet.Name}'!{cell.Reference} uses {problem}; it is written as text.");
+                    }
                 }
 
                 if (sheet.Cells.Any(cell => cell.Style.NumberFormat is { } format && !format.Equals("General", StringComparison.OrdinalIgnoreCase)))
@@ -502,6 +529,8 @@ public sealed class OdsWorkbookWriter
 
             return styles;
         }
+
+        public string? Formula(WorksheetCell cell) => _formulas.GetValueOrDefault(cell);
 
         public string? ColumnStyle(Worksheet sheet, int column)
             => sheet.ColumnWidths.TryGetValue(column, out var width) ? _columns[width] : null;

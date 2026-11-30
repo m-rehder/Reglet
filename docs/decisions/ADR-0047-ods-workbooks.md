@@ -1,6 +1,6 @@
 # ADR-0047: Workbooks as ODS (LibreOffice Calc)
 
-Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); step 1 done.
+Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); steps 1 and 2 done.
 
 ## Context
 
@@ -24,9 +24,11 @@ calculations. `Reglet.Validation` already validates ODS against the ODF 1.3/1.4 
    formulas: cell and range references (`A1`, `$A$1`, `A1:B2`, `A:C`, `1:3`) become `[.A1]`, `[.$A$1]`, `[.A1:.B2]`;
    sheet references (`'Sheet 2'!A1`) become `['Sheet 2'.A1]`; argument separators become `;`; string literals are kept.
    Function names are written as they are (Excel and OpenFormula share the common ones); a formula the translator
-   cannot read is written as text in the cell and reported. **No cached values**, as in XLSX — *to check first*: whether
-   LibreOffice computes a formula without `office:value` on load, or needs the document setting to recalculate. If it
-   does not, the writer stores the values `WorksheetCell.Evaluate` can compute and reports the rest.
+   cannot read is written as text in the cell and reported. **No cached values**, as in XLSX: LibreOffice 26.8 calculates
+   a formula without `office:value` on load (checked in step 2). The `of` namespace must be declared on the document, or
+   LibreOffice reads every formula as Err:510. Functions Excel added from 2010 on (`IFS`, `XLOOKUP`, `CONCAT`,
+   `STDEV.S`, …) need the prefix `COM.MICROSOFT.`; older dotted names (`ERROR.TYPE`, `DAYS360`) fail with it, so the
+   writer keeps a list of the 61 functions checked against LibreOffice.
 5. **Number formats are translated** from Excel format codes to ODF data styles (`number:number-style`,
    `number:percentage-style`, `number:currency-style`, `number:date-style`, `number:time-style`): digits, decimals,
    grouping, percent, scientific, literals, currency tokens, dates and times, sections (positive; negative;

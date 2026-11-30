@@ -1,0 +1,407 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Reglet;
+
+/// <summary>
+/// Translates formulas between the model's Excel syntax (A1 references, <c>,</c> between arguments, without the leading
+/// <c>=</c>) and OpenFormula as ODF stores it (<c>of:=</c>, <c>[.A1]</c>, <c>;</c>), ADR-0047 step 2. Strings, numbers,
+/// operators and error values are the same in both; references, separators, booleans and the names of the newer
+/// Excel functions differ.
+/// </summary>
+internal static partial class OdsFormula
+{
+    /// <summary>
+    /// Excel functions LibreOffice reads in ODF only with the <c>COM.MICROSOFT.</c> prefix (checked on LibreOffice 26.8:
+    /// without it they give #NAME?, with it the right value). Older names (ERROR.TYPE, DAYS360) work without and fail
+    /// with it, so the prefix is not added to every dotted name.
+    /// </summary>
+    private static readonly HashSet<string> Microsoft = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AGGREGATE", "BINOM.DIST", "CEILING.MATH", "CEILING.PRECISE", "CHISQ.DIST", "CHOOSECOLS", "CONCAT",
+        "CONFIDENCE.NORM", "COVARIANCE.P", "COVARIANCE.S", "EXPON.DIST", "F.DIST", "FILTER", "FLOOR.MATH",
+        "FLOOR.PRECISE", "FORECAST.LINEAR", "GAMMA.DIST", "IFS", "ISO.CEILING", "LET", "LOGNORM.DIST", "MAXIFS",
+        "MINIFS", "MODE.MULT", "MODE.SNGL", "NETWORKDAYS.INTL", "NORM.DIST", "NORM.INV", "NORM.S.DIST", "NORM.S.INV",
+        "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTRANK.INC", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC",
+        "RANDARRAY", "RANK.AVG", "RANK.EQ", "SEQUENCE", "SORT", "SORTBY", "STDEV.P", "STDEV.S", "SWITCH", "T.DIST",
+        "T.INV", "TAKE", "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TOCOL", "UNIQUE", "VAR.P", "VAR.S", "VSTACK",
+        "WEIBULL.DIST", "WORKDAY.INTL", "XLOOKUP", "XMATCH", "Z.TEST",
+    };
+
+    private const string MicrosoftPrefix = "COM.MICROSOFT.";
+
+    /// <summary>A sheet prefix (<c>'My sheet'!</c> or <c>Data!</c>) and a cell, area, column or row reference.</summary>
+    [GeneratedRegex(@"\G(?:(?<sheet>'(?:[^']|'')+'|[A-Za-z_À-￿][\w.À-￿]*)!)?(?<ref>\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[0-9]{1,7}:\$?[0-9]{1,7})(?![\w.(!À-￿])")]
+    private static partial Regex ExcelReference();
+
+    [GeneratedRegex(@"\G[A-Za-z_À-￿][\w.À-￿]*")]
+    private static partial Regex Name();
+
+    [GeneratedRegex(@"\G(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")]
+    private static partial Regex NumberToken();
+
+    [GeneratedRegex(@"\G#(?:N/A|DIV/0!|VALUE!|REF!|NAME\?|NUM!|NULL!|GETTING_DATA)")]
+    private static partial Regex ErrorToken();
+
+    /// <summary>Excel's formula as OpenFormula (<c>of:=…</c>); null and the reason when it uses something not translated.</summary>
+    public static (string? Formula, string? Problem) ToOpenFormula(string excel)
+    {
+        var output = new StringBuilder("of:=");
+        var groups = new Stack<bool>(); // true: the parentheses of a function call
+        var index = 0;
+        while (index < excel.Length)
+        {
+            var c = excel[index];
+            if (c == '"')
+            {
+                var end = StringEnd(excel, index);
+                if (end < 0)
+                {
+                    return (null, "an unterminated string");
+                }
+
+                output.Append(excel, index, end - index);
+                index = end;
+            }
+            else if (c == '#' && ErrorToken().Match(excel, index) is { Success: true } error)
+            {
+                output.Append(error.Value);
+                index += error.Length;
+            }
+            else if (ExcelReference().Match(excel, index) is { Success: true } reference)
+            {
+                output.Append(OpenReference(reference.Groups["sheet"].Value, reference.Groups["ref"].Value));
+                index += reference.Length;
+            }
+            else if (char.IsAsciiDigit(c) || (c == '.' && index + 1 < excel.Length && char.IsAsciiDigit(excel[index + 1])))
+            {
+                var number = NumberToken().Match(excel, index);
+                output.Append(number.Value);
+                index += number.Length;
+            }
+            else if (Name().Match(excel, index) is { Success: true } name)
+            {
+                index += name.Length;
+                var isCall = index < excel.Length && excel[index] == '(';
+                var upper = name.Value.ToUpperInvariant();
+                if (isCall)
+                {
+                    var function = StripExcelPrefix(name.Value);
+                    output.Append(Microsoft.Contains(function) ? MicrosoftPrefix + function.ToUpperInvariant() : function);
+                }
+                else if (upper is "TRUE" or "FALSE")
+                {
+                    output.Append(upper).Append("()");
+                }
+                else
+                {
+                    return (null, $"the name '{name.Value}' (defined names are not translated)");
+                }
+            }
+            else
+            {
+                switch (c)
+                {
+                    case '(':
+                        // A call's parenthesis follows its name directly; anything else groups an expression.
+                        groups.Push(index > 0 && output.Length > 0 && Name().IsMatch(LastWord(output)));
+                        output.Append(c);
+                        break;
+                    case ')':
+                        if (groups.Count == 0)
+                        {
+                            return (null, "an unbalanced parenthesis");
+                        }
+
+                        groups.Pop();
+                        output.Append(c);
+                        break;
+                    case ',':
+                        if (groups.Count == 0 || !groups.Peek())
+                        {
+                            return (null, "the union operator (a comma outside a function call)");
+                        }
+
+                        output.Append(';');
+                        break;
+                    case '{' or '}':
+                        return (null, "an array constant");
+                    case '[':
+                        return (null, "a structured table reference");
+                    case '!' or '\'':
+                        return (null, "a reference to another workbook or an invalid sheet reference");
+                    default:
+                        // shortcut: a space between two references (Excel's intersection) is copied as a space; translate
+                        // it to OpenFormula's '!' when a workbook needs it.
+                        output.Append(c);
+                        break;
+                }
+
+                index++;
+            }
+        }
+
+        return groups.Count == 0 ? (output.ToString(), null) : (null, "an unbalanced parenthesis");
+    }
+
+    /// <summary>OpenFormula as Excel's syntax (for the reader); null and the reason when it cannot be translated.</summary>
+    public static (string? Formula, string? Problem) ToExcel(string openFormula)
+    {
+        var body = openFormula.StartsWith("of:", StringComparison.Ordinal) ? openFormula[3..] : openFormula;
+        if (body.StartsWith('='))
+        {
+            body = body[1..];
+        }
+
+        var output = new StringBuilder();
+        var groups = new Stack<bool>();
+        var index = 0;
+        while (index < body.Length)
+        {
+            var c = body[index];
+            if (c == '"')
+            {
+                var end = StringEnd(body, index);
+                if (end < 0)
+                {
+                    return (null, "an unterminated string");
+                }
+
+                output.Append(body, index, end - index);
+                index = end;
+            }
+            else if (c == '[')
+            {
+                var end = ReferenceEnd(body, index);
+                if (end < 0 || ExcelReferenceOf(body[(index + 1)..(end - 1)]) is not { } reference)
+                {
+                    return (null, "a reference that is not a cell, area, column or row of this workbook");
+                }
+
+                output.Append(reference);
+                index = end;
+            }
+            else if (c == '#' && ErrorToken().Match(body, index) is { Success: true } error)
+            {
+                output.Append(error.Value);
+                index += error.Length;
+            }
+            else if (char.IsAsciiDigit(c) || (c == '.' && index + 1 < body.Length && char.IsAsciiDigit(body[index + 1])))
+            {
+                var number = NumberToken().Match(body, index);
+                output.Append(number.Value);
+                index += number.Length;
+            }
+            else if (Name().Match(body, index) is { Success: true } name)
+            {
+                index += name.Length;
+                var function = name.Value.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase) ? name.Value[MicrosoftPrefix.Length..] : name.Value;
+                if (function.ToUpperInvariant() is "TRUE" or "FALSE" && body.AsSpan(index).StartsWith("()"))
+                {
+                    output.Append(function.ToUpperInvariant());
+                    index += 2;
+                }
+                else if (index < body.Length && body[index] == '(')
+                {
+                    output.Append(function);
+                }
+                else
+                {
+                    return (null, $"the name '{name.Value}' (named ranges are not translated)");
+                }
+            }
+            else
+            {
+                switch (c)
+                {
+                    case '(':
+                        groups.Push(Name().IsMatch(LastWord(output)));
+                        output.Append(c);
+                        break;
+                    case ')':
+                        if (groups.Count == 0)
+                        {
+                            return (null, "an unbalanced parenthesis");
+                        }
+
+                        groups.Pop();
+                        output.Append(c);
+                        break;
+                    case ';':
+                        if (groups.Count == 0 || !groups.Peek())
+                        {
+                            return (null, "a separator outside a function call");
+                        }
+
+                        output.Append(',');
+                        break;
+                    case '{' or '}' or '!' or '~':
+                        return (null, "an array constant or a reference operator");
+                    default:
+                        output.Append(c);
+                        break;
+                }
+
+                index++;
+            }
+        }
+
+        return groups.Count == 0 ? (output.ToString(), null) : (null, "an unbalanced parenthesis");
+    }
+
+    /// <summary>The index after the closing quote of a string literal (<c>""</c> inside is an escaped quote); -1 if none.</summary>
+    private static int StringEnd(string text, int start)
+    {
+        for (var index = start + 1; index < text.Length; index++)
+        {
+            if (text[index] != '"')
+            {
+                continue;
+            }
+
+            if (index + 1 < text.Length && text[index + 1] == '"')
+            {
+                index++;
+                continue;
+            }
+
+            return index + 1;
+        }
+
+        return -1;
+    }
+
+    /// <summary>The index after the <c>]</c> of an OpenFormula reference, skipping quoted sheet names; -1 if none.</summary>
+    private static int ReferenceEnd(string text, int start)
+    {
+        var quoted = false;
+        for (var index = start + 1; index < text.Length; index++)
+        {
+            if (text[index] == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (text[index] == ']' && !quoted)
+            {
+                return index + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>The word that ends the output so far (a function name before its parenthesis).</summary>
+    private static string LastWord(StringBuilder output)
+    {
+        var end = output.Length;
+        var start = end;
+        while (start > 0 && (char.IsLetterOrDigit(output[start - 1]) || output[start - 1] is '_' or '.'))
+        {
+            start--;
+        }
+
+        return output.ToString(start, end - start);
+    }
+
+    private static string StripExcelPrefix(string name)
+        => name.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase) ? StripExcelPrefix(name[6..])
+            : name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase) ? StripExcelPrefix(name[6..])
+            : name;
+
+    /// <summary><c>'Sheet 2'</c>/<c>Data</c> and <c>A1:B2</c> as <c>['Sheet 2'.A1:.B2]</c>; a sheet name is always quoted.</summary>
+    private static string OpenReference(string sheet, string reference)
+    {
+        var prefix = sheet.Length == 0 ? string.Empty : sheet[0] == '\'' ? sheet : "'" + sheet + "'";
+        var parts = reference.Split(':');
+        return parts.Length == 1 ? $"[{prefix}.{parts[0]}]" : $"[{prefix}.{parts[0]}:.{parts[1]}]";
+    }
+
+    /// <summary>The inside of an OpenFormula reference (<c>.A1</c>, <c>$'Sheet 2'.A1:.B2</c>) in Excel's syntax; null if it is no local reference.</summary>
+    private static string? ExcelReferenceOf(string inside)
+    {
+        var parts = SplitArea(inside);
+        if (parts is null)
+        {
+            return null;
+        }
+
+        string? sheet = null;
+        var cells = new List<string>();
+        foreach (var part in parts)
+        {
+            var dot = LastDotOutsideQuotes(part);
+            if (dot < 0)
+            {
+                return null;
+            }
+
+            var partSheet = part[..dot].TrimStart('$');
+            if (partSheet.Length > 0)
+            {
+                // An area's second part may repeat the sheet; another sheet (a 3-D reference) is not translated.
+                if (sheet is not null && partSheet != sheet)
+                {
+                    return null;
+                }
+
+                sheet = partSheet;
+            }
+
+            cells.Add(part[(dot + 1)..]);
+        }
+
+        var reference = string.Join(":", cells);
+        if (!ExcelReference().Match(reference).Success || ExcelReference().Match(reference).Length != reference.Length)
+        {
+            return null;
+        }
+
+        return sheet is null ? reference : ExcelSheet(sheet) + "!" + reference;
+    }
+
+    private static List<string>? SplitArea(string inside)
+    {
+        var quoted = false;
+        for (var index = 0; index < inside.Length; index++)
+        {
+            if (inside[index] == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (inside[index] == ':' && !quoted)
+            {
+                return [inside[..index], inside[(index + 1)..]];
+            }
+        }
+
+        return [inside];
+    }
+
+    private static int LastDotOutsideQuotes(string part)
+    {
+        var quoted = false;
+        var last = -1;
+        for (var index = 0; index < part.Length; index++)
+        {
+            if (part[index] == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (part[index] == '.' && !quoted)
+            {
+                last = index;
+            }
+        }
+
+        return last;
+    }
+
+    /// <summary>A sheet name as Excel writes it: bare when it is a plain word that is no cell reference, quoted otherwise.</summary>
+    private static string ExcelSheet(string sheet)
+    {
+        var name = sheet.Length >= 2 && sheet[0] == '\'' && sheet[^1] == '\'' ? sheet[1..^1].Replace("''", "'", StringComparison.Ordinal) : sheet;
+        var plain = name.Length > 0 && (char.IsAsciiLetter(name[0]) || name[0] == '_') && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
+            && !ExcelReference().IsMatch(name);
+        return plain ? name : "'" + name.Replace("'", "''", StringComparison.Ordinal) + "'";
+    }
+}
