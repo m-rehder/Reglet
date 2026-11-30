@@ -344,7 +344,15 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         if (builder.Inlines.Count > 0)
         {
             Count();
-            output.Add(new Paragraph(builder.Inlines.ToArray()) { Style = builder.Style ?? ParagraphStyle.Default });
+            var style = builder.Style ?? ParagraphStyle.Default;
+
+            // A browser puts a paragraph's top margin after a table; the model only has the space after paragraphs.
+            if (output.Count > 0 && output[^1] is TableBlock && style.SpaceBefore is null)
+            {
+                style = style with { SpaceBefore = Typography.ParagraphSpaceAfter };
+            }
+
+            output.Add(new Paragraph(builder.Inlines.ToArray()) { Style = style });
         }
 
         output.AddRange(builder.Images);
@@ -631,10 +639,18 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         try
         {
             Count();
+            // As in a browser: no grid without a border attribute, columns sized by their content unless widths are given.
             var border = int.TryParse(table.Attribute("border"), NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0
                 ? new ParagraphBorder()
-                : null;
-            output.Add(new TableBlock(tableRows) { Border = border });
+                : ParagraphBorder.None;
+            var percents = ColumnPercents(table, rows, tableRows);
+            output.Add(new TableBlock(tableRows)
+            {
+                Border = border,
+                ColumnWidthPercents = percents,
+                AutoFit = percents is null,
+                WidthPercent = Percent(table) is { } tableWidth && tableWidth <= TableBlock.MaxWidthPercent ? tableWidth : null,
+            });
         }
         catch (ArgumentException)
         {
@@ -644,6 +660,59 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 output.AddRange(cell.Blocks);
             }
         }
+    }
+
+    /// <summary>
+    /// Column widths in percent from <c>col</c> elements or, without them, from the cells of the first row; columns
+    /// without a width share the rest. Null when no column has a percent width or the widths do not fit the table.
+    /// </summary>
+    // shortcut: only percent widths are read (pixel widths are ignored); add pixels when templates need fixed widths.
+    private IReadOnlyList<double>? ColumnPercents(HtmlNode table, List<(HtmlNode Row, bool InHead)> rows, List<TableRow> tableRows)
+    {
+        var cols = table.Children.SelectMany(child => child.Name == "colgroup" ? child.Children : [child]).Where(child => child.Name == "col").ToList();
+        // The width of a col applies to each column it spans; the width of a cell to all its columns together.
+        var sources = cols.Count > 0
+            ? cols.Select(col => (Node: col, Span: Span(col.Attribute("span")), Share: 1))
+            : rows.Count > 0
+                ? rows[0].Row.Children.Where(cell => cell.Name is "td" or "th").Select(cell => (Node: cell, Span: Span(cell.Attribute("colspan")), Share: Span(cell.Attribute("colspan"))))
+                : [];
+        var columns = tableRows.Max(row => row.Cells.Sum(cell => cell.ColumnSpan));
+        var declared = new List<double?>();
+        foreach (var (node, span, share) in sources)
+        {
+            // More declared columns than the table has cannot fit; stop before many col spans grow the list.
+            if (declared.Count > columns)
+            {
+                break;
+            }
+
+            declared.AddRange(Enumerable.Repeat(Percent(node) / share, span));
+        }
+
+        if (declared.All(percent => percent is null))
+        {
+            return null;
+        }
+
+        var known = declared.Sum(percent => percent ?? 0);
+        var missing = declared.Count(percent => percent is null);
+        if (declared.Count != columns || known > 100 + 1e-9 || (missing > 0 && known >= 100))
+        {
+            Warn("HTML: column widths that do not fit the table are ignored.");
+            return null;
+        }
+
+        return declared.Select(percent => percent ?? (100 - known) / missing).ToArray();
+    }
+
+    /// <summary>A width in percent from the <c>style</c> or the <c>width</c> attribute; null for other units.</summary>
+    private static double? Percent(HtmlNode element)
+    {
+        var value = (HtmlStyles.Declarations(element.Attribute("style")).GetValueOrDefault("width") ?? element.Attribute("width"))?.Trim();
+        return value is [.., '%'] && double.TryParse(value[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var percent)
+            && double.IsFinite(percent) && percent > 0
+            ? percent
+            : null;
     }
 
     private static int Span(string? value)

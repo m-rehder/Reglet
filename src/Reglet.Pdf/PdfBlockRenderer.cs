@@ -4379,8 +4379,9 @@ internal sealed class PdfBlockRenderer
                     var longestWord = atoms.Where(atom => !atom.IsTab && !atom.IsHardBreak)
                         .SelectMany(SplitAtSpaces).Select(MeasureAtom).DefaultIfEmpty(0).Max();
                     var longestLine = withMaximum ? WrapAtoms(atoms, double.MaxValue).Select(LineWidth).DefaultIfEmpty(0).Max() : 0;
-                    minimum[column] = Math.Max(minimum[column], longestWord + padding);
-                    maximum[column] = Math.Max(maximum[column], Math.Max(longestWord, longestLine) + padding);
+                    // 0.01 pt of slack: a column exactly as wide as its longest word lost it to rounding and split it ("Pos" | ".").
+                    minimum[column] = Math.Max(minimum[column], longestWord + padding + 0.01);
+                    maximum[column] = Math.Max(maximum[column], Math.Max(longestWord, longestLine) + padding + 0.01);
                 }
 
                 column += span;

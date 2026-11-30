@@ -724,6 +724,7 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 
 - [x] Project `Reglet.Html`, `DocumentFormat.Html`, facade (`DocumentReader`, `DocumentWriter`, extensions `.html`/`.htm`, `MailMerge`)
 - [x] Reader: tokenizer and tree builder (implied end tags, void elements, character references, encodings), mapping of blocks, inline formatting, lists, tables, images from `data:` URIs, links, `title`
+- [x] Reader: tables as a browser shows them (2026-11-30): no grid without `border`, columns by content (AutoFit), percent column widths from `<col>` or the first row (the rest shared, widths that do not fit reported), table width in percent; a paragraph after a table gets space before. Not read: pixel widths, `cellpadding`, CSS borders, `margin-top`/`margin-bottom`
 - [x] Reader: security (nothing fetched, scripts and styles dropped, link targets checked, limits) and reports
 - [x] Writer: document, paragraphs, headings, lists, tables, images, links, formatting; reports for what is omitted
 - [x] Tests (`HtmlChecks`), HTML→PDF/DOCX/ODT through the model; a real page from Word or LibreOffice as input and a visual PDF check still open

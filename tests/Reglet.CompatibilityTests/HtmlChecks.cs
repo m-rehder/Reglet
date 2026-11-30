@@ -107,6 +107,29 @@ internal static class HtmlChecks
         var blocks = Blocks(Read("<table border=1><tr><th>A<th>B<tr><td colspan=2>x</table>"));
         var table = (TableBlock)blocks[0];
         Require(table.Rows.Count == 2 && table.Rows[0].IsHeader && table.Rows[1].Cells[0].ColumnSpan == 2, "table");
+        Require(table.Border is { Style: not BorderStyle.None } && table.AutoFit && table.ColumnWidthPercents is null, "border=1 draws a grid, columns by content");
+
+        // As in a browser: no border attribute, no grid; percent widths from the first row, the rest shared.
+        var plain = Blocks(Read("<table width=\"100%\"><tr><td style=\"width:50%\">a<td>b<td>c</table><p>after</p>"));
+        var widths = (TableBlock)plain[0];
+        Require(widths.Border?.Style == BorderStyle.None && !widths.AutoFit && widths.WidthPercent == 100, "plain table: " + widths.Border?.Style);
+        Require(widths.ColumnWidthPercents is [50, 25, 25], "first-row percents: " + string.Join(",", widths.ColumnWidthPercents ?? []));
+        Require(((Paragraph)plain[1]).Style.SpaceBefore == Typography.ParagraphSpaceAfter, "a paragraph after a table gets space before");
+
+        // col elements win over the cells; a col span repeats its width, a colspan shares it; widths that do not fit are reported and ignored.
+        var cols = (TableBlock)Blocks(Read("<table><colgroup><col width=\"20%\"><col span=\"2\" width=\"40%\"></colgroup><tr><td width=\"90%\">a<td>b<td>c</table>"))[0];
+        Require(cols.ColumnWidthPercents is [20, 40, 40] && cols.Border?.Style == BorderStyle.None, "col percents: " + string.Join(",", cols.ColumnWidthPercents ?? []));
+        var tooWide = Read("<table><tr><td width=\"80%\">a<td width=\"40%\">b<tr><td colspan=\"2\" width=\"10%\">c</table>");
+        var shared = (TableBlock)Blocks(Read("<table><tr><td colspan=\"2\" width=\"60%\">a<td>b<tr><td>c<td>d<td>e</table>"))[0];
+        Require(shared.ColumnWidthPercents is [30, 30, 40], "colspan shares: " + string.Join(",", shared.ColumnWidthPercents ?? []));
+
+        // A column sized to its longest word keeps the word whole (it was split by rounding: "Pos" | ".").
+        using var pdf = new MemoryStream();
+        DocumentWriter.WriteAsync(Read("<table><tr><th>Pos.<th>B</table>").Document, pdf, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        pdf.Position = 0;
+        var text = DocumentReader.ReadPdfPages(pdf)[0];
+        Require(text.StartsWith("Pos. B", StringComparison.Ordinal), "an AutoFit column keeps its longest word: " + text);
+        Require(((TableBlock)Blocks(tooWide)[0]).ColumnWidthPercents is null && tooWide.Warnings.Count == 1, "widths over 100 % are ignored and reported");
     }
 
     private static PortableDocument Sample()

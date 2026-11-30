@@ -1,5 +1,22 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### HTML
+
+- Tables are read as a browser shows them: without a `border` attribute (or with `border="0"`) a table has no grid
+  instead of the default thin grid, and columns are sized by their content (AutoFit) instead of being equal. Percent
+  widths are read from `<col>`/`<colgroup>` or the cells of the first row (`width` attribute or `style="width:…"`),
+  columns without a width share the rest; widths that do not fit the table are ignored and reported. A table's own
+  percent `width` becomes its width. Pixel widths are still ignored.
+  HTML→ODT now reports once that ODT has no column widths by content (the columns stay equal, as before).
+- A paragraph right after a table gets the paragraph spacing before it, so the text no longer touches the table.
+
+### PDF
+
+- A table column sized to its longest word (AutoFit) could split that word through rounding ("Pos" and "." on two
+  lines); the column now keeps 0.01 pt of slack.
+
 ## 1.7.18
 
 ### Security
