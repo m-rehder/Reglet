@@ -790,7 +790,19 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 - [x] Column widths as Excel shows them (padding added on writing, taken off on reading); an indented General cell is written left aligned (ADR-0046)
 - [x] `WorksheetCell.Evaluate()` for tests: references (also other sheets), `SUM`/`PRODUCT` over ranges, `+ - * / ^`, sign, `%`, parentheses; anything else is a `FormulaException` (ADR-0046)
 - [x] `WorksheetCell.GetFormattedText(culture)`: Excel's formatted text (sections and conditions, `0 # ?`, grouping and scaling commas, percent, scientific and engineering notation, fractions, literals also between digit runs (`000-00-0000`), `[$…]`, `_x`, `@`, dates and times, elapsed time `[h]:mm`, fractions of a second `ss.00`)
-- [ ] Not planned for now: a calculation engine, charts, conditional formatting, data validation, other defined names, tables, filters, hyperlinks, comments, protection, frozen panes, outlines, encryption, ODS
+- [ ] Not planned for now: a calculation engine, charts, conditional formatting, data validation, other defined names, tables, filters, hyperlinks, comments, protection, frozen panes, outlines, encryption
+
+## Workbooks (ODS)
+
+[ADR-0047](decisions/ADR-0047-ods-workbooks.md) (proposed 2026-11-30): the same workbook model as ODS in a new package `Reglet.Ods`.
+
+- [ ] Package, ODF package writer in Core, writer for values, rich text, styles and geometry
+- [ ] Formulas translated to OpenFormula and back; check whether LibreOffice computes formulas without cached values
+- [ ] Number formats to ODF data styles and back
+- [ ] Images and page setup
+- [ ] Reader (narrow)
+- [ ] MCP: `create_workbook`/`read_workbook` with `.ods`
+- [ ] Swift port (with each step)
 
 ## Validation
 
