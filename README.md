@@ -6,7 +6,8 @@
 
 Reglet builds documents from one format-neutral model and writes them as **DOCX** (Word), **ODT** (LibreOffice),
 **PDF** and **HTML**. It reads the same formats back, so it also converts between them. Beside documents it writes
-and reads **Excel workbooks** (XLSX), and it **validates** DOCX, XLSX, ODT and PDF files against their standards. It
+and reads **workbooks** for Excel (XLSX) and LibreOffice Calc (ODS), and it **validates** DOCX, XLSX, ODT, ODS and PDF
+files against their standards. It
 needs nothing but the .NET base class library: no Office installation, no LibreOffice, no browser, no native
 libraries.
 
@@ -20,9 +21,9 @@ dotnet add package Reglet
 
 Reglet targets .NET 10 and runs on Windows, macOS and Linux (also with Native AOT; WebAssembly is supported for
 demos). The packages `Reglet.Core`, `Reglet.Docx`, `Reglet.Odt`, `Reglet.Pdf`, `Reglet.Html`, `Reglet.Fonts` and
-the optional `Reglet.Hyphenation` can be used on their own. Excel workbooks come with `dotnet add package Reglet.Xlsx` (LibreOffice ODS workbooks with `Reglet.Ods`), a validator for
-DOCX, XLSX, ODF and PDF files with `dotnet add package Reglet.Validation`, and an MCP server for AI agents with
-`dotnet tool install -g Reglet.Mcp`.
+the optional `Reglet.Hyphenation` can be used on their own. Excel workbooks come with `dotnet add package
+Reglet.Xlsx`, LibreOffice workbooks with `dotnet add package Reglet.Ods`, a validator for DOCX, XLSX, ODF and PDF files
+with `dotnet add package Reglet.Validation`, and an MCP server for AI agents with `dotnet tool install -g Reglet.Mcp`.
 
 ## Quick start
 
@@ -65,6 +66,12 @@ await using (var file = File.Create("quotation.xlsx"))
     await new XlsxWorkbookWriter().WriteAsync(workbook, file);
 }
 
+// dotnet add package Reglet.Ods: the same workbook for LibreOffice Calc
+await using (var file = File.Create("quotation.ods"))
+{
+    await new OdsWorkbookWriter().WriteAsync(workbook, file);
+}
+
 // dotnet add package Reglet.Validation
 using var input = File.OpenRead("report.docx");
 var report = new DocumentValidator().Validate(input);
@@ -91,7 +98,7 @@ silently.
 | HTML | Simple editable HTML in and out (tables read as a browser shows them, with percent column widths; page number fields from `<span data-field="page">`); a page-faithful preview with the PDF's layout and embedded fonts, as a page or a fragment for a host page |
 | Security | Encrypted DOCX and ODT, signed DOCX and ODT, limits against malicious input |
 | Validation | `DocumentValidator` checks DOCX, XLSX, ODT/ODS and PDF files for what Word, Excel, LibreOffice and PDF readers reject: package structure, content types and relationships, the ECMA-376 schemas with Office's markup compatibility, ODF mimetype, manifest and the ODF 1.3/1.4 RELAX NG schemas, PDF cross-references, page tree, content streams and fonts; findings with part and line (`Reglet.Validation`) |
-| AI agents | An MCP server (`reglet-mcp`, package `Reglet.Mcp`) gives agents nine tools: create documents from Markdown, convert, read, fill templates, validate, create and read workbooks, merge and split PDFs; files only inside the directories it is given |
+| AI agents | An MCP server (`reglet-mcp`, package `Reglet.Mcp`) gives agents nine tools: create documents from Markdown, convert, read, fill templates, validate, create and read workbooks (XLSX or ODS), merge and split PDFs; files only inside the directories it is given |
 | Workbooks | Excel (XLSX) workbooks written and read (`Reglet.Xlsx`): sheets, text, numbers, dates, rich text, formulas recalculated on open, number formats, fonts, fills, borders, alignment, merged cells, column widths and row heights, images, page setup with fit to page, print area and repeated rows; values formatted as Excel shows them. The same workbook as ODS for LibreOffice Calc (`Reglet.Ods`: written and read with values, rich text, formulas, number formats, styles, merged cells, geometry, images and page setup) |
 
 The exact state of every feature per format is in the [feature matrix](https://github.com/m-rehder/Reglet/blob/main/docs/feature-matrix.md).

@@ -2,60 +2,48 @@
 
 ## 1.9.0
 
-### Workbooks (ODS)
+### Workbooks as ODS (new package `Reglet.Ods`)
 
-- New package `Reglet.Ods` (ADR-0047, step 1): `OdsWorkbookWriter` writes a `Workbook` as ODS for LibreOffice Calc —
-  text (spaces and tabs kept), rich text, numbers, dates, booleans, cell styles (font, fill, borders, alignment, wrap,
-  indent), merged ranges, column widths and row heights. Column widths follow LibreOffice's reading of Excel widths, so
-  a workbook looks the same there as XLSX and as ODS. Files pass the ODF 1.3 schema; LibreOffice opens them and saves the same values.
-- MCP (step 6): `create_workbook` writes `.ods` by the file extension and `read_workbook` reads it.
-- `OdsWorkbookReader` (step 5) reads ODS workbooks: values, formulas (back to Excel's syntax), number formats, styles,
-  rich text, merged ranges, column widths, row heights, images and the page setup; also the files LibreOffice saves.
-- Images (step 4) are anchored at their cell with size and alternative text, and the page setup is written: paper,
-  orientation, margins, fit to pages, print area and repeated rows.
-- Number formats (step 3) become ODF data styles: digits, grouping, scaling, percent, currency, scientific, fractions,
-  text, dates and times, sections with conditions and colours. A date without a format shows in the reader's short
-  date. Engineering notation, indexed colours and a fourth (text) section are reported.
-- Formulas (step 2) are translated to OpenFormula without cached values; LibreOffice calculates them on load. Newer
-  Excel functions get the `COM.MICROSOFT.` prefix LibreOffice expects (99 functions), and the 12 whose ODF name differs
-  are renamed both ways (`FORMULATEXT` is ODF's `FORMULA`, `SKEW.P` `SKEWP`, Excel's old `FDIST`, `CHIDIST`, `NORMSDIST`,
-  … are `LEGACY.*`); both lists are taken from LibreOffice's own save of 513 Excel functions. Defined names, unions,
-  array constants and structured or external references are reported and written as text.
+- `OdsWorkbookWriter` writes a `Workbook` as ODS for LibreOffice Calc, `OdsWorkbookReader` reads one back (also the
+  files LibreOffice saves). The same model as for XLSX, so one workbook is written as both.
+- Values, rich text (spaces and tabs kept), cell styles, merged ranges, column widths and row heights, images anchored at
+  cells with alternative text, and the page setup (paper, orientation, margins, fit to pages, print area, repeated
+  rows). Column widths follow LibreOffice's reading of Excel widths, so a workbook looks the same in both formats.
+- Formulas are translated to OpenFormula and back; LibreOffice calculates them on load. Excel's newer functions get the
+  `COM.MICROSOFT.` prefix and the 12 whose ODF name differs are renamed (`FORMULATEXT` is `FORMULA`, Excel's old
+  statistics functions are `LEGACY.*`), both taken from LibreOffice's own save of 513 Excel functions. Defined names,
+  unions, array constants and structured or external references are reported and written as text.
+- Number formats become ODF data styles and back: digits, grouping, scaling, percent, currency, scientific, fractions,
+  text, dates and times, sections with conditions and colours. What ODF cannot show (engineering notation, indexed
+  colours, a fourth section, `00.00.00`, `0.`, `0/0`) is reported instead of changed.
+- Files pass the ODF 1.3 schema; checked against LibreOffice 26.8, which shows the values, formats, images and page
+  setup as written.
+- The reader is bounded against hostile files: at most 1 000 000 cells from repeated rows and cells, a cell's text
+  within `MaxTextLength`, digit counts of data styles at most 30; NaN and infinite values drop the value, not the file.
+- MCP: `create_workbook` writes `.ods` by the file extension, `read_workbook` reads it.
 
-### XLSX
+### Workbooks (XLSX and both)
 
 - Functions Excel added from 2010 on (`CONCAT`, `IFS`, `XLOOKUP`, `FILTER`, …) are written with Excel's `_xlfn.` prefix;
-  without it LibreOffice (and Excel) showed #NAME?. The reader removes the prefix, so `Formula` reads `CONCAT(…)`.
-  `NETWORKDAYS.INTL`, `WORKDAY.INTL`, `ISO.CEILING` and the `IM*` hyperbolic functions stay without it, as LibreOffice
-  reads them only so.
+  without it LibreOffice (and Excel) showed #NAME?. The reader removes it, so `Formula` reads `CONCAT(…)`.
+- The XLSX reader reads merges of whole rows and columns (`1:3`, `$D:$E`; LibreOffice saves a merge of the whole sheet
+  as `1:1048576`) and hidden rows, as height 0. The writer marks a row of height 0 `hidden="1"`, as Excel does;
+  LibreOffice ignored the height alone and showed the row.
+- `GetFormattedText` shows fractions with a fixed denominator of two or more digits right (1234.567 with `# ?/100` is
+  `1234 57/100`, was `1234 1/1`), and a slash in quotes or after a backslash is no fraction.
+- Shared formulas: names with non-ASCII letters (`Umsätze2024`) and nested structured references stay as they are when
+  the formula is moved; cells beyond XFD (`XFE1`) are names.
 
-### Workbooks
+### HTML
 
-- `GetFormattedText` shows fractions with a fixed denominator of two or more digits (`# ?/16`, `# ?/100`) right:
-  1234.567 with `# ?/100` is `1234 57/100`, was `1234 1/1`.
-- Shared formulas: a name with a non-ASCII letter (`Umsätze2024`) is no longer split into a name and a cell
-  reference when the formula is moved to the other cells.
-- ODS (audit): number formats `# ?/16`, `[$-409]…` (a locale, no currency), `0 %`, `(###) ###-####` and
-  `[Red][h]:mm` read and write as Excel shows them; ODF's own `CEILING`/`FLOOR` read as `CEILING.MATH`/`FLOOR.MATH`;
-  references to other files and deleted sheets are not made local.
+- A page field's font no longer resizes the text around it: `<p>Page <span data-field="page"
+  style="font-size:30pt">` keeps "Page" at its own size.
+- A table column width below 0.1 % is none (a browser keeps the content's width).
 
-### XLSX, rows and merges
-
-- The reader reads merges of whole rows and columns (`1:3`, `$D:$E`; LibreOffice saves a merge of the whole sheet as
-  `1:1048576`) and hidden rows, as height 0.
-- The writer marks a row of height 0 `hidden="1"`, as Excel saves a hidden row; LibreOffice ignored the height alone
-  and showed the row.
-
-### Audit fixes (small)
+### Fonts
 
 - `FontCollection.FromDirectory` throws a `FontException` when not one font file of the directory can be read (no
   permission), instead of returning an empty collection.
-- HTML: a table column width below 0.1 % is none (a browser keeps the content's width).
-- ODS: NaN and infinite cell values drop the value, not the file; font names with an apostrophe are quoted; empty
-  formulas, semicolons and the spill operator are reported instead of written as broken OpenFormula; number formats ODF
-  cannot show (`00.00.00`, `0.`, `0/0`) are reported instead of changed.
-- Formulas: cells beyond XFD (`XFE1`) are names; sheets named like R1C1 cells or booleans are quoted; nested
-  structured references are left alone when a shared formula is moved.
 
 ### API
 
@@ -68,7 +56,7 @@
 
 - Reading a DOCX took time quadratic in the number of body elements since 1.7.8: the check for the paragraph Reglet
   writes after a closing table looked at all earlier siblings of every element. It now checks only the last element, so
-  reading 10 000 paragraphs takes 37 ms again instead of 340 ms (on the Raspberry Pi CI 870 ms instead of 150 ms).
+  reading 10 000 paragraphs takes 37 ms again instead of 340 ms (on the Raspberry Pi CI 150 ms instead of 870 ms).
 
 ## 1.8.0
 
