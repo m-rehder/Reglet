@@ -39,6 +39,13 @@
   `[Red][h]:mm` read and write as Excel shows them; ODF's own `CEILING`/`FLOOR` read as `CEILING.MATH`/`FLOOR.MATH`;
   references to other files and deleted sheets are not made local.
 
+### XLSX, rows and merges
+
+- The reader reads merges of whole rows and columns (`1:3`, `$D:$E`; LibreOffice saves a merge of the whole sheet as
+  `1:1048576`) and hidden rows, as height 0.
+- The writer marks a row of height 0 `hidden="1"`, as Excel saves a hidden row; LibreOffice ignored the height alone
+  and showed the row.
+
 ### API
 
 - `TableRow` and `RichText` have one constructor, `params IEnumerable<…>`, for individual cells or runs, collection

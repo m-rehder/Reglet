@@ -82,7 +82,12 @@ public sealed class XlsxWorkbookReader
         foreach (var row in xml.Element(S + "sheetData")?.Elements(S + "row") ?? [])
         {
             rowNumber = Int(row, "r") ?? rowNumber + 1;
-            if ((string?)row.Attribute("customHeight") is "1" or "true" && Double(row, "ht") is { } height)
+            // A hidden row is height 0, as the model and both writers keep it.
+            if ((string?)row.Attribute("hidden") is "1" or "true" && rowNumber is >= 1 and <= CellReference.MaxRow)
+            {
+                sheet.RowHeights[rowNumber] = 0;
+            }
+            else if ((string?)row.Attribute("customHeight") is "1" or "true" && Double(row, "ht") is { } height)
             {
                 sheet.RowHeights[rowNumber] = height;
             }
@@ -106,7 +111,7 @@ public sealed class XlsxWorkbookReader
                 && TryParseRange(reference) is { } parsed && parsed.First != parsed.Last
                 && !sheet.MergedRanges.Any(existing => existing.Overlaps(parsed)))
             {
-                sheet.Merge(reference);
+                sheet.Merge(parsed.ToString());
             }
         }
 
@@ -219,7 +224,26 @@ public sealed class XlsxWorkbookReader
         }
     }
 
-    private static CellRange? TryParseRange(string text) => TryRange(text, out var range) ? CellRange.Parse(range) : null;
+    /// <summary>A range: <c>A1:B2</c>, or whole rows (<c>1:3</c>) and columns (<c>$A:$C</c>), as LibreOffice saves a merge of the whole sheet.</summary>
+    private static CellRange? TryParseRange(string text)
+    {
+        var parts = text.Replace("$", string.Empty, StringComparison.Ordinal).Split(':');
+        if (parts.Length == 2 && parts.All(part => part.Length is > 0 and <= 7 && part.All(char.IsAsciiDigit))
+            && int.Parse(parts[0], CultureInfo.InvariantCulture) is var firstRow and >= 1
+            && int.Parse(parts[1], CultureInfo.InvariantCulture) is var lastRow && lastRow >= firstRow && lastRow <= CellReference.MaxRow)
+        {
+            return new CellRange((firstRow, 1), (lastRow, CellReference.MaxColumn));
+        }
+
+        if (parts.Length == 2 && parts.All(part => part.Length is > 0 and <= 3 && part.All(char.IsAsciiLetter))
+            && CellReference.TryParse(parts[0] + "1", out _, out var firstColumn) && CellReference.TryParse(parts[1] + "1", out _, out var lastColumn)
+            && lastColumn >= firstColumn)
+        {
+            return new CellRange((1, firstColumn), (CellReference.MaxRow, lastColumn));
+        }
+
+        return TryRange(text, out var range) ? CellRange.Parse(range) : null;
+    }
 
     private static bool TryRange(string text, out string range)
     {

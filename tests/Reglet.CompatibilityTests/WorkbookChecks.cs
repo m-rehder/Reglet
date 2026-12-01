@@ -396,6 +396,49 @@ internal static class WorkbookChecks
             "A foreign name and text beyond Excel's limits are kept; merges stop at 10,000.");
         Throws<DocumentValidationException>(() => Write(workbook, out _), "Writing a name Excel refuses is an error.");
 
+        // Whole-row and whole-column merges (LibreOffice saves a merge of the whole sheet as 1:1048576) and hidden rows.
+        Worksheet SheetOf(string sheetData, string mergeCells)
+        {
+            parts["xl/worksheets/sheet1.xml"] = $"<worksheet xmlns=\"{main}\"><sheetData>{sheetData}</sheetData><mergeCells>{mergeCells}</mergeCells></worksheet>";
+            using var package = new MemoryStream();
+            using (var zip = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var (name, xml) in parts)
+                {
+                    using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                    writer.Write(xml);
+                }
+            }
+
+            package.Position = 0;
+            return new XlsxWorkbookReader().Read(package).Worksheets.Single();
+        }
+
+        parts["xl/workbook.xml"] = $"<workbook xmlns=\"{main}\" xmlns:r=\"{rel}\"><sheets><sheet name=\"S\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
+        var lineSheet = SheetOf(
+            "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"7\" hidden=\"true\" ht=\"13.8\"/><row r=\"8\" hidden=\"1\" customHeight=\"1\" ht=\"20\"/>",
+            "<mergeCell ref=\"1:2\"/><mergeCell ref=\"$5:$5\"/><mergeCell ref=\"1:1048576\"/>");
+        Require(string.Join(",", lineSheet.MergedRanges) == "A1:XFD2,A5:XFD5", "whole-row merges: " + string.Join(",", lineSheet.MergedRanges));
+        Require(string.Join(",", SheetOf(string.Empty, "<mergeCell ref=\"$D:$E\"/><mergeCell ref=\"G:G\"/>").MergedRanges) == "D1:E1048576,G1:G1048576",
+            "whole-column merges");
+        Require(string.Join(",", SheetOf(string.Empty, "<mergeCell ref=\"1:1048576\"/>").MergedRanges) == "A1:XFD1048576", "a merge of the whole sheet");
+        Require(lineSheet.RowHeights.TryGetValue(7, out var seven) && seven == 0 && lineSheet.RowHeights.TryGetValue(8, out var eight) && eight == 0,
+            "hidden rows read as height 0");
+
+        // A height of 0 is written as a hidden row, which LibreOffice and Excel hide (ht=0 alone LibreOffice ignores).
+        var hiddenRow = new Workbook();
+        var hiddenSheet = hiddenRow.AddWorksheet("S");
+        hiddenSheet.Cell("A1").Value = 1d;
+        hiddenSheet.RowHeights[2] = 0;
+        var hiddenBytes = Write(hiddenRow, out _);
+        using (var zip = new ZipArchive(new MemoryStream(hiddenBytes)))
+        using (var reader = new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open()))
+        {
+            Require(reader.ReadToEnd().Contains("<row r=\"2\" ht=\"0\" customHeight=\"1\" hidden=\"1\"", StringComparison.Ordinal), "a row of height 0 is hidden");
+        }
+
+        Require(new XlsxWorkbookReader().Read(new MemoryStream(hiddenBytes)).Worksheets[0].RowHeights[2] == 0, "and reads back as 0");
+
 
         // The continued fraction finds the same fraction as trying every denominator.
         var random = new Random(7);

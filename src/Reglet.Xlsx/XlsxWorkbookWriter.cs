@@ -261,6 +261,11 @@ public sealed class XlsxWorkbookWriter
 
                 writer.WriteAttributeString("ht", Number(height));
                 writer.WriteAttributeString("customHeight", "1");
+                if (height == 0)
+                {
+                    // As Excel saves a hidden row; LibreOffice ignores a height of 0 without it.
+                    writer.WriteAttributeString("hidden", "1");
+                }
             }
 
             foreach (var cell in byRow[row])
