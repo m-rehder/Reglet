@@ -20,6 +20,11 @@
   Excel functions get the `COM.MICROSOFT.` prefix LibreOffice expects. Defined names, unions, array constants and
   structured or external references are reported and written as text.
 
+### XLSX
+
+- Functions Excel added from 2010 on (`CONCAT`, `IFS`, `XLOOKUP`, `FILTER`, …) are written with Excel's `_xlfn.` prefix;
+  without it LibreOffice (and Excel) showed #NAME?. The reader removes the prefix, so `Formula` reads `CONCAT(…)`.
+
 ### DOCX
 
 - Reading a DOCX took time quadratic in the number of body elements since 1.7.8: the check for the paragraph Reglet

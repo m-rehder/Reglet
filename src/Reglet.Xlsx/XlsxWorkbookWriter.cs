@@ -347,7 +347,7 @@ public sealed class XlsxWorkbookWriter
         if (cell.Formula is { } formula)
         {
             writer.WriteStartElement("f", XlsxConstants.Main);
-            writer.WriteString(formula);
+            writer.WriteString(XlsxFormula.ToFile(formula));
             writer.WriteEndElement();
             writer.WriteEndElement();
             return;

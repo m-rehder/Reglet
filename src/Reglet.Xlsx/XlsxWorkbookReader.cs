@@ -177,7 +177,7 @@ public sealed class XlsxWorkbookReader
 
         if (!string.IsNullOrEmpty(text))
         {
-            cell.SetFormulaResult(text, value);
+            cell.SetFormulaResult(XlsxFormula.FromFile(text), value);
         }
         else if (value is not null)
         {

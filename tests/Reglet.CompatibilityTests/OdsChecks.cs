@@ -592,13 +592,6 @@ internal static class OdsChecks
         var second = read["Second"];
         for (var index = 0; index < Formulas.Length; index++)
         {
-            // CONCAT without Excel's _xlfn. prefix in the XLSX is unknown to LibreOffice's import (the XLSX writer's
-            // matter, not the ODS reader's); TEXTJOIN, written with the prefix, is checked.
-            if (Formulas[index].Formula.StartsWith("CONCAT", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             var cell = second.Cell(Formulas[index].Reference);
             Require(cell.Formula is not null && Equals(cell.Value, FormulaValues[index]), $"LibreOffice's ODS: {Formulas[index].Formula} reads as {cell.Formula} = {cell.Value}");
         }

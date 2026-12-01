@@ -6,10 +6,127 @@ namespace Reglet;
 /// <summary>
 /// Moves the relative A1 references of a formula, as Excel does for the cells of a shared formula: <c>A2*B2</c> one row
 /// down is <c>A3*B3</c>; <c>$A$2</c> stays. Text in quotes, quoted sheet names and bracketed parts are left alone.
-/// Whole-column and whole-row references (<c>A:C</c>, <c>$1:$3</c>) move along their axis.
+/// Whole-column and whole-row references (<c>A:C</c>, <c>$1:$3</c>) move along their axis. Also adds and removes the
+/// <c>_xlfn.</c> prefix of Excel's newer functions, which the file needs and the model does not.
 /// </summary>
 internal static class XlsxFormula
 {
+    /// <summary>
+    /// Functions newer than Excel 2007, which the file stores with the <c>_xlfn.</c> prefix (Excel's "future functions");
+    /// without it Excel and LibreOffice's XLSX import show #NAME?. FILTER and SORT also carry <c>_xlws.</c>.
+    /// </summary>
+    // shortcut: the list is Excel's as known (Microsoft's page with the table was not reachable), checked against
+    // LibreOffice 26.8 for the functions it knows; LET/LAMBDA parameter names are not given their _xlpm. prefix.
+    private static readonly HashSet<string> FutureFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ACOT", "ACOTH", "AGGREGATE", "ARABIC", "ARRAYTOTEXT", "BASE", "BETA.DIST", "BETA.INV", "BINOM.DIST",
+        "BINOM.DIST.RANGE", "BINOM.INV", "BITAND", "BITLSHIFT", "BITOR", "BITRSHIFT", "BITXOR", "BYCOL", "BYROW",
+        "CEILING.MATH", "CEILING.PRECISE", "CHISQ.DIST", "CHISQ.DIST.RT", "CHISQ.INV", "CHISQ.INV.RT", "CHISQ.TEST",
+        "CHOOSECOLS", "CHOOSEROWS", "COMBINA", "CONCAT", "CONFIDENCE.NORM", "CONFIDENCE.T", "COT", "COTH",
+        "COVARIANCE.P", "COVARIANCE.S", "CSC", "CSCH", "DAYS", "DECIMAL", "DROP", "ERF.PRECISE", "ERFC.PRECISE",
+        "EXPAND", "EXPON.DIST", "F.DIST", "F.DIST.RT", "F.INV", "F.INV.RT", "F.TEST", "FILTER", "FILTERXML",
+        "FLOOR.MATH", "FLOOR.PRECISE", "FORECAST.ETS", "FORECAST.ETS.CONFINT", "FORECAST.ETS.SEASONALITY",
+        "FORECAST.ETS.STAT", "FORECAST.LINEAR", "FORMULATEXT", "GAMMA", "GAMMA.DIST", "GAMMA.INV", "GAMMALN.PRECISE",
+        "GAUSS", "GROUPBY", "HSTACK", "HYPGEOM.DIST", "IFNA", "IFS", "IMAGE", "IMCOSH", "IMCOT", "IMCSC", "IMCSCH",
+        "IMSEC", "IMSECH", "IMSINH", "IMTAN", "ISFORMULA", "ISO.CEILING", "ISOMITTED", "ISOWEEKNUM", "LAMBDA", "LET",
+        "LOGNORM.DIST", "LOGNORM.INV", "MAKEARRAY", "MAP", "MAXIFS", "MINIFS", "MODE.MULT", "MODE.SNGL", "MUNIT",
+        "NEGBINOM.DIST", "NETWORKDAYS.INTL", "NORM.DIST", "NORM.INV", "NORM.S.DIST", "NORM.S.INV", "NUMBERVALUE",
+        "PDURATION", "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTOF", "PERCENTRANK.EXC", "PERCENTRANK.INC",
+        "PERMUTATIONA", "PHI", "PIVOTBY", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC", "RANDARRAY", "RANK.AVG",
+        "RANK.EQ", "REDUCE", "REGEXEXTRACT", "REGEXREPLACE", "REGEXTEST", "RRI", "SCAN", "SEC", "SECH", "SEQUENCE",
+        "SHEET", "SHEETS", "SINGLE", "SKEW.P", "SORT", "SORTBY", "STDEV.P", "STDEV.S", "STOCKHISTORY", "SWITCH",
+        "T.DIST", "T.DIST.2T", "T.DIST.RT", "T.INV", "T.INV.2T", "T.TEST", "TAKE", "TEXTAFTER", "TEXTBEFORE",
+        "TEXTJOIN", "TEXTSPLIT", "TOCOL", "TOROW", "TRIMRANGE", "UNICHAR", "UNICODE", "UNIQUE", "VALUETOTEXT", "VAR.P",
+        "VAR.S", "VSTACK", "WEBSERVICE", "WEIBULL.DIST", "WORKDAY.INTL", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH",
+        "XOR", "Z.TEST",
+    };
+
+    private const string FuturePrefix = "_xlfn.";
+    private const string WorksheetPrefix = "_xlws.";
+
+    /// <summary>The formula as the file stores it: each future function called with <c>_xlfn.</c> (and <c>_xlws.</c>).</summary>
+    public static string ToFile(string formula) => Prefixes(formula, add: true);
+
+    /// <summary>The formula as the model keeps it: the <c>_xlfn.</c> and <c>_xlws.</c> prefixes of function calls removed.</summary>
+    public static string FromFile(string formula) => Prefixes(formula, add: false);
+
+    private static string Prefixes(string formula, bool add)
+    {
+        if (!add && !formula.Contains("_xl", StringComparison.OrdinalIgnoreCase))
+        {
+            return formula;
+        }
+
+        var builder = new StringBuilder(formula.Length + 16);
+        var index = 0;
+        while (index < formula.Length)
+        {
+            var character = formula[index];
+            if (character is '"' or '\'' or '[')
+            {
+                var end = QuotedEnd(formula, index);
+                builder.Append(formula, index, end - index);
+                index = end;
+                continue;
+            }
+
+            if ((char.IsAsciiLetter(character) || character == '_') && (index == 0 || !IsNameCharacter(formula[index - 1])))
+            {
+                var end = index;
+                while (end < formula.Length && (char.IsAsciiLetterOrDigit(formula[end]) || formula[end] is '_' or '.'))
+                {
+                    end++;
+                }
+
+                var name = formula[index..end];
+                if (end < formula.Length && formula[end] == '(')
+                {
+                    var function = name;
+                    foreach (var prefix in (string[])[FuturePrefix, WorksheetPrefix])
+                    {
+                        if (function.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            function = function[prefix.Length..];
+                        }
+                    }
+
+                    if (add && FutureFunctions.Contains(function))
+                    {
+                        builder.Append(FuturePrefix);
+                        if (function.Equals("FILTER", StringComparison.OrdinalIgnoreCase) || function.Equals("SORT", StringComparison.OrdinalIgnoreCase))
+                        {
+                            builder.Append(WorksheetPrefix);
+                        }
+                    }
+
+                    name = add && !FutureFunctions.Contains(function) ? name : function;
+                }
+
+                builder.Append(name);
+                index = end;
+                continue;
+            }
+
+            builder.Append(character);
+            index++;
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>The index after a string (<c>"…"</c>), a quoted sheet name (<c>'…'</c>) or a bracketed part starting at <paramref name="start"/>.</summary>
+    private static int QuotedEnd(string formula, int start)
+    {
+        var close = formula[start] == '[' ? ']' : formula[start];
+        var end = start + 1;
+        while (end < formula.Length && !(formula[end] == close && (close == ']' || end + 1 >= formula.Length || formula[end + 1] != close)))
+        {
+            end += formula[end] == close && close != ']' ? 2 : 1;
+        }
+
+        return Math.Min(end + 1, formula.Length);
+    }
+
     public static string Shift(string formula, int rows, int columns)
     {
         var builder = new StringBuilder(formula.Length + 8);
@@ -19,14 +136,7 @@ internal static class XlsxFormula
             var character = formula[index];
             if (character is '"' or '\'' or '[')
             {
-                var close = character == '[' ? ']' : character;
-                var end = index + 1;
-                while (end < formula.Length && !(formula[end] == close && (close == ']' || end + 1 >= formula.Length || formula[end + 1] != close)))
-                {
-                    end += formula[end] == close && close != ']' ? 2 : 1;
-                }
-
-                end = Math.Min(end + 1, formula.Length);
+                var end = QuotedEnd(formula, index);
                 builder.Append(formula, index, end - index);
                 index = end;
                 continue;

@@ -790,7 +790,7 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 - [x] Column widths as Excel shows them (padding added on writing, taken off on reading); an indented General cell is written left aligned (ADR-0046)
 - [x] `WorksheetCell.Evaluate()` for tests: references (also other sheets), `SUM`/`PRODUCT` over ranges, `+ - * / ^`, sign, `%`, parentheses; anything else is a `FormulaException` (ADR-0046)
 - [x] `WorksheetCell.GetFormattedText(culture)`: Excel's formatted text (sections and conditions, `0 # ?`, grouping and scaling commas, percent, scientific and engineering notation, fractions, literals also between digit runs (`000-00-0000`), `[$…]`, `_x`, `@`, dates and times, elapsed time `[h]:mm`, fractions of a second `ss.00`)
-- [ ] Open (found 2026-11-30): functions Excel added from 2010 on (`CONCAT`, `IFS`, `XLOOKUP`, …) are written without Excel's `_xlfn.` prefix; LibreOffice's XLSX import then does not know them (`concat(...)`, no value). Excel itself not checked
+- [x] Newer functions (2026-12-01): functions Excel added from 2010 on (`CONCAT`, `IFS`, `XLOOKUP`, …, about 180) are written with Excel's `_xlfn.` prefix (`FILTER` and `SORT` also `_xlws.`), which the reader removes again; LibreOffice 26.8 calculates them from the XLSX (checked on 30 functions; it does not know `REGEXTEST` at all). Not done: the `_xlpm.` prefix of `LET`/`LAMBDA` parameter names. Excel itself not checked
 - [ ] Not planned for now: a calculation engine, charts, conditional formatting, data validation, other defined names, tables, filters, hyperlinks, comments, protection, frozen panes, outlines, encryption
 
 ## Workbooks (ODS)
