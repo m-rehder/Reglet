@@ -98,13 +98,17 @@ public sealed partial class PdfDocumentReader
         private readonly Dictionary<PdfDictionary, FontInfo> _fonts = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<PdfStreamValue, string?> _images = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<string, (string Family, FontFace Face)> _faces = new(StringComparer.Ordinal);
+
+        // The characters written in each embedded face; the face is embedded reduced to their glyphs.
+        private readonly Dictionary<string, HashSet<int>> _written = new(StringComparer.Ordinal);
         private readonly StringBuilder _definitions = new();
         private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _textClasses = new(StringComparer.Ordinal);
         private int _clipCount;
         private int _pageNumber;
 
-        private sealed record FontInfo(PdfFontDecoder Decoder, string Css);
+        /// <summary>A PDF font: its decoder, its CSS, and the PostScript name of its face in the collection when that face is embedded.</summary>
+        private sealed record FontInfo(PdfFontDecoder Decoder, string Css, string? Face);
 
         /// <summary>
         /// A text piece with its position in PDF space (for the reading order of PdfDocumentReader), its placement in page
@@ -182,10 +186,10 @@ public sealed partial class PdfDocumentReader
 
         public void WriteStyles(StringBuilder output)
         {
-            foreach (var (family, face) in _faces.Values)
+            foreach (var (postScriptName, (family, face)) in _faces)
             {
                 output.Append("@font-face{font-family:\"").Append(family).Append("\";src:url(data:font/ttf;base64,")
-                    .Append(Convert.ToBase64String(face.Data)).Append(") format(\"truetype\")}");
+                    .Append(Convert.ToBase64String(Embedded(face, _written.GetValueOrDefault(postScriptName)))).Append(") format(\"truetype\")}");
             }
 
             foreach (var (style, name) in _textClasses)
@@ -195,6 +199,23 @@ public sealed partial class PdfDocumentReader
         }
 
         public void WriteDefinitions(StringBuilder output) => output.Append(_definitions);
+
+        /// <summary>
+        /// The font file to embed: reduced to the glyphs of the characters the page text writes with it (with the
+        /// browser's cmap kept for them), as in the PDF; the whole file when the license forbids subsetting or the
+        /// reduction is not possible. The glyphs come from the characters, not from the PDF's glyph ids, since the browser
+        /// lays out the text itself.
+        /// </summary>
+        private static byte[] Embedded(FontFace face, HashSet<int>? written)
+        {
+            if (!face.AllowsSubsetting || written is null)
+            {
+                return face.Data;
+            }
+
+            var glyphs = new HashSet<ushort>(written.Select(face.Font.GetGlyphId).Where(glyph => glyph != 0));
+            return TrueTypeSubsetter.TrySubset(face.Font, glyphs) ?? face.Data;
+        }
 
         /// <summary>The class of a text style; font, size and paint are written once per document, not on every text.</summary>
         private string TextClass(string style)
@@ -579,6 +600,19 @@ public sealed partial class PdfDocumentReader
                 return after;
             }
 
+            if (font.Face is { } faceName)
+            {
+                if (!_written.TryGetValue(faceName, out var written))
+                {
+                    _written[faceName] = written = [];
+                }
+
+                foreach (var rune in content.ToString().EnumerateRunes())
+                {
+                    written.Add(rune.Value);
+                }
+            }
+
             // Glyphs upright in page space: rise and horizontal scaling in text space, then the text and page matrices.
             var placement = Matrix.Multiply(new Matrix(1, 0, 0, -1, 0, 0), Matrix.Multiply(new Matrix(state.Scale, 0, 0, 1, 0, state.Rise), start));
             var paint = state.Render switch
@@ -730,7 +764,7 @@ public sealed partial class PdfDocumentReader
                 }
             }
 
-            var info = new FontInfo(decoder, css);
+            var info = new FontInfo(decoder, css, face.Face is not null ? postScriptName : null);
             _fonts[dictionary] = info;
             return info;
         }

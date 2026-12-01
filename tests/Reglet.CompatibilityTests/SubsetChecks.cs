@@ -20,6 +20,7 @@ internal static class SubsetChecks
             RejectsNegativeGlyphOffsets();
             CollectsUsedCodepointsFromDocument();
             EmbedsSubsetFont();
+            EmbedsSubsetFontInPagedHtml();
             Console.WriteLine("Subsetting (P05): all checks passed.");
             return 0;
         }
@@ -127,6 +128,33 @@ internal static class SubsetChecks
         Require(GlyphLength(embeddedData, 3) > 0 && GlyphLength(embeddedData, 5) == 0, "Only the drawn glyph 'A' keeps its outline.");
         Require(text.Contains("<0003> <0041>", StringComparison.Ordinal), "ToUnicode maps glyph 3 to 'A'.");
         Require(Regex.IsMatch(text, @"/BaseFont /[A-Z]{6}\+SubsetTest "), "The subset name carries a six-letter tag.");
+    }
+
+    /// <summary>
+    /// Paged HTML (ADR-0039) embeds a font of the collection reduced to the glyphs of the characters its text writes,
+    /// with the cmap a browser needs for them; the widths stay the PDF's.
+    /// </summary>
+    private static void EmbedsSubsetFontInPagedHtml()
+    {
+        var fontData = BuildFont();
+        var document = PortableDocument.Create()
+            .Paragraph(paragraph => paragraph.Span("AA", fontFamily: "F"))
+            .Build();
+
+        using var buffer = new MemoryStream();
+        new PdfDocumentWriter().WriteHtmlAsync(
+            document,
+            buffer,
+            new PdfWriteOptions { FontCollection = FontCollection.Empty.Add("F", FontFace.Load(fontData)) })
+            .GetAwaiter().GetResult();
+
+        var html = Encoding.UTF8.GetString(buffer.ToArray());
+        var embedded = Convert.FromBase64String(Regex.Match(html, @"data:font/ttf;base64,([^)]+)\)").Groups[1].Value);
+        var subset = TrueTypeFont.Load(embedded);
+        Require(embedded.Length < fontData.Length, $"The HTML embeds the reduced font ({embedded.Length} of {fontData.Length} bytes).");
+        Require(subset.GetGlyphId('A') == 3 && subset.GetGlyphId('B') == 0 && subset.GetGlyphId(0x1F600) == 0,
+            "The browser's cmap keeps the written 'A' and drops the unused characters.");
+        Require(GlyphLength(embedded, 3) > 0 && GlyphLength(embedded, 5) == 0, "Only the written glyph keeps its outline.");
     }
 
     private static byte[] EmbeddedFontFile(byte[] pdf)

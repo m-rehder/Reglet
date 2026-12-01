@@ -29,8 +29,13 @@ flow; making it page-faithful would mean a second layout engine that drifts from
   invisible space where the reader inserts one, so selection, search and copy follow it. Text therefore lies on top of
   a picture placed in front of it.
 - **Fonts**: a PDF font whose PostScript name is a face of the resolved font collection is embedded once as
-  `@font-face` with a `data:` URI (the whole file; no subsetting yet); standard fonts map to Helvetica/Arial, Times and
-  Courier. A face whose licence forbids embedding is already left out and reported by the PDF writer.
+  `@font-face` with a `data:` URI; standard fonts map to Helvetica/Arial, Times and Courier. A face whose licence forbids
+  embedding is already left out and reported by the PDF writer. Since 2026-12-01 the face is reduced to the glyphs of
+  the characters the page text writes with it, with the subsetter of the PDF writer (glyph ids kept, a cmap for those
+  characters, so the browser finds them). The glyphs come from the characters, not from the PDF's glyph ids, because
+  the browser lays out the text itself (a ligature or joining form in the PDF would otherwise leave the browser
+  without its base glyphs). A face whose licence forbids subsetting, or that cannot be reduced, is embedded whole. Two
+  Arial faces were 2.7 MB as whole files; a short document now comes to about twice its PDF, fonts included.
 - **Images** are decoded back from the XObject (PNG or JPEG) and stored once in a shared `defs`, drawn with `use`.
 - **Embedding (fragment)**: one root `div`, styles that select only `{prefix}` classes, ids and font families with a
   token from the document's hash, so two fragments and the host page do not affect each other.
