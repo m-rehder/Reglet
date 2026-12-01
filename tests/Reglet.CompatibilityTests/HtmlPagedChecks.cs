@@ -13,6 +13,7 @@ internal static class HtmlPagedChecks
             PagesMatchThePdf();
             CanvasPagesMatchThePdf();
             StandardFontsKeepTheirWidths();
+            TextDocumentsStaySmall();
             FragmentsAreScoped();
             ClipsCroppedImages();
             FailsOnApproximationWhenAsked();
@@ -120,13 +121,14 @@ internal static class HtmlPagedChecks
         Require(Regex.Matches(html, "<image id=").Count == 1 && Regex.Matches(html, "<use href=").Count == 2, "The image drawn twice is embedded once.");
 
         // The text matrix is (1 0 0 1 x baseline) in page space; right-aligned text ends at 220.
-        var text = Regex.Match(html, "<text transform=\"matrix\\(([^)]*)\\)\"[^>]*textLength=\"([^\"]+)\"[^>]*>Hello</text>");
+        var text = Regex.Match(html, "<text class=\"[^\"]+\" x=\"([^\"]+)\" y=\"([^\"]+)\" textLength=\"([^\"]+)\"[^>]*>Hello</text>");
         Require(text.Success, "The text is drawn with its length.");
-        var matrix = text.Groups[1].Value.Split(' ').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
-        var length = double.Parse(text.Groups[2].Value, CultureInfo.InvariantCulture);
-        Require(Math.Abs(matrix[4] + length - 220) < 0.01, "The right-aligned text ends at its point.");
+        var x = double.Parse(text.Groups[1].Value, CultureInfo.InvariantCulture);
+        var y = double.Parse(text.Groups[2].Value, CultureInfo.InvariantCulture);
+        var length = double.Parse(text.Groups[3].Value, CultureInfo.InvariantCulture);
+        Require(Math.Abs(x + length - 220) < 0.01, "The right-aligned text ends at its point.");
         // Centre anchor with ascender 800 and descender 200: the baseline is 12 * 0.3 below the point.
-        Require(Math.Abs(matrix[5] - 43.6) < 0.01, "The text sits on the PDF's baseline.");
+        Require(Math.Abs(y - 43.6) < 0.01, "The text sits on the PDF's baseline.");
         Require(Regex.IsMatch(html, "<path d=\"M20 791.89L220 791.89\" transform=\"matrix\\(1 0 0 -1 0 841.89\\)\""), "The line is at the PDF's place.");
     }
 
@@ -140,15 +142,37 @@ internal static class HtmlPagedChecks
         });
         using var buffer = new MemoryStream();
         new PdfDocumentWriter().WriteHtmlAsync(new PortableDocument(new DocumentMetadata(), new[] { new Section(paragraph) }), buffer).GetAwaiter().GetResult();
-        var texts = Regex.Matches(System.Text.Encoding.UTF8.GetString(buffer.ToArray()), "<text transform=\"matrix\\(1 0 0 1 ([\\d.]+) [\\d.]+\\)\"[^>]*textLength=\"([\\d.]+)\"")
+        var texts = Regex.Matches(System.Text.Encoding.UTF8.GetString(buffer.ToArray()), "<text class=\"[^\"]+\" x=\"([\\d.]+)\" y=\"[\\d.]+\" textLength=\"([\\d.]+)\"")
             .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), Length: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
             .ToList();
-        Require(texts.Count >= 8, "The words are drawn: " + texts.Count);
+        Require(texts.Count == 5, "One text per run of one style: " + texts.Count);
         for (var index = 0; index + 1 < texts.Count; index++)
         {
             Require(Math.Abs(texts[index].X + texts[index].Length - texts[index + 1].X) < 0.01,
                 $"Text {index} ends where the next begins: {texts[index].X} + {texts[index].Length} vs {texts[index + 1].X}.");
         }
+    }
+
+    private static void TextDocumentsStaySmall()
+    {
+        // A line of one style is one text element with classes for font, size and fill, not one element per word.
+        var words = "the quick brown fox jumps over a lazy dog while five boxing wizards jump quickly".Split(' ');
+        var paragraphs = Enumerable.Range(0, 40).Select(index => (Block)new Paragraph(new TextRun(
+            string.Join(" ", Enumerable.Range(0, 60).Select(word => words[((word * 7) + index) % words.Length])) + "."))).ToArray();
+        var document = new PortableDocument(new DocumentMetadata(), new[] { new Section(paragraphs) });
+        using var pdf = new MemoryStream();
+        new PdfDocumentWriter().WriteAsync(document, pdf).GetAwaiter().GetResult();
+        using var buffer = new MemoryStream();
+        new PdfDocumentWriter().WriteHtmlAsync(document, buffer, null, new PdfHtmlOptions { Output = HtmlOutput.Fragment }).GetAwaiter().GetResult();
+        var html = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        var pdfTexts = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf.ToArray()));
+        var htmlTexts = PageTexts(html);
+
+        Require(pdfTexts.Count >= 3, "Several pages: " + pdfTexts.Count);
+        Require(buffer.Length <= pdf.Length * 4, $"The HTML is at most four times the PDF ({buffer.Length} / {pdf.Length} bytes).");
+        Require(htmlTexts.Count == pdfTexts.Count && htmlTexts.Zip(pdfTexts).All(pair => Squeeze(pair.First) == Squeeze(pair.Second)),
+            "The text and its reading order are still the PDF's.");
+        Require(!html.Contains("<text transform", StringComparison.Ordinal) && !Regex.IsMatch(html, "<text[^>]* style="), "Upright text has x and y and a class, no matrix or inline style.");
     }
 
     private static void FragmentsAreScoped()

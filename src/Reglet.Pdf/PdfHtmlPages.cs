@@ -100,13 +100,17 @@ public sealed partial class PdfDocumentReader
         private readonly Dictionary<string, (string Family, FontFace Face)> _faces = new(StringComparer.Ordinal);
         private readonly StringBuilder _definitions = new();
         private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _textClasses = new(StringComparer.Ordinal);
         private int _clipCount;
         private int _pageNumber;
 
         private sealed record FontInfo(PdfFontDecoder Decoder, string Css);
 
-        /// <summary>A text piece with its position in PDF space, for the reading order of PdfDocumentReader.</summary>
-        private sealed record TextItem(double X, double Y, double Size, double EndX, string Text, string Markup);
+        /// <summary>
+        /// A text piece with its position in PDF space (for the reading order of PdfDocumentReader), its placement in page
+        /// space, its advance as the PDF has it, its style (font, size, paint, as CSS) and its clip.
+        /// </summary>
+        private sealed record TextItem(double X, double Y, double Size, double EndX, string Text, Matrix Placement, double Advance, string Style, string? Clip);
 
         private struct State
         {
@@ -183,12 +187,33 @@ public sealed partial class PdfDocumentReader
                 output.Append("@font-face{font-family:\"").Append(family).Append("\";src:url(data:font/ttf;base64,")
                     .Append(Convert.ToBase64String(face.Data)).Append(") format(\"truetype\")}");
             }
+
+            foreach (var (style, name) in _textClasses)
+            {
+                output.Append('.').Append(name).Append('{').Append(style).Append('}');
+            }
         }
 
         public void WriteDefinitions(StringBuilder output) => output.Append(_definitions);
 
-        /// <summary>Text goes last and in the order PdfDocumentReader extracts it, so selection, search and copy follow the reading order.</summary>
-        private static void WriteTexts(List<TextItem> texts, StringBuilder output)
+        /// <summary>The class of a text style; font, size and paint are written once per document, not on every text.</summary>
+        private string TextClass(string style)
+        {
+            if (!_textClasses.TryGetValue(style, out var name))
+            {
+                name = token + "-t" + (_textClasses.Count + 1).ToString(CultureInfo.InvariantCulture);
+                _textClasses[style] = name;
+            }
+
+            return name;
+        }
+
+        /// <summary>
+        /// Text goes last and in the order PdfDocumentReader extracts it, so selection, search and copy follow the reading
+        /// order. Pieces of a line that go on where the one before ends, in the same style, become one text whose length is
+        /// the sum of their PDF advances; a gap (justification, a tab, kerning) starts a new text at its own place.
+        /// </summary>
+        private void WriteTexts(List<TextItem> texts, StringBuilder output)
         {
             var lines = new List<List<TextItem>>();
             foreach (var item in texts.OrderByDescending(item => item.Y))
@@ -206,9 +231,12 @@ public sealed partial class PdfDocumentReader
 
             foreach (var line in lines)
             {
+                var ordered = line.OrderBy(item => item.X).ToList();
                 TextItem? previous = null;
-                foreach (var item in line.OrderBy(item => item.X))
+                for (var index = 0; index < ordered.Count;)
                 {
+                    var item = ordered[index];
+
                     // An invisible space where the reader inserts one, so a copied line keeps its words apart.
                     if (previous is not null && !previous.Text.EndsWith(' ') && !item.Text.StartsWith(' ')
                         && (item.X - previous.EndX > Math.Max(1, Math.Min(previous.Size, item.Size)) * 0.15
@@ -218,11 +246,61 @@ public sealed partial class PdfDocumentReader
                             .Append("\" font-size=\"").Append(N(Math.Max(1, previous.Size))).Append("\" fill-opacity=\"0\"> </text>");
                     }
 
-                    output.Append(item.Markup);
-                    previous = item;
+                    var text = new StringBuilder(item.Text);
+                    var advance = item.Advance;
+                    var last = index;
+                    while (last + 1 < ordered.Count && Continues(ordered[last], ordered[last + 1]))
+                    {
+                        last++;
+                        text.Append(ordered[last].Text);
+                        advance += ordered[last].Advance;
+                    }
+
+                    WriteText(item, text.ToString(), advance, output);
+                    previous = ordered[last];
+                    index = last + 1;
                 }
 
                 output.Append('\n');
+            }
+        }
+
+        /// <summary>Whether a piece goes on seamlessly from the one before: same style and clip, upright and not mirrored, same baseline, no gap.</summary>
+        private static bool Continues(TextItem before, TextItem next)
+        {
+            const double Tolerance = 0.01;
+            var (a, b) = (before.Placement, next.Placement);
+            return before.Style == next.Style && before.Clip == next.Clip && before.Advance > 0 && next.Advance > 0
+                && a.A > 0 && a.D > 0 && Math.Abs(a.B) < 1e-9 && Math.Abs(a.C) < 1e-9 && Math.Abs(a.A - b.A) < 1e-9 && Math.Abs(a.D - b.D) < 1e-9
+                && Math.Abs(b.B) < 1e-9 && Math.Abs(b.C) < 1e-9 && Math.Abs(a.F - b.F) < 0.001 && Math.Abs(next.X - before.EndX) < Tolerance;
+        }
+
+        private void WriteText(TextItem first, string text, double advance, StringBuilder output)
+        {
+            var m = first.Placement;
+            var element = new StringBuilder("<text class=\"").Append(TextClass(first.Style)).Append('"');
+            if (Math.Abs(m.A - 1) < 1e-9 && Math.Abs(m.B) < 1e-9 && Math.Abs(m.C) < 1e-9 && Math.Abs(m.D - 1) < 1e-9)
+            {
+                element.Append(" x=\"").Append(N(m.E)).Append("\" y=\"").Append(N(m.F)).Append('"');
+            }
+            else
+            {
+                element.Append(" transform=\"").Append(M(m)).Append('"');
+            }
+
+            if (advance > 0)
+            {
+                element.Append(" textLength=\"").Append(N(advance)).Append("\" lengthAdjust=\"spacingAndGlyphs\"");
+            }
+
+            element.Append('>').Append(WebUtility.HtmlEncode(text)).Append("</text>");
+            if (first.Clip is not null)
+            {
+                output.Append("<g clip-path=\"url(#").Append(first.Clip).Append(")\">").Append(element).Append("</g>");
+            }
+            else
+            {
+                output.Append(element);
             }
         }
 
@@ -505,28 +583,16 @@ public sealed partial class PdfDocumentReader
             var placement = Matrix.Multiply(new Matrix(1, 0, 0, -1, 0, 0), Matrix.Multiply(new Matrix(state.Scale, 0, 0, 1, 0, state.Rise), start));
             var paint = state.Render switch
             {
-                1 => $" fill=\"none\" stroke=\"{state.Stroke}\" stroke-width=\"{N(state.LineWidth)}\"{Opacity("stroke-opacity", state.StrokeAlpha)}",
-                2 => $" fill=\"{state.Fill}\"{Opacity("fill-opacity", state.FillAlpha)} stroke=\"{state.Stroke}\" stroke-width=\"{N(state.LineWidth)}\"{Opacity("stroke-opacity", state.StrokeAlpha)}",
-                3 => " fill-opacity=\"0\"",
-                _ => $" fill=\"{state.Fill}\"{Opacity("fill-opacity", state.FillAlpha)}",
+                1 => $"fill:none;stroke:{state.Stroke};stroke-width:{N(state.LineWidth)}{CssOpacity("stroke-opacity", state.StrokeAlpha)}",
+                2 => $"fill:{state.Fill}{CssOpacity("fill-opacity", state.FillAlpha)};stroke:{state.Stroke};stroke-width:{N(state.LineWidth)}{CssOpacity("stroke-opacity", state.StrokeAlpha)}",
+                3 => "fill-opacity:0",
+                _ => $"fill:{state.Fill}{CssOpacity("fill-opacity", state.FillAlpha)}",
             };
-            var markup = new StringBuilder("<text transform=\"").Append(M(placement)).Append("\" font-size=\"").Append(N(state.FontSize))
-                .Append("\" style=\"").Append(font.Css).Append('"').Append(paint);
-            if (advance > 0)
-            {
-                markup.Append(" textLength=\"").Append(N(advance)).Append("\" lengthAdjust=\"spacingAndGlyphs\"");
-            }
-
-            markup.Append('>').Append(WebUtility.HtmlEncode(content.ToString())).Append("</text>");
-            var element = markup.ToString();
-            if (state.Clip is not null)
-            {
-                element = $"<g clip-path=\"url(#{state.Clip})\">{element}</g>";
-            }
 
             // Page space has y down; the negated y orders lines like the reader's y-up baselines.
             var end = Matrix.Multiply(after, state.Ctm);
-            texts.Add(new TextItem(start.E, -start.F, state.FontSize * Math.Max(Math.Abs(start.D), Math.Abs(start.B)), end.E, content.ToString(), element));
+            texts.Add(new TextItem(start.E, -start.F, state.FontSize * Math.Max(Math.Abs(start.D), Math.Abs(start.B)), end.E, content.ToString(),
+                placement, advance, $"{font.Css};font-size:{N(state.FontSize)}px;{paint}", state.Clip));
             return after;
         }
 
@@ -735,6 +801,8 @@ public sealed partial class PdfDocumentReader
             => index < operands.Count && operands[index] is PdfString text ? text.Bytes : null;
 
         private static string Point(double x, double y) => N(x) + " " + N(y);
+
+        private static string CssOpacity(string name, double value) => value < 1 ? $";{name}:{N(Math.Max(0, value))}" : string.Empty;
 
         private static string Opacity(string name, double value) => value < 1 ? $" {name}=\"{N(Math.Max(0, value))}\"" : string.Empty;
 

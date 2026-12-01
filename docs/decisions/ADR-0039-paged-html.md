@@ -18,8 +18,13 @@ flow; making it page-faithful would mean a second layout engine that drifts from
 - **SVG per page**, because its model is the PDF's: paths with fill, stroke, dash, caps and joins, clip paths (intersected
   through `clip-path` on `clipPath`), images placed by a matrix, transparency. Gradients (`sh`) and pattern fills are
   approximated and reported; inline images are not shown.
-- **Real text.** Each shown string becomes an SVG `text` in its font and size, with `textLength` set to the PDF's advance
-  (`lengthAdjust="spacingAndGlyphs"`), so it ends exactly where it ends in the PDF even if a font differed. The text is
+- **Real text.** Shown strings become SVG `text` in their font and size, with `textLength` set to the PDF's advance
+  (`lengthAdjust="spacingAndGlyphs"`), so each ends exactly where it ends in the PDF even if a font differed. Pieces of
+  a line that go on where the one before ends, in the same font, size, paint and clip, are one `text` whose length is
+  the sum of their advances (the PDF writer shows every word and space on its own); a gap (justification, a tab,
+  kerning) starts a new one at its own place. Font, size and paint are a class per style of the document (with the
+  document's token, so fragments do not collide), and upright text has `x` and `y` instead of a matrix. A page of plain
+  paragraphs is then about the size of its PDF instead of some twenty times it (2026-12-01). The text is
   written after the graphics in the reading order of `PdfDocumentReader` (lines top to bottom, left to right), with an
   invisible space where the reader inserts one, so selection, search and copy follow it. Text therefore lies on top of
   a picture placed in front of it.
