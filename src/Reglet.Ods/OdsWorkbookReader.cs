@@ -148,7 +148,10 @@ public sealed class OdsWorkbookReader
                 headerLast = row + repeat - 1;
             }
 
-            var height = styles.RowHeight((string?)rowElement.Attribute(TableNs + "style-name"));
+            // A collapsed (hidden) row is height 0, as Excel and the writer keep it.
+            var height = (string?)rowElement.Attribute(TableNs + "visibility") == "collapse"
+                ? 0
+                : styles.RowHeight((string?)rowElement.Attribute(TableNs + "style-name"));
             var defaults = new Defaults(columnStyles, (string?)rowElement.Attribute(TableNs + "default-cell-style-name"));
             // A row whose cells carry only styles is expanded like such a cell: not when repeated to the sheet's end, as
             // LibreOffice writes a formatted column (one styled row repeated 1 048 575 times).

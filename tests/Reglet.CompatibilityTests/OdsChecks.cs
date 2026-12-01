@@ -29,6 +29,7 @@ internal static class OdsChecks
             ReadsWhatItWrites();
             ReadsTolerantly();
             ResistsHostileFiles();
+            WritesEdgeCases();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -643,6 +644,84 @@ internal static class OdsChecks
         // R4: a formula with 200 000 _xlfn. prefixes.
         var prefixes = Bounded(Sheet("<table:table-row><table:table-cell table:formula=\"of:=" + string.Concat(Enumerable.Repeat("_xlfn.", 200_000)) + "SUM(1)\" office:value-type=\"float\" office:value=\"1\"/></table:table-row>"), "200 000 prefixes")["T"];
         Require(prefixes.Cell("A1").Formula == "SUM(1)", $"prefixes: {prefixes.Cell("A1").Formula?[..Math.Min(40, prefixes.Cell("A1").Formula!.Length)]}");
+    }
+
+    /// <summary>Audit 6, W1–W3: geometry is checked as for XLSX, one image may be placed twice, large merges stay small.</summary>
+    private static void WritesEdgeCases()
+    {
+        void Valid(byte[] bytes, string what)
+        {
+            var report = new DocumentValidator().Validate(new MemoryStream(bytes));
+            Require(report.IsValid, $"{what}: " + string.Join("; ", report.Issues.Take(3)));
+        }
+
+        // W1: widths and heights outside what Excel and LibreOffice accept are refused, as by the XLSX writer.
+        foreach (var (what, change) in new (string, Action<Worksheet>)[]
+        {
+            ("width -3", sheet => sheet.ColumnWidths[1] = -3), ("width NaN", sheet => sheet.ColumnWidths[1] = double.NaN),
+            ("width 256", sheet => sheet.ColumnWidths[1] = 256), ("column 0", sheet => sheet.ColumnWidths[0] = 10),
+            ("column 16385", sheet => sheet.ColumnWidths[16385] = 10), ("height -5", sheet => sheet.RowHeights[1] = -5),
+            ("height NaN", sheet => sheet.RowHeights[1] = double.NaN), ("height 410", sheet => sheet.RowHeights[1] = 410),
+            ("row 0", sheet => sheet.RowHeights[0] = 10), ("row 1048577", sheet => sheet.RowHeights[1_048_577] = 10),
+        })
+        {
+            var workbook = new Workbook();
+            change(workbook.AddWorksheet("S"));
+            try
+            {
+                Write(workbook);
+                throw new InvalidOperationException($"{what} was written");
+            }
+            catch (DocumentValidationException)
+            {
+            }
+        }
+
+        // W1: a height of 0 hides the row, as in Excel; ODF needs a positive height, so the row is collapsed.
+        var hidden = new Workbook();
+        var hiddenSheet = hidden.AddWorksheet("S");
+        hiddenSheet.Cell("A1").Value = 1d;
+        hiddenSheet.Cell("A3").Value = 3d;
+        hiddenSheet.RowHeights[2] = 0;
+        hiddenSheet.ColumnWidths[2] = 0;
+        var hiddenBytes = Write(hidden).Bytes;
+        Valid(hiddenBytes, "a hidden row");
+        Require(Read(hiddenBytes)["S"].RowHeights.TryGetValue(2, out var hiddenHeight) && hiddenHeight == 0, "a hidden row reads back with height 0");
+
+        // W2: the same image object on two sheets and twice on one sheet.
+        var logo = new WorksheetImage(Png, 2, 2);
+        var shared = new Workbook();
+        shared.AddWorksheet("A").Images.Add(logo);
+        var second = shared.AddWorksheet("B");
+        second.Images.Add(logo);
+        second.Images.Add(logo);
+        var sharedBytes = Write(shared).Bytes;
+        Valid(sharedBytes, "one image object placed three times");
+        using (var zip = new ZipArchive(new MemoryStream(sharedBytes)))
+        {
+            Require(zip.Entries.Count(entry => entry.FullName.StartsWith("Pictures/", StringComparison.Ordinal)) == 1, "the picture is stored once");
+        }
+
+        var names = Part(sharedBytes, "content.xml").Descendants(XName.Get("frame", "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"))
+            .Select(frame => (string?)frame.Attribute(XName.Get("name", "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"))).ToList();
+        Require(names.Count == 3 && names.Distinct().Count() == 3, "three frames with their own names: " + string.Join(", ", names));
+        Require(Read(sharedBytes)["B"].Images.Count == 2, "both placements read back");
+
+        // W3: merges up to the whole sheet are written as repeated covered cells and rows.
+        foreach (var area in new[] { "A1:XFD2000", "A1:XFD1048576", "B2:C3" })
+        {
+            var merged = new Workbook();
+            var sheet = merged.AddWorksheet("M");
+            sheet.Cell("A1").Value = "top";
+            sheet.Cell("D5").Value = 5d;
+            sheet.Merge(area);
+            var watch = Stopwatch.StartNew();
+            var bytes = Write(merged).Bytes;
+            Require(watch.Elapsed < TimeSpan.FromSeconds(2) && bytes.Length < 20_000, $"{area}: {watch.Elapsed}, {bytes.Length} bytes");
+            Valid(bytes, area);
+            var back = Read(bytes)["M"];
+            Require(back.MergedRanges.Single().ToString() == area && back.Cell("A1").Value is "top", $"{area} reads back: {string.Join(", ", back.MergedRanges)}");
+        }
     }
 
     /// <summary>LibreOffice saves the XLSX of the sample as ODS in its own way; the reader gets the same workbook back.</summary>

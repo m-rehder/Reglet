@@ -130,7 +130,7 @@ public sealed class OdsWorkbookWriter
         foreach (var sheet in workbook.Worksheets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            WriteSheet(writer, sheet, styles);
+            WriteSheet(writer, sheet, styles, cancellationToken);
         }
 
         writer.WriteEndElement();
@@ -138,7 +138,7 @@ public sealed class OdsWorkbookWriter
         writer.WriteEndElement();
     }
 
-    private static void WriteSheet(XmlWriter writer, Worksheet sheet, Styles styles)
+    private static void WriteSheet(XmlWriter writer, Worksheet sheet, Styles styles, CancellationToken cancellationToken)
     {
         writer.WriteStartElement("table", "table", Table);
         writer.WriteAttributeString("table", "name", Table, sheet.Name);
@@ -181,12 +181,16 @@ public sealed class OdsWorkbookWriter
         }
 
         var anchors = sheet.MergedRanges.ToDictionary(range => range.First);
-        var covered = new HashSet<(int Row, int Column)>(sheet.MergedRanges.SelectMany(range =>
-            Enumerable.Range(range.First.Row, range.Last.Row - range.First.Row + 1)
-                .SelectMany(row => Enumerable.Range(range.First.Column, range.Last.Column - range.First.Column + 1).Select(column => (row, column)))
-                .Where(position => position != range.First)));
-        var usedRows = new HashSet<int>(cells.Keys.Select(key => key.Row).Concat(covered.Select(position => position.Row))
-            .Concat(anchors.Keys.Select(position => position.Row)).Concat(sheet.Images.Select(image => image.Row)));
+        var byRow = cells.Values.ToLookup(cell => cell.Row);
+        var anchorRows = anchors.Keys.ToLookup(position => position.Row);
+        var imageRows = sheet.Images.ToLookup(image => image.Row);
+        var contentRows = new HashSet<int>(cells.Keys.Select(key => key.Row).Concat(anchors.Keys.Select(position => position.Row))
+            .Concat(sheet.Images.Select(image => image.Row)));
+
+        // The merges that cover the current row, swept from top to bottom: a merge of the whole sheet is one covered cell
+        // repeated across the row and one row repeated down the sheet, not 1.7e10 covered cells.
+        var starting = sheet.MergedRanges.ToLookup(range => range.First.Row);
+        var active = new List<CellRange>();
 
         // Repeated rows are wrapped in table:table-header-rows, so the rows before, inside and after are written apart.
         if (sheet.PageSetup.RepeatRows is { } repeat)
@@ -208,69 +212,111 @@ public sealed class OdsWorkbookWriter
         {
             for (var row = from; row <= to;)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                active.RemoveAll(range => range.Last.Row < row);
+                active.AddRange(starting[row]);
                 var rowStyle = styles.RowStyle(sheet, row);
-                if (!usedRows.Contains(row))
+                var isHidden = Styles.IsHidden(sheet, row);
+
+                // Rows without content of their own, with the same height and under the same merges, are one element.
+                var run = 1;
+                if (!contentRows.Contains(row) && !starting.Contains(row))
                 {
-                    // Empty rows with the same height are one element.
-                    var run = 1;
-                    while (row + run <= to && !usedRows.Contains(row + run) && styles.RowStyle(sheet, row + run) == rowStyle)
+                    var lastOfActive = active.Count == 0 ? int.MaxValue : active.Min(range => range.Last.Row);
+                    while (row + run <= to && row + run <= lastOfActive && !contentRows.Contains(row + run) && !starting.Contains(row + run)
+                        && styles.RowStyle(sheet, row + run) == rowStyle && Styles.IsHidden(sheet, row + run) == isHidden)
                     {
                         run++;
                     }
-
-                    RowStart(writer, rowStyle, run);
-                    writer.WriteStartElement("table", "table-cell", Table);
-                    Repeated(writer, "number-columns-repeated", lastColumn);
-                    writer.WriteEndElement();
-                    writer.WriteEndElement();
-                    row += run;
-                    continue;
                 }
 
-                RowStart(writer, rowStyle, 1);
-                var empty = 0;
-                for (var column = 1; column <= lastColumn; column++)
-                {
-                    var cell = cells.GetValueOrDefault((row, column));
-                    var isCovered = covered.Contains((row, column));
-                    if (cell is null && !isCovered && !anchors.ContainsKey((row, column)) && !images.Contains((row, column)))
-                    {
-                        empty++;
-                        continue;
-                    }
-
-                    EmptyCells(writer, ref empty);
-                    writer.WriteStartElement("table", isCovered ? "covered-table-cell" : "table-cell", Table);
-                    if (anchors.TryGetValue((row, column), out var merged))
-                    {
-                        Repeated(writer, "number-rows-spanned", merged.Last.Row - merged.First.Row + 1);
-                        Repeated(writer, "number-columns-spanned", merged.Last.Column - merged.First.Column + 1);
-                    }
-
-                    if (cell is not null)
-                    {
-                        WriteCell(writer, cell, styles);
-                    }
-
-                    foreach (var image in images[(row, column)])
-                    {
-                        WriteImage(writer, image, styles);
-                    }
-
-                    writer.WriteEndElement();
-                }
-
-                EmptyCells(writer, ref empty);
+                RowStart(writer, rowStyle, run, isHidden);
+                WriteRowCells(row);
                 writer.WriteEndElement();
-                row++;
+                row += run;
             }
+        }
+
+        void WriteRowCells(int row)
+        {
+            // The covered columns of the row (merges do not overlap), and the columns with a cell, a merge's anchor or an image.
+            var covered = active
+                .Select(range => (First: range.First.Row == row ? range.First.Column + 1 : range.First.Column, Last: range.Last.Column))
+                .Where(span => span.First <= span.Last)
+                .OrderBy(span => span.First)
+                .ToList();
+            var content = byRow[row].Select(cell => cell.Column)
+                .Concat(anchorRows[row].Select(position => position.Column))
+                .Concat(imageRows[row].Select(image => image.Column))
+                .Distinct().Order().ToList();
+            var next = 0;
+            var span = 0;
+            var empty = 0;
+            for (var column = 1; column <= lastColumn;)
+            {
+                while (span < covered.Count && covered[span].Last < column)
+                {
+                    span++;
+                }
+
+                var isCovered = span < covered.Count && covered[span].First <= column;
+                var nextContent = next < content.Count ? content[next] : int.MaxValue;
+                if (nextContent == column)
+                {
+                    EmptyCells(writer, ref empty);
+                    WriteOne(row, column, isCovered);
+                    next++;
+                    column++;
+                }
+                else if (isCovered)
+                {
+                    EmptyCells(writer, ref empty);
+                    var end = Math.Min(covered[span].Last, nextContent - 1);
+                    writer.WriteStartElement("table", "covered-table-cell", Table);
+                    Repeated(writer, "number-columns-repeated", end - column + 1);
+                    writer.WriteEndElement();
+                    column = end + 1;
+                }
+                else
+                {
+                    var stop = Math.Min(Math.Min(nextContent, span < covered.Count ? covered[span].First : int.MaxValue), lastColumn + 1);
+                    empty += stop - column;
+                    column = stop;
+                }
+            }
+
+            EmptyCells(writer, ref empty);
+        }
+
+        void WriteOne(int row, int column, bool isCovered)
+        {
+            var cell = cells.GetValueOrDefault((row, column));
+            writer.WriteStartElement("table", isCovered ? "covered-table-cell" : "table-cell", Table);
+            if (anchors.TryGetValue((row, column), out var merged))
+            {
+                Repeated(writer, "number-rows-spanned", merged.Last.Row - merged.First.Row + 1);
+                Repeated(writer, "number-columns-spanned", merged.Last.Column - merged.First.Column + 1);
+            }
+
+            if (cell is not null)
+            {
+                WriteCell(writer, cell, styles);
+            }
+
+            foreach (var image in images[(row, column)])
+            {
+                WriteImage(writer, image, styles);
+            }
+
+            writer.WriteEndElement();
         }
     }
 
     /// <summary>An image whose top-left corner sits in its cell, as LibreOffice anchors one to a cell.</summary>
     private static void WriteImage(XmlWriter writer, WorksheetImage image, Styles styles)
     {
-        var (path, number) = styles.Image(image);
+        var path = styles.ImagePath(image);
+        var number = styles.NextFrame();
         writer.WriteStartElement("draw", "frame", Draw);
         writer.WriteAttributeString("draw", "z-index", Draw, (number - 1).ToString(CultureInfo.InvariantCulture));
         writer.WriteAttributeString("draw", "name", Draw, "Image " + number.ToString(CultureInfo.InvariantCulture));
@@ -295,12 +341,17 @@ public sealed class OdsWorkbookWriter
         writer.WriteEndElement();
     }
 
-    private static void RowStart(XmlWriter writer, string? style, int repeated)
+    private static void RowStart(XmlWriter writer, string? style, int repeated, bool isHidden)
     {
         writer.WriteStartElement("table", "table-row", Table);
         if (style is not null)
         {
             writer.WriteAttributeString("table", "style-name", Table, style);
+        }
+
+        if (isHidden)
+        {
+            writer.WriteAttributeString("table", "visibility", Table, "collapse");
         }
 
         Repeated(writer, "number-rows-repeated", repeated);
@@ -530,13 +581,17 @@ public sealed class OdsWorkbookWriter
         private readonly List<XElement> _dataStyles = [];
         private UnsupportedFeatureHandler? _handler;
         private readonly Dictionary<WorksheetCell, string> _formulas = [];
-        private readonly Dictionary<WorksheetImage, (string Path, int Number)> _images = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<WorksheetImage, string> _images = new(ReferenceEqualityComparer.Instance);
+        private int _frames;
         private readonly List<SheetPageSetup> _pages = [];
         private readonly Dictionary<Worksheet, string> _tables = [];
 
-        public IEnumerable<(WorksheetImage Image, string Path)> Images => _images.Select(entry => (entry.Key, entry.Value.Path));
+        public IEnumerable<(WorksheetImage Image, string Path)> Images => _images.Select(entry => (entry.Key, entry.Value));
 
-        public (string Path, int Number) Image(WorksheetImage image) => _images[image];
+        public string ImagePath(WorksheetImage image) => _images[image];
+
+        /// <summary>The number of the next frame written, for its unique name and z-index.</summary>
+        public int NextFrame() => ++_frames;
 
         public string TableStyle(Worksheet sheet) => _tables[sheet];
 
@@ -624,14 +679,29 @@ public sealed class OdsWorkbookWriter
                     }
                 }
 
-                foreach (var width in sheet.ColumnWidths.Values)
+                // The same limits as for XLSX, so that a workbook is writable as both.
+                foreach (var (column, width) in sheet.ColumnWidths)
                 {
+                    if (column is < 1 or > CellReference.MaxColumn || !double.IsFinite(width) || width is < 0 or > 255)
+                    {
+                        throw new DocumentValidationException($"ODS: column {column} of '{sheet.Name}' needs a width of 0–255 characters.");
+                    }
+
                     styles.Register(styles._columns, width, "co");
                 }
 
-                foreach (var height in sheet.RowHeights.Values)
+                foreach (var (row, height) in sheet.RowHeights)
                 {
-                    styles.Register(styles._rows, height, "ro");
+                    if (row is < 1 or > CellReference.MaxRow || !double.IsFinite(height) || height is < 0 or > 409)
+                    {
+                        throw new DocumentValidationException($"ODS: row {row} of '{sheet.Name}' needs a height of 0–409 points.");
+                    }
+
+                    // A height of 0 hides the row (as in Excel); ODF needs a positive height, so the row is collapsed instead.
+                    if (height > 0)
+                    {
+                        styles.Register(styles._rows, height, "ro");
+                    }
                 }
 
                 foreach (var cell in sheet.Cells.Where(cell => cell.Formula is not null))
@@ -651,7 +721,8 @@ public sealed class OdsWorkbookWriter
                 {
                     var number = styles._images.Count + 1;
                     var extension = image.Info.MediaType == ImageMediaType.Png ? "png" : "jpeg";
-                    styles._images.Add(image, ($"Pictures/image{number.ToString(CultureInfo.InvariantCulture)}.{extension}", number));
+                    // One image object may be placed more than once (a logo on every sheet); its picture is stored once.
+                    styles._images.TryAdd(image, $"Pictures/image{number.ToString(CultureInfo.InvariantCulture)}.{extension}");
                 }
 
                 // Equal page setups (without print area and repeated rows, which belong to the table) share one layout.
@@ -665,11 +736,20 @@ public sealed class OdsWorkbookWriter
 
                 styles._tables.Add(sheet, "ta" + (index + 1).ToString(CultureInfo.InvariantCulture));
 
-                var hidden = sheet.MergedRanges
-                    .SelectMany(range => sheet.Cells.Where(cell => cell.Value is not null && (cell.Row, cell.Column) != range.First
-                        && cell.Row >= range.First.Row && cell.Row <= range.Last.Row && cell.Column >= range.First.Column && cell.Column <= range.Last.Column))
-                    .Select(cell => cell.Reference)
-                    .ToList();
+                // Each merge looks only at the rows with values inside it, not at every cell of the sheet.
+                var valued = sheet.Cells.Where(cell => cell.Value is not null).ToLookup(cell => cell.Row);
+                var valuedRows = valued.Select(group => group.Key).Order().ToArray();
+                var hidden = new List<string>();
+                foreach (var range in sheet.MergedRanges)
+                {
+                    var found = Array.BinarySearch(valuedRows, range.First.Row);
+                    for (var at = found < 0 ? ~found : found; at < valuedRows.Length && valuedRows[at] <= range.Last.Row; at++)
+                    {
+                        hidden.AddRange(valued[valuedRows[at]]
+                            .Where(cell => cell.Column >= range.First.Column && cell.Column <= range.Last.Column && (cell.Row, cell.Column) != range.First)
+                            .Select(cell => cell.Reference));
+                    }
+                }
                 if (hidden.Count > 0)
                 {
                     warnings.Add(new WriteWarning($"ODS: in '{sheet.Name}' the cells {string.Join(", ", hidden)} lie inside a merged range; LibreOffice shows only its top-left cell."));
@@ -685,7 +765,9 @@ public sealed class OdsWorkbookWriter
             => sheet.ColumnWidths.TryGetValue(column, out var width) ? _columns[width] : null;
 
         public string? RowStyle(Worksheet sheet, int row)
-            => sheet.RowHeights.TryGetValue(row, out var height) ? _rows[height] : null;
+            => sheet.RowHeights.TryGetValue(row, out var height) && height > 0 ? _rows[height] : null;
+
+        public static bool IsHidden(Worksheet sheet, int row) => sheet.RowHeights.TryGetValue(row, out var height) && height == 0;
 
         /// <summary>The automatic style of a cell; null when it has none (default style, a text or number value).</summary>
         public string? CellStyleName(WorksheetCell cell)
