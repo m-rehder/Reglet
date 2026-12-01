@@ -150,7 +150,10 @@ public sealed class OdsWorkbookReader
 
             var height = styles.RowHeight((string?)rowElement.Attribute(TableNs + "style-name"));
             var defaults = new Defaults(columnStyles, (string?)rowElement.Attribute(TableNs + "default-cell-style-name"));
-            var hasContent = rowElement.Elements().Any(cell => HasContent(cell, styles, withStyle: true));
+            // A row whose cells carry only styles is expanded like such a cell: not when repeated to the sheet's end, as
+            // LibreOffice writes a formatted column (one styled row repeated 1 048 575 times).
+            var hasContent = rowElement.Elements().Any(cell => HasContent(cell, styles, withStyle: false))
+                || (repeat <= MaxStyledRepeat && rowElement.Elements().Any(cell => HasContent(cell, styles, withStyle: true)));
             var copies = hasContent || height is not null ? Math.Min(repeat, hasContent ? CellReference.MaxRow : MaxStyledRepeat) : 0;
             for (var copy = 0; copy < copies && row + copy <= CellReference.MaxRow; copy++)
             {

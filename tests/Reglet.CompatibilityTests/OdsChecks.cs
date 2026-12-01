@@ -616,6 +616,14 @@ internal static class OdsChecks
 
         // R1: a content row repeated to the sheet's end, each with a value repeated to the last column (1.7e10 cells).
         Refused(Sheet("""<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>"""), "repeated rows and cells");
+        // A formatted column A, as LibreOffice writes it: one row with a styled cell repeated to the sheet's end. Such rows
+        // are not expanded into cells (as a styled cell repeated to the last column is not), so the budget does not refuse it.
+        var column = Bounded(Sheet("""
+            <table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row>
+            <table:table-row table:number-rows-repeated="1048575"><table:table-cell table:style-name="ce1"/><table:table-cell table:number-columns-repeated="16383"/></table:table-row>
+            """, """<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#ff0000"/></style:style>"""),
+            "a formatted column")["T"];
+        Require(column.Cell("A1").Value is 1.0 && column.Cells.Count() == 1, $"a styled row repeated to the sheet's end is not expanded: {column.Cells.Count()} cells");
         // R1: repeat counts that would overflow the row and column counters do not wrap around to row 1.
         var wrapped = Bounded(Sheet("""
             <table:table-column table:number-columns-repeated="2147483647"/><table:table-column table:number-columns-repeated="2147483647"/>
