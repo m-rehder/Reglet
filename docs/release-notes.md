@@ -46,6 +46,17 @@
 - The writer marks a row of height 0 `hidden="1"`, as Excel saves a hidden row; LibreOffice ignored the height alone
   and showed the row.
 
+### Audit fixes (small)
+
+- `FontCollection.FromDirectory` throws a `FontException` when not one font file of the directory can be read (no
+  permission), instead of returning an empty collection.
+- HTML: a table column width below 0.1 % is none (a browser keeps the content's width).
+- ODS: NaN and infinite cell values drop the value, not the file; font names with an apostrophe are quoted; empty
+  formulas, semicolons and the spill operator are reported instead of written as broken OpenFormula; number formats ODF
+  cannot show (`00.00.00`, `0.`, `0/0`) are reported instead of changed.
+- Formulas: cells beyond XFD (`XFE1`) are names; sheets named like R1C1 cells or booleans are quoted; nested
+  structured references are left alone when a shared formula is moved.
+
 ### API
 
 - `TableRow` and `RichText` have one constructor, `params IEnumerable<…>`, for individual cells or runs, collection

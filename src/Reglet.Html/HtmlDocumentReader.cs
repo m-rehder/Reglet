@@ -759,7 +759,8 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
     {
         var value = (HtmlStyles.Declarations(element.Attribute("style")).GetValueOrDefault("width") ?? element.Attribute("width"))?.Trim();
         return value is [.., '%'] && double.TryParse(value[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var percent)
-            && double.IsFinite(percent) && percent > 0
+            // Below 0.1 % a browser keeps the content's width; the column is one without a width of its own.
+            && double.IsFinite(percent) && percent >= 0.1
             ? percent
             : null;
     }

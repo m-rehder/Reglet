@@ -117,6 +117,10 @@ internal static class HtmlChecks
         Require(widths.ColumnWidthPercents is [50, 25, 25], "first-row percents: " + string.Join(",", widths.ColumnWidthPercents ?? []));
         Require(((Paragraph)plain[1]).Style.SpaceBefore == Typography.ParagraphSpaceAfter, "a paragraph after a table gets space before");
 
+        // Audit 6, nit: a width below 0.1 % is none (a browser keeps the content's width), so the column shares the rest.
+        var tiny = (TableBlock)Blocks(Read("<table width=\"100%\"><tr><td width=\"1e-300%\">a<td width=\"50%\">b</table>"))[0];
+        Require(tiny.ColumnWidthPercents is [50, 50], "a tiny percent is no width: " + string.Join(",", tiny.ColumnWidthPercents ?? []));
+
         // col elements win over the cells; a col span repeats its width, a colspan shares it; widths that do not fit are reported and ignored.
         var cols = (TableBlock)Blocks(Read("<table><colgroup><col width=\"20%\"><col span=\"2\" width=\"40%\"></colgroup><tr><td width=\"90%\">a<td>b<td>c</table>"))[0];
         Require(cols.ColumnWidthPercents is [20, 40, 40] && cols.Border?.Style == BorderStyle.None, "col percents: " + string.Join(",", cols.ColumnWidthPercents ?? []));

@@ -167,10 +167,51 @@ internal static class FontChecks
             File.WriteAllBytes(Path.Combine(directory.FullName, "4-cff.ttf"), [(byte)'O', (byte)'T', (byte)'T', (byte)'O', 0, 0, 0, 0, 0, 0, 0, 0]);
             var skipped = FontCollection.FromDirectory(directory.FullName);
             Require(skipped.GetFaces("Dir").Select(face => face.StyleName).SequenceEqual(["Regular", "Bold"]), "unusable files are skipped");
+
+            // Audit 6, nit: when no font file can be read at all (no permission), that is an error, not an empty collection.
+            if (!OperatingSystem.IsWindows())
+            {
+                var locked = Directory.CreateDirectory(Path.Combine(directory.FullName, "locked"));
+                var file = Path.Combine(locked.FullName, "a.ttf");
+                File.WriteAllBytes(file, BuildFont("Locked", "Regular"));
+                File.SetUnixFileMode(file, UnixFileMode.None);
+                try
+                {
+                    if (!CanRead(file))
+                    {
+                        try
+                        {
+                            FontCollection.FromDirectory(locked.FullName);
+                            throw new InvalidOperationException("a directory whose fonts cannot be read is an error");
+                        }
+                        catch (FontException)
+                        {
+                        }
+                    }
+                }
+                finally
+                {
+                    File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
+            }
         }
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Whether this process can read the file (as root it can despite the file mode).</summary>
+    private static bool CanRead(string path)
+    {
+        try
+        {
+            File.ReadAllBytes(path);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

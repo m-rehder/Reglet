@@ -54,7 +54,7 @@ public sealed class FontCollection
     /// (CFF outlines, a corrupted file) are skipped, as in <see cref="FromSystem"/>: a font directory in the wild
     /// usually holds some.
     /// </summary>
-    /// <exception cref="FontException">The directory cannot be read.</exception>
+    /// <exception cref="FontException">The directory cannot be read, or none of its font files can.</exception>
     public static FontCollection FromDirectory(string directory)
     {
         ArgumentException.ThrowIfNullOrEmpty(directory);
@@ -69,7 +69,14 @@ public sealed class FontCollection
             throw new FontException("The font directory could not be read.", exception);
         }
 
-        return Choose(LoadUsable(files));
+        var faces = LoadUsable(files, out var readError);
+        if (faces.Count == 0 && readError is not null)
+        {
+            // Not one font file could be read (no permission, an I/O error): that is no empty directory.
+            throw new FontException("The font files could not be read.", readError);
+        }
+
+        return Choose(faces);
     }
 
     /// <summary>
@@ -99,16 +106,17 @@ public sealed class FontCollection
                 continue;
             }
 
-            faces.AddRange(LoadUsable(files));
+            faces.AddRange(LoadUsable(files, out _));
         }
 
         return Choose(faces);
     }
 
     /// <summary>The fonts of the files that can be used; CFF outlines, broken files and unreadable files are skipped.</summary>
-    private static List<FontFace> LoadUsable(IEnumerable<string> files)
+    private static List<FontFace> LoadUsable(IEnumerable<string> files, out Exception? readError)
     {
         var faces = new List<FontFace>();
+        readError = null;
         foreach (var file in files)
         {
             IReadOnlyList<byte[]> members;
@@ -118,6 +126,7 @@ public sealed class FontCollection
             }
             catch (Exception exception) when (exception is FontException or IOException or UnauthorizedAccessException)
             {
+                readError ??= exception is FontException ? null : exception;
                 continue;
             }
 

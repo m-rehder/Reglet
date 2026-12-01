@@ -15,7 +15,11 @@ internal sealed class PdfFontCatalog
     private readonly Dictionary<string, PdfFontHandle> _handles = new(StringComparer.Ordinal);
     private readonly FontCollection? _restrictedFonts;
     private readonly UnsupportedFeatureHandler? _handler;
-    private readonly HashSet<string> _reportedRestricted = new(StringComparer.Ordinal);
+    // Each font once, by the face itself (several restricted fonts may share an empty PostScript name).
+    private readonly HashSet<FontFace> _reportedRestricted = new(ReferenceEqualityComparer.Instance);
+
+    // Each family and style is looked up once; GetFont is called for every run of text.
+    private readonly HashSet<(string Family, bool Bold, bool Italic)> _checkedRestricted = [];
 
     public PdfFontCatalog(
         PdfStandardFontManager standardFonts,
@@ -120,14 +124,20 @@ internal sealed class PdfFontCatalog
             lookup = _defaultFamily;
         }
 
+        if (!_checkedRestricted.Add((lookup.ToUpperInvariant(), bold, italic)))
+        {
+            return;
+        }
+
         // Reported when the family has no embeddable font at all (its text falls back), or when the requested style
         // exists only as a restricted font (an embeddable style of the family is drawn instead).
         if (_restrictedFonts.Match(lookup, bold, italic) is { } restricted
             && (_embeddedSources?.Match(lookup, bold, italic) is not { } embeddable
                 || (restricted is { SyntheticBold: false, SyntheticItalic: false } && embeddable is not { SyntheticBold: false, SyntheticItalic: false }))
-            && _reportedRestricted.Add(restricted.Face.PostScriptName))
+            && _reportedRestricted.Add(restricted.Face))
         {
-            _handler.Report($"PDF: the font '{restricted.Face.PostScriptName}' does not permit embedding according to its license (OS/2 fsType) and is not used.");
+            var name = restricted.Face.PostScriptName is { Length: > 0 } postScript ? postScript : $"{restricted.Face.FamilyName} {restricted.Face.StyleName}";
+            _handler.Report($"PDF: the font '{name}' does not permit embedding according to its license (OS/2 fsType) and is not used.");
         }
     }
 
