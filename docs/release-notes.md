@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+1.10.0 was unlisted on nuget.org: two of its packages (`Reglet.Docx`, `Reglet.Mcp`) stayed in nuget.org's validation, so
+`Reglet` 1.10.0 could not be installed. This release contains everything of 1.10.0 (the smaller paged HTML below it)
+and the following.
+
 ### Paged HTML
 
 - Fonts of the `FontCollection` are embedded as the subset of the characters the pages write with them, as in the PDF,
