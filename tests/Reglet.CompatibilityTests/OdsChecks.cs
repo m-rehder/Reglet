@@ -234,6 +234,9 @@ internal static class OdsChecks
             ("_xlfn.CONCAT(\"a\",T.DIST(1,5,TRUE))", "of:=COM.MICROSOFT.CONCAT(\"a\";COM.MICROSOFT.T.DIST(1;5;TRUE()))"),
             ("IFERROR(1/0,#N/A)&\"x\"", "of:=IFERROR(1/0;#N/A)&\"x\""),
             ("-A1%^2<>1.5E+3", "of:=-[.A1]%^2<>1.5E+3"),
+            ("FORMULATEXT(A1)&SKEW.P(1,2)", "of:=FORMULA([.A1])&SKEWP(1;2)"),
+            ("F.DIST(1,2,3,TRUE)+FDIST(1,2,3)+NORMSDIST(1)", "of:=FDIST(1;2;3;TRUE())+LEGACY.FDIST(1;2;3)+LEGACY.NORMSDIST(1)"),
+            ("CEILING(1.5,1)+HSTACK(1)", "of:=COM.MICROSOFT.CEILING(1.5;1)+COM.MICROSOFT.HSTACK(1)"),
         })
         {
             var (translated, problem) = OdsFormula.ToOpenFormula(excel);
@@ -254,6 +257,7 @@ internal static class OdsChecks
 
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]+['x'.A1:'y'.B2]") is (null, _), "a 3-D reference is refused");
         Require(OdsFormula.ToExcel("of:=['A1'.A1]") is ("'A1'!A1", null), "a sheet named like a cell stays quoted");
+        Require(OdsFormula.ToExcel("of:=_xlfn.regextest(\"a\";\"b\")") is ("REGEXTEST(\"a\",\"b\")", null), "a function LibreOffice keeps with Excel's prefix reads without it");
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
     }
 

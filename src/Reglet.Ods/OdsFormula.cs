@@ -12,21 +12,40 @@ namespace Reglet;
 internal static partial class OdsFormula
 {
     /// <summary>
-    /// Excel functions LibreOffice reads in ODF only with the <c>COM.MICROSOFT.</c> prefix (checked on LibreOffice 26.8:
-    /// without it they give #NAME?, with it the right value). Older names (ERROR.TYPE, DAYS360) work without and fail
+    /// Excel functions ODF stores with the <c>COM.MICROSOFT.</c> prefix: the names LibreOffice 26.8 writes when it saves
+    /// an XLSX as ODS (without the prefix they give #NAME?). Older names (ERROR.TYPE, DAYS360) work without and fail
     /// with it, so the prefix is not added to every dotted name.
     /// </summary>
     private static readonly HashSet<string> Microsoft = new(StringComparer.OrdinalIgnoreCase)
     {
-        "AGGREGATE", "BINOM.DIST", "CEILING.MATH", "CEILING.PRECISE", "CHISQ.DIST", "CHOOSECOLS", "CONCAT",
-        "CONFIDENCE.NORM", "COVARIANCE.P", "COVARIANCE.S", "EXPON.DIST", "F.DIST", "FILTER", "FLOOR.MATH",
-        "FLOOR.PRECISE", "FORECAST.LINEAR", "GAMMA.DIST", "IFS", "ISO.CEILING", "LET", "LOGNORM.DIST", "MAXIFS",
-        "MINIFS", "MODE.MULT", "MODE.SNGL", "NETWORKDAYS.INTL", "NORM.DIST", "NORM.INV", "NORM.S.DIST", "NORM.S.INV",
-        "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTRANK.INC", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC",
-        "RANDARRAY", "RANK.AVG", "RANK.EQ", "SEQUENCE", "SORT", "SORTBY", "STDEV.P", "STDEV.S", "SWITCH", "T.DIST",
-        "T.INV", "TAKE", "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TOCOL", "UNIQUE", "VAR.P", "VAR.S", "VSTACK",
-        "WEIBULL.DIST", "WORKDAY.INTL", "XLOOKUP", "XMATCH", "Z.TEST",
+        "AGGREGATE", "BETA.DIST", "BETA.INV", "BINOM.DIST", "BINOM.INV", "CEILING", "CEILING.MATH", "CEILING.PRECISE",
+        "CHISQ.DIST", "CHISQ.DIST.RT", "CHISQ.INV", "CHISQ.INV.RT", "CHISQ.TEST", "CHOOSECOLS", "CHOOSEROWS",
+        "CONCAT", "CONFIDENCE.NORM", "CONFIDENCE.T", "COVARIANCE.P", "COVARIANCE.S", "DROP", "ERF.PRECISE",
+        "ERFC.PRECISE", "EXPAND", "EXPON.DIST", "F.DIST.RT", "F.INV.RT", "F.TEST", "FILTER", "FILTERXML", "FLOOR",
+        "FLOOR.MATH", "FLOOR.PRECISE", "FORECAST.ETS", "FORECAST.ETS.CONFINT", "FORECAST.ETS.SEASONALITY",
+        "FORECAST.ETS.STAT", "FORECAST.LINEAR", "GAMMA.DIST", "GAMMA.INV", "GAMMALN.PRECISE", "HSTACK",
+        "HYPGEOM.DIST", "IFS", "ISO.CEILING", "LET", "LOGNORM.DIST", "LOGNORM.INV", "MAXIFS", "MINIFS", "MODE.MULT",
+        "MODE.SNGL", "NEGBINOM.DIST", "NETWORKDAYS.INTL", "NORM.DIST", "NORM.INV", "NORM.S.DIST", "NORM.S.INV",
+        "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTRANK.EXC", "PERCENTRANK.INC", "POISSON.DIST", "QUARTILE.EXC",
+        "QUARTILE.INC", "RANDARRAY", "RANK.AVG", "RANK.EQ", "SEQUENCE", "SORT", "SORTBY", "STDEV.P", "STDEV.S",
+        "SWITCH", "T.DIST", "T.DIST.2T", "T.DIST.RT", "T.INV", "T.INV.2T", "T.TEST", "TAKE", "TEXTAFTER",
+        "TEXTBEFORE", "TEXTJOIN", "TEXTSPLIT", "TOCOL", "TOROW", "UNIQUE", "VAR.P", "VAR.S", "VSTACK", "WEBSERVICE",
+        "WEIBULL.DIST", "WORKDAY.INTL", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH", "Z.TEST",
     };
+
+    /// <summary>
+    /// Excel functions whose ODF name differs (as LibreOffice 26.8 saves them); the reader maps them back. Excel's old
+    /// statistics functions are ODF's <c>LEGACY.</c> ones, and their newer names take the plain ODF names.
+    /// </summary>
+    private static readonly Dictionary<string, string> Renamed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["FORMULATEXT"] = "FORMULA", ["F.DIST"] = "FDIST", ["F.INV"] = "FINV", ["SKEW.P"] = "SKEWP",
+        ["FDIST"] = "LEGACY.FDIST", ["FINV"] = "LEGACY.FINV", ["CHIDIST"] = "LEGACY.CHIDIST", ["CHIINV"] = "LEGACY.CHIINV",
+        ["CHITEST"] = "LEGACY.CHITEST", ["NORMSDIST"] = "LEGACY.NORMSDIST", ["NORMSINV"] = "LEGACY.NORMSINV",
+        ["TDIST"] = "LEGACY.TDIST",
+    };
+
+    private static readonly Dictionary<string, string> RenamedBack = Renamed.ToDictionary(pair => pair.Value, pair => pair.Key, StringComparer.OrdinalIgnoreCase);
 
     private const string MicrosoftPrefix = "COM.MICROSOFT.";
 
@@ -87,7 +106,8 @@ internal static partial class OdsFormula
                 if (isCall)
                 {
                     var function = StripExcelPrefix(name.Value);
-                    output.Append(Microsoft.Contains(function) ? MicrosoftPrefix + function.ToUpperInvariant() : function);
+                    output.Append(Renamed.TryGetValue(function, out var renamed) ? renamed
+                        : Microsoft.Contains(function) ? MicrosoftPrefix + function.ToUpperInvariant() : function);
                 }
                 else if (upper is "TRUE" or "FALSE")
                 {
@@ -203,7 +223,10 @@ internal static partial class OdsFormula
                 }
                 else if (index < body.Length && body[index] == '(')
                 {
-                    output.Append(function);
+                    // LibreOffice keeps a function it does not know with Excel's prefix, in lower case (_xlfn.regextest).
+                    var unknown = StripExcelPrefix(function);
+                    output.Append(RenamedBack.TryGetValue(function, out var excel) ? excel
+                        : unknown.Length != function.Length ? unknown.ToUpperInvariant() : function);
                 }
                 else
                 {

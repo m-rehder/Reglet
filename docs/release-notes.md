@@ -17,13 +17,17 @@
   text, dates and times, sections with conditions and colours. A date without a format shows in the reader's short
   date. Engineering notation, indexed colours and a fourth (text) section are reported.
 - Formulas (step 2) are translated to OpenFormula without cached values; LibreOffice calculates them on load. Newer
-  Excel functions get the `COM.MICROSOFT.` prefix LibreOffice expects. Defined names, unions, array constants and
-  structured or external references are reported and written as text.
+  Excel functions get the `COM.MICROSOFT.` prefix LibreOffice expects (99 functions), and the 12 whose ODF name differs
+  are renamed both ways (`FORMULATEXT` is ODF's `FORMULA`, `SKEW.P` `SKEWP`, Excel's old `FDIST`, `CHIDIST`, `NORMSDIST`,
+  … are `LEGACY.*`); both lists are taken from LibreOffice's own save of 513 Excel functions. Defined names, unions,
+  array constants and structured or external references are reported and written as text.
 
 ### XLSX
 
 - Functions Excel added from 2010 on (`CONCAT`, `IFS`, `XLOOKUP`, `FILTER`, …) are written with Excel's `_xlfn.` prefix;
   without it LibreOffice (and Excel) showed #NAME?. The reader removes the prefix, so `Formula` reads `CONCAT(…)`.
+  `NETWORKDAYS.INTL`, `WORKDAY.INTL`, `ISO.CEILING` and the `IM*` hyperbolic functions stay without it, as LibreOffice
+  reads them only so.
 
 ### DOCX
 

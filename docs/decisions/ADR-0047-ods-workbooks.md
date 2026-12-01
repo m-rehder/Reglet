@@ -28,7 +28,9 @@ calculations. `Reglet.Validation` already validates ODS against the ODF 1.3/1.4 
    a formula without `office:value` on load (checked in step 2). The `of` namespace must be declared on the document, or
    LibreOffice reads every formula as Err:510. Functions Excel added from 2010 on (`IFS`, `XLOOKUP`, `CONCAT`,
    `STDEV.S`, …) need the prefix `COM.MICROSOFT.`; older dotted names (`ERROR.TYPE`, `DAYS360`) fail with it, so the
-   writer keeps a list of the 61 functions checked against LibreOffice.
+   writer keeps a list of the 99 functions LibreOffice writes with the prefix, and a table of the 12 whose ODF name differs
+   (`FORMULATEXT` is `FORMULA`, `SKEW.P` is `SKEWP`, Excel's old statistics functions are `LEGACY.*`), both taken from
+   LibreOffice's own save of 513 Excel functions (2026-12-01).
 5. **Number formats are translated** from Excel format codes to ODF data styles (`number:number-style`,
    `number:percentage-style`, `number:currency-style`, `number:date-style`, `number:time-style`): digits, decimals,
    grouping, percent, scientific, literals, currency tokens, dates and times, sections (positive; negative;
