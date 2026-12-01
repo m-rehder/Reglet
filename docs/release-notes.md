@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.10.0
 
 ### Paged HTML
 
