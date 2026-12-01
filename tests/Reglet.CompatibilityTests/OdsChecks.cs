@@ -665,6 +665,15 @@ internal static class OdsChecks
         Require(digits.Cell("A1").Style.NumberFormat is { Length: < 200 }, $"digit counts are bounded: {digits.Cell("A1").Style.NumberFormat?.Length}");
         // R3: spaces of 400 × 10 million characters in one cell.
         Refused(Sheet("<table:table-row><table:table-cell office:value-type=\"string\"><text:p>" + string.Concat(Enumerable.Repeat("""<text:s text:c="10000000"/>""", 400)) + "</text:p></table:table-cell></table:table-row>"), "4 billion spaces");
+        // Audit 6, nits: NaN and infinities drop the value, not the file (as for XLSX); lengths that overflow are no lengths.
+        var odd = Bounded(Sheet("""
+            <table:table-column table:style-name="co1"/>
+            <table:table-row><table:table-cell office:value-type="float" office:value="NaN"/><table:table-cell office:value-type="float" office:value="1e999"/><table:table-cell office:value-type="float" office:value="2"/></table:table-row>
+            """, """<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="1e308cm"/></style:style>"""),
+            "odd numbers")["T"];
+        Require(odd.Cell("A1").Value is null && odd.Cell("B1").Value is null && odd.Cell("C1").Value is 2.0, "NaN and infinity are no values, the others stay");
+        Require(!odd.ColumnWidths.TryGetValue(1, out var oddWidth) || (double.IsFinite(oddWidth) && oddWidth <= 255), $"an overflowing width is no width: {oddWidth}");
+
         // R4: a formula with 200 000 _xlfn. prefixes.
         var prefixes = Bounded(Sheet("<table:table-row><table:table-cell table:formula=\"of:=" + string.Concat(Enumerable.Repeat("_xlfn.", 200_000)) + "SUM(1)\" office:value-type=\"float\" office:value=\"1\"/></table:table-row>"), "200 000 prefixes")["T"];
         Require(prefixes.Cell("A1").Formula == "SUM(1)", $"prefixes: {prefixes.Cell("A1").Formula?[..Math.Min(40, prefixes.Cell("A1").Formula!.Length)]}");
@@ -711,6 +720,15 @@ internal static class OdsChecks
         var hiddenBytes = Write(hidden).Bytes;
         Valid(hiddenBytes, "a hidden row");
         Require(Read(hiddenBytes)["S"].RowHeights.TryGetValue(2, out var hiddenHeight) && hiddenHeight == 0, "a hidden row reads back with height 0");
+
+        // Audit 6, nit: a font name with an apostrophe stays one CSS string.
+        var apostrophe = new Workbook();
+        apostrophe.AddWorksheet("S").Cell("A1").Style = new CellStyle { Font = new CellFont { Name = "Jane's Hand" } };
+        apostrophe["S"].Cell("A1").Value = "x";
+        var apostropheBytes = Write(apostrophe).Bytes;
+        Valid(apostropheBytes, "a font name with an apostrophe");
+        Require(Part(apostropheBytes, "content.xml").ToString().Contains("svg:font-family=\"&quot;Jane's Hand&quot;\"", StringComparison.Ordinal)
+            && Read(apostropheBytes)["S"].Cell("A1").Style.Font.Name == "Jane's Hand", "the font name reads back: " + Read(apostropheBytes)["S"].Cell("A1").Style.Font.Name);
 
         // W2: the same image object on two sheets and twice on one sheet.
         var logo = new WorksheetImage(Png, 2, 2);

@@ -550,7 +550,9 @@ public sealed class OdsWorkbookWriter
     {
         writer.WriteStartElement("style", "font-face", Style);
         writer.WriteAttributeString("style", "name", Style, name);
-        writer.WriteAttributeString("svg", "font-family", Svg, name.Contains(' ', StringComparison.Ordinal) ? $"'{name}'" : name);
+        // A CSS font family: quoted when it has a space; in double quotes when it has an apostrophe.
+        writer.WriteAttributeString("svg", "font-family", Svg, name.Contains('\'', StringComparison.Ordinal) ? $"\"{name}\""
+            : name.Contains(' ', StringComparison.Ordinal) ? $"'{name}'" : name);
         writer.WriteEndElement();
     }
 

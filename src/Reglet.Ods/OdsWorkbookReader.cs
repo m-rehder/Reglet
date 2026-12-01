@@ -288,7 +288,9 @@ public sealed class OdsWorkbookReader
         switch (type)
         {
             case "float" or "percentage" or "currency":
-                return double.TryParse((string?)cell.Attribute(Office + "value"), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
+                // NaN and infinities are no cell values; as for XLSX, the value is dropped, not the file.
+                return double.TryParse((string?)cell.Attribute(Office + "value"), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                    && double.IsFinite(number) ? number : null;
             case "date":
                 return DateTime.TryParse((string?)cell.Attribute(Office + "date-value"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
             case "time":
@@ -536,7 +538,7 @@ public sealed class OdsWorkbookReader
             return null;
         }
 
-        return text[unitStart..].ToLowerInvariant() switch
+        double? points = text[unitStart..].ToLowerInvariant() switch
         {
             "pt" => value,
             "cm" => value * 72 / 2.54,
@@ -546,6 +548,9 @@ public sealed class OdsWorkbookReader
             "px" => value * 0.75,
             _ => null,
         };
+
+        // 1e308cm overflows to infinity in points.
+        return points is { } result && double.IsFinite(result) ? result : null;
     }
 
     /// <summary>The styles of styles.xml and content.xml by family and name, resolved with their parents.</summary>
@@ -748,7 +753,7 @@ public sealed class OdsWorkbookReader
             }
 
             // The writer's rule backwards: points / 5.55 is the stored width; Excel shows it less its 5 px padding.
-            return Math.Max(0, Math.Round(((points / 5.55 * 7) - 5) / 7, 2));
+            return Math.Clamp(Math.Round(((points / 5.55 * 7) - 5) / 7, 2), 0, 255);
         }
 
         public double? RowHeight(string? name)
@@ -775,7 +780,8 @@ public sealed class OdsWorkbookReader
             var landscape = (string?)properties.Attribute(StyleNs + "print-orientation") == "landscape" || (width > height);
             var shortSide = Math.Min(width ?? 0, height ?? 0);
             var longSide = Math.Max(width ?? 0, height ?? 0);
-            Length Margin(string side, Length fallback) => Points((string?)properties.Attribute(FoNs + "margin-" + side)) is { } points && points >= 0 ? Length.FromPoints(points) : fallback;
+            // A margin beyond the largest page (200 inches) is no margin.
+            Length Margin(string side, Length fallback) => Points((string?)properties.Attribute(FoNs + "margin-" + side)) is { } points && points is >= 0 and <= 14_400 ? Length.FromPoints(points) : fallback;
             int? Scale(string axis) => int.TryParse(((string?)properties.Attribute(StyleNs + "scale-to-" + axis)) ?? (string?)properties.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "scale-to-" + axis)?.Value,
                 NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
             var wide = Scale("X");
