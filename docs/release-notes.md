@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.10.1
 
 1.10.0 was unlisted on nuget.org: two of its packages (`Reglet.Docx`, `Reglet.Mcp`) stayed in nuget.org's validation, so
 `Reglet` 1.10.0 could not be installed. This release contains everything of 1.10.0 (the smaller paged HTML below it)
