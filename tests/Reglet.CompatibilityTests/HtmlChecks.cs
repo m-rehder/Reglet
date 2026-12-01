@@ -143,6 +143,15 @@ internal static class HtmlChecks
         Require(paragraph.Style.FontSize == Length.FromPoints(8), "the field's font size reaches the paragraph");
         Require(Blocks(Read("<p><span data-field=\"other\">x</span></p>"))[0] is Paragraph { Inlines: [TextRun { Text: "x" }] }, "an unknown field stays text");
 
+        // Audit 6, H1: text around the field keeps its own size; only the field takes the paragraph's.
+        var big = (Paragraph)Blocks(Read("<p>Seite <span data-field=\"page\" style=\"font-size:30pt\">1</span> von <a href=\"https://example.org\">x</a></p>"))[0];
+        Require(big.Style.FontSize == Length.FromPoints(30) && big.Inlines[0] is TextRun { FontSize.Points: 11 }
+            && big.Inlines[2] is TextRun { FontSize.Points: 11 } && big.Inlines[3] is Hyperlink { Inlines: [TextRun { FontSize.Points: 11 }] },
+            "text around a 30 pt field stays at the default size: " + string.Join("|", big.Inlines.Select(inline => (inline as TextRun)?.FontSize?.Points)));
+        var small = (Paragraph)Blocks(Read("<p><span style=\"font-size:8pt\">Seite <span data-field=\"page\">1</span></span> and more text</p>"))[0];
+        Require(small.Style.FontSize == Length.FromPoints(8) && small.Inlines[0] is TextRun { FontSize.Points: 8 } && small.Inlines[^1] is TextRun { Text: " and more text", FontSize.Points: 11 },
+            "text outside the 8 pt span keeps the default size");
+
         var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { new Paragraph(new TextRun("a")), new PageBreak(), new Paragraph(new TextRun("b")) })
         {
             Footer = new HeaderFooter(paragraph),

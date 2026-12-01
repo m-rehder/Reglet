@@ -355,6 +355,11 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                     FontSize = field.Size is { } size ? Length.FromPoints(size) : null,
                     FontFamily = field.Family,
                 };
+
+                // The field takes the paragraph's font; text without a size or font of its own keeps the default it had.
+                var pinned = Pin(builder.Inlines, style.FontSize is not null, style.FontFamily is not null);
+                builder.Inlines.Clear();
+                builder.Inlines.AddRange(pinned);
             }
 
             // A browser puts a paragraph's top margin after a table; the model only has the space after paragraphs.
@@ -374,10 +379,25 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         builder.Flushes++;
     }
 
-    private static TextRun CopyWithText(TextRun run, string text) => new(text)
+    /// <summary>The inlines with the document's default size and font on text runs (also in links) that have none.</summary>
+    private static List<Inline> Pin(IEnumerable<Inline> inlines, bool size, bool family)
+        => inlines.Select(inline => inline switch
+        {
+            TextRun run when (size && run.FontSize is null) || (family && run.FontFamily is null) => CopyWithText(
+                run,
+                run.Text,
+                run.FontSize ?? (size ? DocumentDefaults.Default.FontSize : null),
+                run.FontFamily ?? (family ? DocumentDefaults.Default.FontFamily : null)),
+            Hyperlink link => new Hyperlink(link.Target, Pin(link.Inlines, size, family)),
+            _ => inline,
+        }).ToList();
+
+    private static TextRun CopyWithText(TextRun run, string text) => CopyWithText(run, text, run.FontSize, run.FontFamily);
+
+    private static TextRun CopyWithText(TextRun run, string text, Length? fontSize, string? fontFamily) => new(text)
     {
         Bold = run.Bold, Italic = run.Italic, Underline = run.Underline, Strikethrough = run.Strikethrough, Baseline = run.Baseline,
-        Color = run.Color, Background = run.Background, FontFamily = run.FontFamily, FontSize = run.FontSize,
+        Color = run.Color, Background = run.Background, FontFamily = fontFamily, FontSize = fontSize,
     };
 
     private void Count()
