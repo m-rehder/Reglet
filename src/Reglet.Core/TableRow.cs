@@ -1,18 +1,23 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 namespace Reglet;
 
 /// <summary>A table row.</summary>
 public sealed record TableRow
 {
     private Length? _height;
-    /// <summary>Creates a row from cells.</summary>
+    /// <summary>Creates a row from cells: individual cells, a collection expression or a sequence.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="cells"/> is null.</exception>
-    public TableRow(IEnumerable<TableCell> cells)
+    public TableRow(params IEnumerable<TableCell> cells)
     {
         ArgumentNullException.ThrowIfNull(cells);
         Cells = ModelCollections.Snapshot(cells, nameof(cells));
     }
 
-    /// <summary>Creates a row from individual cells.</summary>
+    /// <summary>Kept for code compiled against Reglet before 1.9; the compiler always chooses the constructor above.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [OverloadResolutionPriority(-1)]
     public TableRow(params TableCell[] cells)
         : this((IEnumerable<TableCell>)cells)
     {

@@ -1400,8 +1400,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 `sealed class RichText` — Text in a cell with runs of their own font, such as a bold label followed by normal text.
 
-- `new RichText(IEnumerable<RichTextRun> runs)` — Creates rich text from runs.
-- `new RichText(params RichTextRun[] runs)` — Creates rich text from runs.
+- `new RichText(params IEnumerable<RichTextRun> runs)` — Creates rich text from runs: individual runs, a collection expression or a sequence.
 - `IReadOnlyList<RichTextRun> Runs { get; }` — The runs.
 - `string ToString()` — The plain text of all runs.
 
@@ -1611,8 +1610,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 `sealed record TableRow` — A table row.
 
-- `new TableRow(IEnumerable<TableCell> cells)` — Creates a row from cells.
-- `new TableRow(params TableCell[] cells)` — Creates a row from individual cells.
+- `new TableRow(params IEnumerable<TableCell> cells)` — Creates a row from cells: individual cells, a collection expression or a sequence.
 - `IReadOnlyList<TableCell> Cells { get; }` — The cells of the row.
 - `bool IsHeader { get; init; }` — Marks the row as a header row.
 - `Length? Height { get; init; }` — Row height; null means automatic. As in Word, a minimum height is for the content (the cells' top and bottom padding and the table's grid above the row come on top of it; ODT writes them into `style:min-row-height`), an exact height (`TableRowHeightRule.Exactly`) includes both.

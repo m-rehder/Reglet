@@ -29,6 +29,13 @@
   `NETWORKDAYS.INTL`, `WORKDAY.INTL`, `ISO.CEILING` and the `IM*` hyperbolic functions stay without it, as LibreOffice
   reads them only so.
 
+### API
+
+- `TableRow` and `RichText` have one constructor, `params IEnumerable<…>`, for individual cells or runs, collection
+  expressions and sequences (C# 13). Analyzers such as Sonar's S3220 no longer report every call as ambiguous between
+  two overloads. The array constructors stay for code compiled against earlier versions (hidden, with
+  `OverloadResolutionPriority(-1)`), so nothing needs to be rebuilt, and code on C# 12 still compiles.
+
 ### DOCX
 
 - Reading a DOCX took time quadratic in the number of body elements since 1.7.8: the check for the paragraph Reglet

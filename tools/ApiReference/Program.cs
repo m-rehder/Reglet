@@ -201,7 +201,7 @@ static string Parameter(ParameterInfo parameter)
         modifier = parameter.IsOut ? "out " : parameter.IsIn ? "in " : "ref ";
         type = type.GetElementType()!;
     }
-    if (parameter.IsDefined(typeof(ParamArrayAttribute)))
+    if (parameter.IsDefined(typeof(ParamArrayAttribute)) || parameter.IsDefined(typeof(System.Runtime.CompilerServices.ParamCollectionAttribute)))
     {
         modifier = "params ";
     }
