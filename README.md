@@ -20,7 +20,7 @@ dotnet add package Reglet
 
 Reglet targets .NET 10 and runs on Windows, macOS and Linux (also with Native AOT; WebAssembly is supported for
 demos). The packages `Reglet.Core`, `Reglet.Docx`, `Reglet.Odt`, `Reglet.Pdf`, `Reglet.Html`, `Reglet.Fonts` and
-the optional `Reglet.Hyphenation` can be used on their own. Excel workbooks come with `dotnet add package Reglet.Xlsx`, a validator for
+the optional `Reglet.Hyphenation` can be used on their own. Excel workbooks come with `dotnet add package Reglet.Xlsx` (LibreOffice ODS workbooks with `Reglet.Ods`), a validator for
 DOCX, XLSX, ODF and PDF files with `dotnet add package Reglet.Validation`, and an MCP server for AI agents with
 `dotnet tool install -g Reglet.Mcp`.
 

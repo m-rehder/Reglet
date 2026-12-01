@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.9.0
 
 ### Workbooks (ODS)
 
