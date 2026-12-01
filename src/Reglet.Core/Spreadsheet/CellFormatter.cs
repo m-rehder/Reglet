@@ -112,7 +112,7 @@ internal static class CellFormatter
             return sign + Scientific(value, tokens, exponent, culture);
         }
 
-        var slash = tokens.FindIndex(token => token.Kind == TokenKind.Literal && token.Value == "/");
+        var slash = tokens.FindIndex(token => token.Kind == TokenKind.Literal && token.Value == "/" && !token.Quoted);
         if (slash > 0 && tokens[slash - 1].Kind == TokenKind.Digits)
         {
             return sign + Fraction(value, tokens, slash, culture);
@@ -650,7 +650,8 @@ internal static class CellFormatter
         Exponent,
     }
 
-    internal readonly record struct Token(TokenKind Kind, string Value);
+    /// <summary>A token of a format code; <paramref name="Quoted"/> marks a literal in quotes or after a backslash (<c>\/</c> is no fraction).</summary>
+    internal readonly record struct Token(TokenKind Kind, string Value, bool Quoted = false);
 
     internal static List<Token> Tokens(string section)
     {
@@ -663,11 +664,11 @@ internal static class CellFormatter
                 case '"':
                     var close = section.IndexOf('"', index + 1);
                     var end = close < 0 ? section.Length : close;
-                    tokens.Add(new(TokenKind.Literal, section[(index + 1)..end]));
+                    tokens.Add(new(TokenKind.Literal, section[(index + 1)..end], Quoted: true));
                     index = end;
                     break;
                 case '\\' when index + 1 < section.Length:
-                    tokens.Add(new(TokenKind.Literal, section[index + 1].ToString()));
+                    tokens.Add(new(TokenKind.Literal, section[index + 1].ToString(), Quoted: true));
                     index++;
                     break;
                 case '_' when index + 1 < section.Length:

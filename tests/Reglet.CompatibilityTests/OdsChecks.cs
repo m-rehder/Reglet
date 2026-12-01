@@ -406,6 +406,28 @@ internal static class OdsChecks
 
         Require(OdsNumberFormat.ToDataStyles("[$-409]#,##0.00", "N9").Styles?[^1].Name.LocalName == "number-style", "a locale tag alone is no currency");
 
+        // Audit 6, nits: tags and slashes in quotes are text; a trailing point stays; what ODF cannot show is reported.
+        Require(OdsNumberFormat.ToDataStyles("\"[Red]\"0", "N9").Styles?[^1].Element(Style + "text-properties") is null, "a colour in quotes is text");
+        Require(OdsNumberFormat.ToDataStyles("\"[$X-407]\"0.00", "N9").Styles?[^1].Name.LocalName == "number-style", "a currency tag in quotes is text");
+        foreach (var code in new[] { "0\\/0", "#\"/\"#" })
+        {
+            var (styles, problem) = OdsNumberFormat.ToDataStyles(code, "N9");
+            Require(styles is not null && problem is null, $"{code}: {problem}");
+            var byName = styles!.ToDictionary(style => (string)style.Attribute(XName.Get("name", Style.NamespaceName))!);
+            var back = OdsNumberFormat.ToExcel(styles![^1], name => byName.GetValueOrDefault(name));
+            foreach (var value in FormatValues)
+            {
+                Require(CellFormatter.Format(value, back, german) == CellFormatter.Format(value, code, german),
+                    $"{code} → {back}: {value} shows '{CellFormatter.Format(value, back, german)}', expected '{CellFormatter.Format(value, code, german)}'");
+            }
+        }
+
+        Require(CellFormatter.Format(1234.0, "0\\/0", german) == "123/4", "an escaped slash is no fraction: " + CellFormatter.Format(1234.0, "0\\/0", german));
+        foreach (var (code, problem) in new[] { ("00.00.00", "second decimal point"), ("0.", "decimal point without decimals"), ("0/0", "padded with zeros"), ("# 0/00", "padded with zeros") })
+        {
+            Require(OdsNumberFormat.ToDataStyles(code, "N9").Problem?.Contains(problem, StringComparison.Ordinal) == true, $"{code} reports {problem}");
+        }
+
         foreach (var (code, problem) in new[] { ("##0.0E+0", "engineering"), ("[Color12]0", "indexed colour"), ("0;-0;0;@", "text section") })
         {
             Require(OdsNumberFormat.ToDataStyles(code, "N9").Problem?.Contains(problem, StringComparison.Ordinal) == true, $"{code} reports {problem}");

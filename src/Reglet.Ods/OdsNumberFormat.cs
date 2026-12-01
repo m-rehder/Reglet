@@ -124,6 +124,8 @@ internal static partial class OdsNumberFormat
         tokens = tokens.Where(token => token.Kind != TokenKind.Literal || token.Value.Length > 0).ToList();
         string? problem = null;
         var content = new List<XElement>();
+        // A colour or currency tag counts outside quotes only ("[Red]"0 is text).
+        raw = Unquoted(raw);
         if (ColorToken().Match(raw) is { Success: true } color)
         {
             if (Colors.TryGetValue(color.Groups["color"].Value, out var hex))
@@ -205,7 +207,7 @@ internal static partial class OdsNumberFormat
         }
 
         var exponent = tokens.FindIndex(token => token.Kind == TokenKind.Exponent);
-        var slash = tokens.FindIndex(first, token => token.Kind == TokenKind.Literal && token.Value == "/");
+        var slash = tokens.FindIndex(first, token => token.Kind == TokenKind.Literal && token.Value == "/" && !token.Quoted);
         int last;
         XElement number;
         string? problem = null;
@@ -242,6 +244,12 @@ internal static partial class OdsNumberFormat
 
             var whole = numerator > first ? tokens[first].Value : null;
             var denominator = tokens[slash + 1];
+            if (tokens[numerator].Value.Contains('0', StringComparison.Ordinal) || (denominator.Kind == TokenKind.Digits && denominator.Value.Contains('0', StringComparison.Ordinal)))
+            {
+                // ODF has no way to pad a numerator or denominator with zeros (0/0); ? and # are the same there.
+                return (string.Empty, "a fraction padded with zeros");
+            }
+
             number = new XElement(N + "fraction",
                 new XAttribute(N + "min-integer-digits", whole is null ? "0" : whole.Count(c => c == '0').ToString(CultureInfo.InvariantCulture)),
                 new XAttribute(N + "min-numerator-digits", tokens[numerator].Value.Count(IsPlaceholder).ToString(CultureInfo.InvariantCulture)));
@@ -293,6 +301,16 @@ internal static partial class OdsNumberFormat
             var scale = digits.Length - digits.TrimEnd(',').Length;
             digits = digits.TrimEnd(',');
             var (integer, decimals) = Split(digits);
+            if (decimals.Contains('.', StringComparison.Ordinal))
+            {
+                return (string.Empty, "a second decimal point");
+            }
+
+            // "0." shows the reader's decimal separator without decimals, which ODF cannot (a text "." would stay a dot).
+            if (digits.EndsWith('.'))
+            {
+                return (string.Empty, "a decimal point without decimals");
+            }
             var integerPlaces = integer.Count(IsPlaceholder);
             number = new XElement(N + "number",
                 new XAttribute(N + "decimal-places", decimals.Count(IsPlaceholder).ToString(CultureInfo.InvariantCulture)),
@@ -323,6 +341,30 @@ internal static partial class OdsNumberFormat
         content.Add(number);
         content.AddRange(tokens.Skip(last + 1).Select(token => Literal(token, currency)));
         return (kind, problem);
+    }
+
+    /// <summary>The section without quoted texts and escaped characters.</summary>
+    private static string Unquoted(string section)
+    {
+        var bare = new StringBuilder(section.Length);
+        for (var index = 0; index < section.Length; index++)
+        {
+            if (section[index] == '"')
+            {
+                var close = section.IndexOf('"', index + 1);
+                index = close < 0 ? section.Length : close;
+            }
+            else if (section[index] == '\\')
+            {
+                index++;
+            }
+            else
+            {
+                bare.Append(section[index]);
+            }
+        }
+
+        return bare.ToString();
     }
 
     private static XElement Literal(Token token, string? currency)
