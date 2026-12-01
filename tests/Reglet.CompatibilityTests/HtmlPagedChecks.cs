@@ -136,7 +136,7 @@ internal static class HtmlPagedChecks
         // metrics was squeezed and left a gap before the next word.
         var paragraph = new Paragraph(new Inline[]
         {
-            new TextRun("Ihnen "), new TextRun("Folgendes") { Bold = true }, new TextRun(" in "), new TextRun("Rechnung") { Italic = true }, new TextRun(" zu"),
+            new TextRun("Please pay "), new TextRun("the following") { Bold = true }, new TextRun(" by "), new TextRun("Friday") { Italic = true }, new TextRun(" now"),
         });
         using var buffer = new MemoryStream();
         new PdfDocumentWriter().WriteHtmlAsync(new PortableDocument(new DocumentMetadata(), new[] { new Section(paragraph) }), buffer).GetAwaiter().GetResult();
