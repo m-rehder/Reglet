@@ -589,8 +589,12 @@ internal static partial class OdsNumberFormat
         return places == 0 ? string.Empty : "." + new string('0', minimum) + new string('#', Math.Max(0, places - minimum));
     }
 
+    /// <summary>A count of a data style (digits, decimals, a position), at most <see cref="MaxDigits"/> as in Excel.</summary>
     private static int Int(XElement element, string attribute)
-        => int.TryParse((string?)element.Attribute(N + attribute), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0;
+        => int.TryParse((string?)element.Attribute(N + attribute), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? Math.Min(value, MaxDigits) : 0;
+
+    /// <summary>The most digits a format code is read with: Excel's limit of decimal places.</summary>
+    private const int MaxDigits = 30;
 
     private static bool IsLong(XElement element) => (string?)element.Attribute(N + "style") == "long";
 

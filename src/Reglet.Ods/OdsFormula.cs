@@ -327,9 +327,15 @@ internal static partial class OdsFormula
     }
 
     private static string StripExcelPrefix(string name)
-        => name.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase) ? StripExcelPrefix(name[6..])
-            : name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase) ? StripExcelPrefix(name[6..])
-            : name;
+    {
+        var start = 0;
+        while (name.AsSpan(start).StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase) || name.AsSpan(start).StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase))
+        {
+            start += 6;
+        }
+
+        return name[start..];
+    }
 
     /// <summary><c>'Sheet 2'</c>/<c>Data</c> and <c>A1:B2</c> as <c>['Sheet 2'.A1:.B2]</c>; a sheet name is always quoted.</summary>
     private static string OpenReference(string sheet, string reference)

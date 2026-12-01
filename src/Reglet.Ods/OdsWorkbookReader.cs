@@ -30,6 +30,15 @@ public sealed class OdsWorkbookReader
     /// <summary>A repeated empty cell or row with only a style is expanded up to this count; LibreOffice repeats its last ones to the sheet's end.</summary>
     private const int MaxStyledRepeat = 1_000;
 
+    /// <summary>
+    /// The most cells one read creates as copies of repeated rows and cells (as <see cref="ResourceLimits.MaxTableCells"/>):
+    /// a few bytes of <c>number-rows-repeated</c> and <c>number-columns-repeated</c> could otherwise ask for 1.7e10 cells.
+    /// </summary>
+    private const int MaxRepeatedCells = 1_000_000;
+
+    /// <summary>The most merges one sheet tries (each is checked against the ones before it).</summary>
+    private const int MaxMergeAttempts = 2 * MaxMerges;
+
     /// <summary>Reads a workbook from the stream; the stream stays open.</summary>
     /// <exception cref="DocumentValidationException">The stream is not a readable ODS package.</exception>
     public Workbook Read(Stream input, CancellationToken cancellationToken = default)
@@ -46,12 +55,13 @@ public sealed class OdsWorkbookReader
                 ?? throw new DocumentValidationException("ODS: the document is no spreadsheet.");
 
             var workbook = new Workbook();
-            var media = new ReaderGuard.MediaBudget();
+            var read = new ReadState(zip, styles, new ReaderGuard.MediaBudget(), cancellationToken);
             foreach (var table in spreadsheet.Elements(TableNs + "table"))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var sheet = workbook.AddReadWorksheet((string?)table.Attribute(TableNs + "name") ?? string.Empty);
-                ReadSheet(sheet, table, styles, zip, media);
+                read.MergeAttempts = 0;
+                ReadSheet(sheet, table, read);
             }
 
             return workbook;
@@ -69,28 +79,56 @@ public sealed class OdsWorkbookReader
         return ReaderGuard.LoadXmlPreservingWhitespace(stream).Root;
     }
 
-    private static void ReadSheet(Worksheet sheet, XElement table, Styles styles, ZipArchive zip, ReaderGuard.MediaBudget media)
+    /// <summary>What one read shares: the package, the styles, the budgets and the cancellation.</summary>
+    private sealed class ReadState(ZipArchive zip, Styles styles, ReaderGuard.MediaBudget media, CancellationToken cancellation)
     {
+        private int _repeatedCells;
+
+        public ZipArchive Zip { get; } = zip;
+
+        public Styles Styles { get; } = styles;
+
+        public ReaderGuard.MediaBudget Media { get; } = media;
+
+        public CancellationToken Cancellation { get; } = cancellation;
+
+        public int MergeAttempts { get; set; }
+
+        /// <summary>Charges one cell made as a copy of a repeated row or cell.</summary>
+        public void Copy()
+        {
+            if (++_repeatedCells > MaxRepeatedCells)
+            {
+                throw new DocumentValidationException($"ODS: repeated rows and cells make more than {MaxRepeatedCells} cells.");
+            }
+        }
+    }
+
+    private static void ReadSheet(Worksheet sheet, XElement table, ReadState read)
+    {
+        var styles = read.Styles;
         var column = 1;
-        var columnStyles = new List<(int First, int Last, string Style)>();
+        // LibreOffice puts the style of a column's cells on the column when they share it.
+        var columnStyles = new string?[CellReference.MaxColumn + 1];
         foreach (var definition in Descendants(table, TableNs + "table-column"))
         {
             var repeat = Repeat(definition, "number-columns-repeated");
-            if ((string?)definition.Attribute(TableNs + "default-cell-style-name") is { } cellStyle)
+            var cellStyle = (string?)definition.Attribute(TableNs + "default-cell-style-name");
+            var width = styles.ColumnWidth((string?)definition.Attribute(TableNs + "style-name"));
+            for (var index = 0; index < repeat && column + index <= CellReference.MaxColumn; index++)
             {
-                // LibreOffice puts the style of a column's cells on the column when they share it.
-                columnStyles.Add((column, column + repeat - 1, cellStyle));
-            }
-
-            if (styles.ColumnWidth((string?)definition.Attribute(TableNs + "style-name")) is { } width && repeat < MaxStyledRepeat)
-            {
-                for (var index = 0; index < repeat && column + index <= CellReference.MaxColumn; index++)
+                columnStyles[column + index] = cellStyle;
+                if (width is { } value && repeat < MaxStyledRepeat)
                 {
-                    sheet.ColumnWidths[column + index] = width;
+                    sheet.ColumnWidths[column + index] = value;
                 }
             }
 
             column += repeat;
+            if (column > CellReference.MaxColumn)
+            {
+                break;
+            }
         }
 
         var row = 1;
@@ -116,6 +154,7 @@ public sealed class OdsWorkbookReader
             var copies = hasContent || height is not null ? Math.Min(repeat, hasContent ? CellReference.MaxRow : MaxStyledRepeat) : 0;
             for (var copy = 0; copy < copies && row + copy <= CellReference.MaxRow; copy++)
             {
+                read.Cancellation.ThrowIfCancellationRequested();
                 if (height is { } value)
                 {
                     sheet.RowHeights[row + copy] = value;
@@ -123,7 +162,7 @@ public sealed class OdsWorkbookReader
 
                 if (hasContent)
                 {
-                    ReadRow(sheet, row + copy, rowElement, styles, defaults, zip, media);
+                    ReadRow(sheet, row + copy, rowElement, defaults, read, copy > 0);
                 }
             }
 
@@ -148,9 +187,10 @@ public sealed class OdsWorkbookReader
     private static IEnumerable<XElement> Descendants(XElement table, XName name)
         => table.Descendants(name).Where(element => element.Ancestors(TableNs + "table").FirstOrDefault() == table);
 
+    /// <summary>A repeat or span count, at most the sheet's rows, so that adding it to a row or column cannot overflow.</summary>
     private static int Repeat(XElement element, string attribute)
         => int.TryParse((string?)element.Attribute(TableNs + attribute), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0
-            ? count
+            ? Math.Min(count, CellReference.MaxRow)
             : 1;
 
     /// <summary>Whether a cell carries anything the model keeps: a value, a formula, an image, a merge or (with <paramref name="withStyle"/>) a style.</summary>
@@ -161,13 +201,14 @@ public sealed class OdsWorkbookReader
             || (withStyle && styles.Cell((string?)cell.Attribute(TableNs + "style-name")) != CellStyle.Default);
 
     /// <summary>The cell style of a cell without its own: the row's default, else the column's.</summary>
-    private sealed record Defaults(List<(int First, int Last, string Style)> Columns, string? Row)
+    private sealed record Defaults(string?[] Columns, string? Row)
     {
-        public string? For(int column) => Row ?? Columns.FirstOrDefault(entry => column >= entry.First && column <= entry.Last).Style;
+        public string? For(int column) => Row ?? Columns[column];
     }
 
-    private static void ReadRow(Worksheet sheet, int row, XElement rowElement, Styles styles, Defaults defaults, ZipArchive zip, ReaderGuard.MediaBudget media)
+    private static void ReadRow(Worksheet sheet, int row, XElement rowElement, Defaults defaults, ReadState read, bool isCopy)
     {
+        var styles = read.Styles;
         var column = 1;
         foreach (var cell in rowElement.Elements())
         {
@@ -181,7 +222,12 @@ public sealed class OdsWorkbookReader
             var copies = hasValue ? repeat : HasContent(cell, styles, withStyle: true) && repeat <= MaxStyledRepeat ? repeat : 0;
             for (var copy = 0; copy < copies && column + copy <= CellReference.MaxColumn; copy++)
             {
-                ReadCell(sheet, row, column + copy, cell, styles, defaults, zip, media);
+                if (isCopy || copy > 0)
+                {
+                    read.Copy();
+                }
+
+                ReadCell(sheet, row, column + copy, cell, defaults, read);
             }
 
             column += repeat;
@@ -192,8 +238,9 @@ public sealed class OdsWorkbookReader
         }
     }
 
-    private static void ReadCell(Worksheet sheet, int row, int column, XElement element, Styles styles, Defaults defaults, ZipArchive zip, ReaderGuard.MediaBudget media)
+    private static void ReadCell(Worksheet sheet, int row, int column, XElement element, Defaults defaults, ReadState read)
     {
+        var styles = read.Styles;
         var styleName = (string?)element.Attribute(TableNs + "style-name") ?? defaults.For(column);
         var style = styles.Cell(styleName);
         var value = Value(element, styles);
@@ -214,7 +261,7 @@ public sealed class OdsWorkbookReader
         }
 
         if (Repeat(element, "number-columns-spanned") is var columns && Repeat(element, "number-rows-spanned") is var rows && (columns > 1 || rows > 1)
-            && sheet.MergedRanges.Count < MaxMerges)
+            && sheet.MergedRanges.Count < MaxMerges && ++read.MergeAttempts <= MaxMergeAttempts)
         {
             var range = new CellRange((row, column), (Math.Min(row + rows - 1, CellReference.MaxRow), Math.Min(column + columns - 1, CellReference.MaxColumn)));
             if (!sheet.MergedRanges.Any(existing => existing.Overlaps(range)))
@@ -225,7 +272,7 @@ public sealed class OdsWorkbookReader
 
         foreach (var frame in element.Elements(DrawNs + "frame"))
         {
-            ReadImage(sheet, row, column, frame, zip, media);
+            ReadImage(sheet, row, column, frame, read.Zip, read.Media);
         }
     }
 
@@ -264,7 +311,7 @@ public sealed class OdsWorkbookReader
     /// </summary>
     private static object Text(XElement cell, Styles styles)
     {
-        var runs = new List<RichTextRun>();
+        var runs = new TextRuns();
         var paragraphs = cell.Elements(TextNs + "p").ToList();
         for (var index = 0; index < paragraphs.Count; index++)
         {
@@ -277,11 +324,12 @@ public sealed class OdsWorkbookReader
             Walk(paragraphs[index], null, runs, styles, ref space);
         }
 
-        var plain = string.Concat(runs.Select(run => run.Text));
-        return runs.Any(run => run.Font is not null) ? new RichText(runs.Where(run => run.Text.Length > 0)) : plain;
+        return runs.Any(run => run.Font is not null)
+            ? new RichText(runs.Select(run => new RichTextRun(run.Text.ToString(), run.Font)))
+            : string.Concat(runs.Select(run => run.Text.ToString()));
     }
 
-    private static void Walk(XElement element, CellFont? font, List<RichTextRun> runs, Styles styles, ref bool space)
+    private static void Walk(XElement element, CellFont? font, TextRuns runs, Styles styles, ref bool space)
     {
         foreach (var node in element.Nodes())
         {
@@ -311,7 +359,7 @@ public sealed class OdsWorkbookReader
             {
                 if (child.Name == TextNs + "s")
                 {
-                    Append(runs, new string(' ', Repeat(child, TextNs + "c")), font);
+                    Append(runs, ' ', Repeat(child, TextNs + "c"), font);
                     space = false;
                 }
                 else if (child.Name == TextNs + "tab")
@@ -333,26 +381,43 @@ public sealed class OdsWorkbookReader
 
         static int Repeat(XElement element, XName attribute)
             => int.TryParse((string?)element.Attribute(attribute), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0
-                ? Math.Min(count, ReaderGuard.MaxTextLength)
+                ? Math.Min(count, ReaderGuard.MaxTextLength + 1)
                 : 1;
     }
 
-    private static void Append(List<RichTextRun> runs, string text, CellFont? font)
+    /// <summary>The runs of a cell's text; its length stays within <see cref="ReaderGuard.MaxTextLength"/>.</summary>
+    private sealed class TextRuns : List<(StringBuilder Text, CellFont? Font)>
     {
-        if (text.Length == 0)
-        {
-            return;
-        }
+        private long _length;
 
-        if (runs.Count > 0 && runs[^1].Font == font)
+        /// <summary>The run to append <paramref name="length"/> characters to.</summary>
+        public StringBuilder For(int length, CellFont? font)
         {
-            runs[^1] = runs[^1] with { Text = runs[^1].Text + text };
-        }
-        else
-        {
-            runs.Add(new RichTextRun(text, font));
+            _length += length;
+            if (_length > ReaderGuard.MaxTextLength)
+            {
+                throw new DocumentValidationException($"ODS: a cell's text is longer than {ReaderGuard.MaxTextLength} characters.");
+            }
+
+            if (Count == 0 || this[^1].Font != font)
+            {
+                Add((new StringBuilder(), font));
+            }
+
+            return this[^1].Text;
         }
     }
+
+    private static void Append(TextRuns runs, string text, CellFont? font)
+    {
+        if (text.Length > 0)
+        {
+            runs.For(text.Length, font).Append(text);
+        }
+    }
+
+    private static void Append(TextRuns runs, char character, int count, CellFont? font)
+        => runs.For(count, font).Append(character, count);
 
     private static void ReadImage(Worksheet sheet, int row, int column, XElement frame, ZipArchive zip, ReaderGuard.MediaBudget media)
     {

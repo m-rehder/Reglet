@@ -28,6 +28,7 @@ internal static class OdsChecks
             WritesImagesAndPageSetup();
             ReadsWhatItWrites();
             ReadsTolerantly();
+            ResistsHostileFiles();
             WritesDeterministically();
             OpensInLibreOffice();
             Console.WriteLine("Workbooks (ODS): all checks passed.");
@@ -544,6 +545,24 @@ internal static class OdsChecks
             <table:table-row table:number-rows-repeated="1048572"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
             </table:table></office:spreadsheet></office:body></office:document-content>
             """;
+        var sheet = Read(Package(content))["T"];
+        Require(sheet.Cells.Count(cell => cell.Value is not null) == 4 && sheet.Cell("A1").Value is 1.0, "values: " + sheet.Cells.Count());
+        Require(sheet.Cell("A2").Value is "a b c  d\nx" && sheet.Cell("A4").Value is "a b c  d\nx", "whitespace and repeated rows: '" + sheet.Cell("A2").Value + "'");
+        Require(!sheet.Cells.Any(cell => cell.Column > 1), "a styled cell repeated to the sheet's end is not expanded: " + sheet.Cells.Count());
+
+        try
+        {
+            new OdsWorkbookReader().Read(new MemoryStream([1, 2, 3]));
+            throw new InvalidOperationException("garbage was read");
+        }
+        catch (DocumentValidationException)
+        {
+        }
+    }
+
+    /// <summary>An ODS package of this <c>content.xml</c>.</summary>
+    private static byte[] Package(string content)
+    {
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -558,19 +577,64 @@ internal static class OdsChecks
             }
         }
 
-        var sheet = Read(buffer.ToArray())["T"];
-        Require(sheet.Cells.Count(cell => cell.Value is not null) == 4 && sheet.Cell("A1").Value is 1.0, "values: " + sheet.Cells.Count());
-        Require(sheet.Cell("A2").Value is "a b c  d\nx" && sheet.Cell("A4").Value is "a b c  d\nx", "whitespace and repeated rows: '" + sheet.Cell("A2").Value + "'");
-        Require(!sheet.Cells.Any(cell => cell.Column > 1), "a styled cell repeated to the sheet's end is not expanded: " + sheet.Cells.Count());
+        return buffer.ToArray();
+    }
 
-        try
+    /// <summary>An ODS package with one table "T" of these rows (and columns) and these automatic styles.</summary>
+    private static byte[] Sheet(string rows, string styles = "")
+        => Package($"""
+            <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">
+            <office:automatic-styles>{styles}</office:automatic-styles>
+            <office:body><office:spreadsheet><table:table table:name="T">{rows}</table:table></office:spreadsheet></office:body></office:document-content>
+            """);
+
+    /// <summary>Small hostile files (audit 6, R1–R4) are refused or read within bounds, quickly and with little memory.</summary>
+    private static void ResistsHostileFiles()
+    {
+        void Refused(byte[] file, string what)
         {
-            new OdsWorkbookReader().Read(new MemoryStream([1, 2, 3]));
-            throw new InvalidOperationException("garbage was read");
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                Read(file);
+                throw new InvalidOperationException($"{what}: was read");
+            }
+            catch (DocumentValidationException)
+            {
+            }
+
+            Require(watch.Elapsed < TimeSpan.FromSeconds(5), $"{what}: took {watch.Elapsed}");
         }
-        catch (DocumentValidationException)
+
+        Workbook Bounded(byte[] file, string what)
         {
+            var watch = Stopwatch.StartNew();
+            var read = Read(file);
+            Require(watch.Elapsed < TimeSpan.FromSeconds(5), $"{what}: took {watch.Elapsed}");
+            return read;
         }
+
+        // R1: a content row repeated to the sheet's end, each with a value repeated to the last column (1.7e10 cells).
+        Refused(Sheet("""<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>"""), "repeated rows and cells");
+        // R1: repeat counts that would overflow the row and column counters do not wrap around to row 1.
+        var wrapped = Bounded(Sheet("""
+            <table:table-column table:number-columns-repeated="2147483647"/><table:table-column table:number-columns-repeated="2147483647"/>
+            <table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p></table:table-cell></table:table-row>
+            <table:table-row table:number-rows-repeated="2147483647"><table:table-cell/></table:table-row>
+            <table:table-row table:number-rows-repeated="2147483647"><table:table-cell/></table:table-row>
+            <table:table-row><table:table-cell office:value-type="string"><text:p>OVERWRITTEN</text:p></table:table-cell></table:table-row>
+            """), "overflowing repeat counts")["T"];
+        Require(wrapped.Cell("A1").Value is "first" && wrapped.Cells.Count() == 1, $"the row counter does not wrap: {wrapped.Cell("A1").Value}");
+        // R2: a digit count of a billion in a number style.
+        var digits = Bounded(Sheet("""<table:table-row><table:table-cell table:style-name="ce1" office:value-type="float" office:value="1"/></table:table-row>""",
+            """<number:number-style style:name="N1"><number:number number:min-integer-digits="1000000000" number:decimal-places="1000000000" number:grouping="true"/></number:number-style><style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>"""),
+            "a billion digits")["T"];
+        Require(digits.Cell("A1").Style.NumberFormat is { Length: < 200 }, $"digit counts are bounded: {digits.Cell("A1").Style.NumberFormat?.Length}");
+        // R3: spaces of 400 × 10 million characters in one cell.
+        Refused(Sheet("<table:table-row><table:table-cell office:value-type=\"string\"><text:p>" + string.Concat(Enumerable.Repeat("""<text:s text:c="10000000"/>""", 400)) + "</text:p></table:table-cell></table:table-row>"), "4 billion spaces");
+        // R4: a formula with 200 000 _xlfn. prefixes.
+        var prefixes = Bounded(Sheet("<table:table-row><table:table-cell table:formula=\"of:=" + string.Concat(Enumerable.Repeat("_xlfn.", 200_000)) + "SUM(1)\" office:value-type=\"float\" office:value=\"1\"/></table:table-row>"), "200 000 prefixes")["T"];
+        Require(prefixes.Cell("A1").Formula == "SUM(1)", $"prefixes: {prefixes.Cell("A1").Formula?[..Math.Min(40, prefixes.Cell("A1").Formula!.Length)]}");
     }
 
     /// <summary>LibreOffice saves the XLSX of the sample as ODS in its own way; the reader gets the same workbook back.</summary>
