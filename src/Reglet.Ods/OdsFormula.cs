@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -62,6 +63,16 @@ internal static partial class OdsFormula
     [GeneratedRegex(@"\G[A-Za-z_À-￿][\w.À-￿]*")]
     private static partial Regex Name();
 
+    [GeneratedRegex(@"^(?:[Rr][0-9]*[Cc]?[0-9]*|[Cc][0-9]*)$")]
+    private static partial Regex R1C1();
+
+    /// <summary>Whether a cell, area, column or row reference (with or without <c>$</c>) lies inside the sheet: columns up to XFD, rows up to 1 048 576.</summary>
+    private static bool InSheet(string reference)
+        => reference.Replace("$", string.Empty, StringComparison.Ordinal).Split(':').All(part =>
+            part.All(char.IsAsciiDigit) ? int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var row) && row is >= 1 and <= CellReference.MaxRow
+            : part.All(char.IsAsciiLetter) ? CellReference.TryParse(part + "1", out _, out _)
+            : CellReference.TryParse(part, out _, out _));
+
     [GeneratedRegex(@"\G(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")]
     private static partial Regex NumberToken();
 
@@ -71,6 +82,11 @@ internal static partial class OdsFormula
     /// <summary>Excel's formula as OpenFormula (<c>of:=…</c>); null and the reason when it uses something not translated.</summary>
     public static (string? Formula, string? Problem) ToOpenFormula(string excel)
     {
+        if (string.IsNullOrWhiteSpace(excel))
+        {
+            return (null, "an empty formula");
+        }
+
         var output = new StringBuilder("of:=");
         var groups = new Stack<bool>(); // true: the parentheses of a function call
         var index = 0;
@@ -93,8 +109,18 @@ internal static partial class OdsFormula
                 output.Append(error.Value);
                 index += error.Length;
             }
+            else if (c == '#')
+            {
+                return (null, "the spill operator (#) or an unknown error value");
+            }
             else if (ExcelReference().Match(excel, index) is { Success: true } reference)
             {
+                // Beyond XFD or row 1 048 576 it is a name in Excel (XFE1), not a cell.
+                if (!InSheet(reference.Groups["ref"].Value))
+                {
+                    return (null, $"the name '{reference.Groups["ref"].Value}' (defined names are not translated)");
+                }
+
                 output.Append(OpenReference(reference.Groups["sheet"].Value, reference.Groups["ref"].Value));
                 index += reference.Length;
             }
@@ -156,6 +182,8 @@ internal static partial class OdsFormula
                         return (null, "a structured table reference");
                     case '!' or '\'':
                         return (null, "a reference to another workbook or an invalid sheet reference");
+                    case ';':
+                        return (null, "a semicolon (Excel separates arguments with commas)");
                     default:
                         // shortcut: a space between two references (Excel's intersection) is copied as a space; translate
                         // it to OpenFormula's '!' when a workbook needs it.
@@ -365,6 +393,7 @@ internal static partial class OdsFormula
 
         string? sheet = null;
         var cells = new List<string>();
+        var first = true;
         foreach (var part in parts)
         {
             var dot = LastDotOutsideQuotes(part);
@@ -382,8 +411,9 @@ internal static partial class OdsFormula
 
             if (partSheet.Length > 0)
             {
-                // An area's second part may repeat the sheet; another sheet (a 3-D reference) is not translated.
-                if (sheet is not null && partSheet != sheet)
+                // An area's second part may repeat the sheet; another sheet (a 3-D reference), or a sheet only on the
+                // second part ([.A1:$Sheet1.B2], whose first part is on the formula's own sheet), is not translated.
+                if ((sheet is not null && partSheet != sheet) || (sheet is null && !first))
                 {
                     return null;
                 }
@@ -391,11 +421,12 @@ internal static partial class OdsFormula
                 sheet = partSheet;
             }
 
+            first = false;
             cells.Add(part[(dot + 1)..]);
         }
 
         var reference = string.Join(":", cells);
-        if (!ExcelReference().Match(reference).Success || ExcelReference().Match(reference).Length != reference.Length)
+        if (!ExcelReference().Match(reference).Success || ExcelReference().Match(reference).Length != reference.Length || !InSheet(reference))
         {
             return null;
         }
@@ -462,8 +493,10 @@ internal static partial class OdsFormula
     private static string ExcelSheet(string sheet)
     {
         var name = sheet.Length >= 2 && sheet[0] == '\'' && sheet[^1] == '\'' ? sheet[1..^1].Replace("''", "'", StringComparison.Ordinal) : sheet;
+        // A name Excel would read as a cell (A1, R1C1, R, C) or a boolean is quoted.
         var plain = name.Length > 0 && (char.IsAsciiLetter(name[0]) || name[0] == '_') && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
-            && !ExcelReference().IsMatch(name);
+            && !ExcelReference().IsMatch(name) && !R1C1().IsMatch(name)
+            && !name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) && !name.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
         return plain ? name : "'" + name.Replace("'", "''", StringComparison.Ordinal) + "'";
     }
 }

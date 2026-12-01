@@ -352,6 +352,9 @@ internal static class WorkbookChecks
         var lines = XlsxFormula.Shift("SUM(A:A)+SUM($B:C)+SUM(1:3)+SUM($2:$2)+SUM(Sheet2!D:D)+LOG10(A1)", 1, 1);
         Require(lines == "SUM(B:B)+SUM($B:D)+SUM(2:4)+SUM($2:$2)+SUM(Sheet2!E:E)+LOG10(B2)", $"Whole columns and rows move along their axis, got {lines}.");
         Require(XlsxFormula.Shift("SUM(XFD:XFD)", 0, 1) == "SUM(#REF!)", "A column past the last is #REF!.");
+        // Audit 6, nit: structured references with nested brackets and ' escapes are left alone.
+        Require(XlsxFormula.Shift("SUM(Table1[[#This Row],[Q']A1]])+A1", 1, 0) == "SUM(Table1[[#This Row],[Q']A1]])+A2",
+            "structured references: " + XlsxFormula.Shift("SUM(Table1[[#This Row],[Q']A1]])+A1", 1, 0));
         // Audit 6, F5: a name with a non-ASCII letter is one name, not a name and a reference.
         Require(XlsxFormula.Shift("Umsätze2024*A1+GrößeA1", 1, 0) == "Umsätze2024*A2+GrößeA1", "names with umlauts: " + XlsxFormula.Shift("Umsätze2024*A1+GrößeA1", 1, 0));
         Require(XlsxFormula.ToFile("ÄXOR(1,0)") == "ÄXOR(1,0)", "a name ending in a function name is no call of it: " + XlsxFormula.ToFile("ÄXOR(1,0)"));

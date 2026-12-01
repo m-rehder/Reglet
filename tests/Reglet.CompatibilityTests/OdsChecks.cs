@@ -252,6 +252,7 @@ internal static class OdsChecks
         {
             ("Total*2", "the name 'Total'"), ("SUM((A1,B1))", "union"), ("{1,2}", "array"), ("Table1[Col]", "name"),
             ("[Book.xlsx]Sheet!A1", "structured"), ("SUM(A1", "unbalanced"), ("\"open", "unterminated"),
+            ("", "empty"), (" ", "empty"), ("IF(A1;1;2)", "semicolon"), ("SUM(A1#)", "spill"), ("XFE1+1", "the name 'XFE1'"), ("A1048577", "the name"),
         })
         {
             Require(OdsFormula.ToOpenFormula(excel) is (null, { } found) && found.Contains(problem, StringComparison.Ordinal), $"{excel} is refused for {problem}: {OdsFormula.ToOpenFormula(excel)}");
@@ -267,6 +268,12 @@ internal static class OdsChecks
         Require(OdsFormula.ToExcel("of:=['file:///x.ods'#$Sheet1.A1]") is (null, _), "a reference to another file is not translated");
         Require(OdsFormula.ToExcel("of:=[$#REF!.A1]") is (null, _), "a reference to a deleted sheet is not translated");
         Require(OdsFormula.ToExcel("of:=['a#b'.A1]") is ("'a#b'!A1", null), "a sheet name with # in quotes stays");
+        // Audit 6, nits: beyond the sheet, sheets named like R1C1 cells or booleans, and a sheet only on an area's second part.
+        Require(OdsFormula.ToExcel("of:=[.XFE1]") is (null, _), "a column beyond XFD is no cell");
+        Require(OdsFormula.ToExcel("of:=['R1C1'.A1]+['TRUE'.B2]+['RC'.C3]") is ("'R1C1'!A1+'TRUE'!B2+'RC'!C3", null),
+            "sheets named like R1C1 cells or booleans are quoted: " + OdsFormula.ToExcel("of:=['R1C1'.A1]+['TRUE'.B2]+['RC'.C3]"));
+        Require(OdsFormula.ToExcel("of:=[.A1:$Sheet1.B2]") is (null, _), "a sheet only on the second part is not translated");
+        Require(OdsFormula.ToExcel("of:=[$Sheet1.A1:.B2]") is ("Sheet1!A1:B2", null), "a sheet only on the first part is the area's sheet");
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
     }
 

@@ -117,7 +117,30 @@ internal static class XlsxFormula
     /// <summary>The index after a string (<c>"…"</c>), a quoted sheet name (<c>'…'</c>) or a bracketed part starting at <paramref name="start"/>.</summary>
     private static int QuotedEnd(string formula, int start)
     {
-        var close = formula[start] == '[' ? ']' : formula[start];
+        if (formula[start] == '[')
+        {
+            // Structured references nest ([[#This Row],[Col]]) and escape a bracket with an apostrophe ([Q']A]).
+            var depth = 0;
+            for (var index = start; index < formula.Length; index++)
+            {
+                if (formula[index] == '\'')
+                {
+                    index++;
+                }
+                else if (formula[index] == '[')
+                {
+                    depth++;
+                }
+                else if (formula[index] == ']' && --depth == 0)
+                {
+                    return index + 1;
+                }
+            }
+
+            return formula.Length;
+        }
+
+        var close = formula[start];
         var end = start + 1;
         while (end < formula.Length && !(formula[end] == close && (close == ']' || end + 1 >= formula.Length || formula[end + 1] != close)))
         {
