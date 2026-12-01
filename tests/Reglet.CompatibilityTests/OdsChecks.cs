@@ -260,6 +260,13 @@ internal static class OdsChecks
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]+['x'.A1:'y'.B2]") is (null, _), "a 3-D reference is refused");
         Require(OdsFormula.ToExcel("of:=['A1'.A1]") is ("'A1'!A1", null), "a sheet named like a cell stays quoted");
         Require(OdsFormula.ToExcel("of:=_xlfn.regextest(\"a\";\"b\")") is ("REGEXTEST(\"a\",\"b\")", null), "a function LibreOffice keeps with Excel's prefix reads without it");
+        // Audit 6, F6: ODF's own CEILING and FLOOR are Excel's CEILING.MATH and FLOOR.MATH (as LibreOffice saves them).
+        Require(OdsFormula.ToExcel("of:=CEILING(2.3)+FLOOR(-2.5;2)+COM.MICROSOFT.CEILING(1;1)") is ("CEILING.MATH(2.3)+FLOOR.MATH(-2.5,2)+CEILING(1,1)", null),
+            "ODF CEILING/FLOOR: " + OdsFormula.ToExcel("of:=CEILING(2.3)+FLOOR(-2.5;2)+COM.MICROSOFT.CEILING(1;1)"));
+        // Audit 6, F7: references to other files and to deleted sheets are not made local.
+        Require(OdsFormula.ToExcel("of:=['file:///x.ods'#$Sheet1.A1]") is (null, _), "a reference to another file is not translated");
+        Require(OdsFormula.ToExcel("of:=[$#REF!.A1]") is (null, _), "a reference to a deleted sheet is not translated");
+        Require(OdsFormula.ToExcel("of:=['a#b'.A1]") is ("'a#b'!A1", null), "a sheet name with # in quotes stays");
         Require(OdsFormula.ToExcel("of:=[$'Other'.A1:.B2]") is ("Other!A1:B2", null), "an absolute sheet and a repeated area part");
     }
 
@@ -352,6 +359,8 @@ internal static class OdsChecks
         "# ?/?", "?/?", "# ?/8", "000-00-0000", "#,##0,", "[$€-407] #,##0.00", "#,##0.00 [$€-407]",
         "[>=100]\"big \"0;[<0]\"neg \"0;\"small \"0", "d.m.yyyy", "dd.mm.yyyy hh:mm", "dddd, d. mmmm yyyy", "mmm yy",
         "h:mm AM/PM", "[h]:mm:ss", "mm:ss.0", "@", "\"Nr. \"@", "General", "0.0#", "#.00", "0.00\" kg\"", "yyyy-mm-dd",
+        // Audit 6, F1–F4 and F8.
+        "0 ?/16", "# ?/100", "[$-409]#,##0.00", "0 %", "0.00%\" off\"", "(###) ###-####", "[<=9999999]###-####;(###) ###-####", "[Red][h]:mm",
     ];
 
     private static readonly double[] FormatValues = [1234.567, -1234.567, 0, 0.125, 45000.75, 1.5, 123456789];
@@ -374,6 +383,21 @@ internal static class OdsChecks
                 Require(expected == actual, $"{code} → {back}: {value} shows '{actual}', expected '{expected}'");
             }
         }
+
+        // Audit 6: the code read back is the original (or the same code in other words).
+        foreach (var (code, expected) in new[]
+        {
+            ("0 ?/16", "0 ?/16"), ("# ?/100", "# ?/100"), ("[$-409]#,##0.00", "#,##0.00"), ("0 %", "0 %"), ("0.00%\" off\"", "0.00%\" off\""),
+            ("(###) ###-####", "(#) ###-####"), ("##-##", "#-##"), ("[Red][h]:mm", "[Red][h]:mm"),
+        })
+        {
+            var (styles, problem) = OdsNumberFormat.ToDataStyles(code, "N9");
+            var byName = styles?.ToDictionary(style => (string)style.Attribute(XName.Get("name", Style.NamespaceName))!);
+            var back = styles is null ? problem : OdsNumberFormat.ToExcel(styles[^1], name => byName!.GetValueOrDefault(name));
+            Require(back == expected, $"{code} reads back as {back}, expected {expected}");
+        }
+
+        Require(OdsNumberFormat.ToDataStyles("[$-409]#,##0.00", "N9").Styles?[^1].Name.LocalName == "number-style", "a locale tag alone is no currency");
 
         foreach (var (code, problem) in new[] { ("##0.0E+0", "engineering"), ("[Color12]0", "indexed colour"), ("0;-0;0;@", "text section") })
         {

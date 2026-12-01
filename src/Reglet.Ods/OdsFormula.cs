@@ -45,6 +45,12 @@ internal static partial class OdsFormula
         ["TDIST"] = "LEGACY.TDIST",
     };
 
+    /// <summary>ODF functions without the prefix that are not Excel's function of the same name.</summary>
+    private static readonly Dictionary<string, string> OdfOnly = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["CEILING"] = "CEILING.MATH", ["FLOOR"] = "FLOOR.MATH",
+    };
+
     private static readonly Dictionary<string, string> RenamedBack = Renamed.ToDictionary(pair => pair.Value, pair => pair.Key, StringComparer.OrdinalIgnoreCase);
 
     private const string MicrosoftPrefix = "COM.MICROSOFT.";
@@ -215,7 +221,8 @@ internal static partial class OdsFormula
             else if (Name().Match(body, index) is { Success: true } name)
             {
                 index += name.Length;
-                var function = name.Value.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase) ? name.Value[MicrosoftPrefix.Length..] : name.Value;
+                var isMicrosoft = name.Value.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase);
+                var function = isMicrosoft ? name.Value[MicrosoftPrefix.Length..] : name.Value;
                 if (function.ToUpperInvariant() is "TRUE" or "FALSE" && body.AsSpan(index).StartsWith("()"))
                 {
                     output.Append(function.ToUpperInvariant());
@@ -225,7 +232,9 @@ internal static partial class OdsFormula
                 {
                     // LibreOffice keeps a function it does not know with Excel's prefix, in lower case (_xlfn.regextest).
                     var unknown = StripExcelPrefix(function);
-                    output.Append(RenamedBack.TryGetValue(function, out var excel) ? excel
+                    // ODF's own CEILING and FLOOR round as Excel's CEILING.MATH and FLOOR.MATH (as LibreOffice saves them).
+                    output.Append(!isMicrosoft && OdfOnly.TryGetValue(function, out var math) ? math
+                        : RenamedBack.TryGetValue(function, out var excel) ? excel
                         : unknown.Length != function.Length ? unknown.ToUpperInvariant() : function);
                 }
                 else
@@ -365,6 +374,12 @@ internal static partial class OdsFormula
             }
 
             var partSheet = part[..dot].TrimStart('$');
+            // 'file:///x.ods'#$Sheet1 (another file) and #REF! (a deleted sheet): a '#' outside quotes is no sheet of this workbook.
+            if (HasHashOutsideQuotes(partSheet))
+            {
+                return null;
+            }
+
             if (partSheet.Length > 0)
             {
                 // An area's second part may repeat the sheet; another sheet (a 3-D reference) is not translated.
@@ -386,6 +401,24 @@ internal static partial class OdsFormula
         }
 
         return sheet is null ? reference : ExcelSheet(sheet) + "!" + reference;
+    }
+
+    private static bool HasHashOutsideQuotes(string text)
+    {
+        var quoted = false;
+        foreach (var c in text)
+        {
+            if (c == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (c == '#' && !quoted)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<string>? SplitArea(string inside)

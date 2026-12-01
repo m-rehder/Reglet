@@ -312,7 +312,8 @@ internal static class CellFormatter
         }
         else
         {
-            while (denominatorEnd < tokens.Count && tokens[denominatorEnd].Kind == TokenKind.Literal && tokens[denominatorEnd].Value is [>= '0' and <= '9'])
+            while (denominatorEnd < tokens.Count && tokens[denominatorEnd].Kind == TokenKind.Literal && tokens[denominatorEnd].Value.Length > 0
+                && tokens[denominatorEnd].Value.All(char.IsAsciiDigit))
             {
                 fixedDenominator.Append(tokens[denominatorEnd].Value);
                 denominatorEnd++;
@@ -733,6 +734,18 @@ internal static class CellFormatter
                 case 'A' or 'a' when section.AsSpan(index).StartsWith("A/P", StringComparison.OrdinalIgnoreCase):
                     tokens.Add(new(TokenKind.AmPm, "A/P"));
                     index += 2;
+                    break;
+                case '/' when index + 1 < section.Length && section[index + 1] is >= '1' and <= '9':
+                    // A fixed denominator (# ?/16, # ?/100) is one literal; its zeros are no digit placeholders.
+                    var denominatorEnd = index + 1;
+                    while (denominatorEnd + 1 < section.Length && char.IsAsciiDigit(section[denominatorEnd + 1]))
+                    {
+                        denominatorEnd++;
+                    }
+
+                    tokens.Add(new(TokenKind.Literal, "/"));
+                    tokens.Add(new(TokenKind.Literal, section[(index + 1)..(denominatorEnd + 1)]));
+                    index = denominatorEnd;
                     break;
                 case 'G' or 'g' when section.AsSpan(index).StartsWith("General", StringComparison.OrdinalIgnoreCase):
                     tokens.Add(new(TokenKind.General, "General"));

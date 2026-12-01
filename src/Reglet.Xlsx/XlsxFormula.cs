@@ -73,7 +73,7 @@ internal static class XlsxFormula
             if ((char.IsAsciiLetter(character) || character == '_') && (index == 0 || !IsNameCharacter(formula[index - 1])))
             {
                 var end = index;
-                while (end < formula.Length && (char.IsAsciiLetterOrDigit(formula[end]) || formula[end] is '_' or '.'))
+                while (end < formula.Length && (char.IsLetterOrDigit(formula[end]) || formula[end] is '_' or '.'))
                 {
                     end++;
                 }
@@ -214,7 +214,8 @@ internal static class XlsxFormula
             && (end >= formula.Length || !char.IsAsciiLetterOrDigit(formula[end]));
     }
 
-    private static bool IsNameCharacter(char character) => char.IsAsciiLetterOrDigit(character) || character is '_' or '.' or '$';
+    // Any letter: a name such as Umsätze2024 must not end in what looks like a reference (TZE2024).
+    private static bool IsNameCharacter(char character) => char.IsLetterOrDigit(character) || character is '_' or '.' or '$';
 
     private readonly record struct Reference(bool AbsoluteColumn, int Column, bool AbsoluteRow, int Row);
 

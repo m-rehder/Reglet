@@ -120,6 +120,8 @@ internal static partial class OdsNumberFormat
 
     private static (XElement? Style, string? Problem) Section(string raw, List<Token> tokens, string name)
     {
+        // A locale tag without a symbol ([$-409]) leaves an empty literal; it shows nothing.
+        tokens = tokens.Where(token => token.Kind != TokenKind.Literal || token.Value.Length > 0).ToList();
         string? problem = null;
         var content = new List<XElement>();
         if (ColorToken().Match(raw) is { Success: true } color)
@@ -152,7 +154,8 @@ internal static partial class OdsNumberFormat
         }
         else
         {
-            var currency = CurrencyToken().Match(raw) is { Success: true } match ? match.Groups["symbol"].Value : null;
+            // Only a tag with a symbol is a currency; [$-409] alone is a locale.
+            var currency = CurrencyToken().Match(raw) is { Success: true } match && match.Groups["symbol"].Value.Length > 0 ? match.Groups["symbol"].Value : null;
             (kind, sectionProblem) = NumberParts(tokens, content, currency);
         }
 
@@ -464,6 +467,8 @@ internal static partial class OdsNumberFormat
         }
 
         var isPercent = style.Name == N + "percentage-style";
+        var percentShown = false;
+        var elapsedShown = false;
         var isDate = style.Name == N + "date-style" || style.Name == N + "time-style";
         var elements = style.Elements().Where(element => element.Name.Namespace == N).ToList();
         for (var index = 0; index < elements.Count; index++)
@@ -472,7 +477,18 @@ internal static partial class OdsNumberFormat
             switch (element.Name.LocalName)
             {
                 case "text":
-                    code.Append(isPercent && element.Value == "%" ? "%" : Quote(element.Value, isDate));
+                    // The first percent sign of a percentage style is Excel's ×100, also inside a longer text (" %").
+                    var percent = isPercent && !percentShown ? element.Value.IndexOf('%', StringComparison.Ordinal) : -1;
+                    if (percent >= 0)
+                    {
+                        code.Append(Quote(element.Value[..percent], isDate)).Append('%').Append(Quote(element.Value[(percent + 1)..], isDate));
+                        percentShown = true;
+                    }
+                    else
+                    {
+                        code.Append(Quote(element.Value, isDate));
+                    }
+
                     break;
                 case "currency-symbol":
                     code.Append("[$").Append(element.Value).Append(']');
@@ -514,7 +530,9 @@ internal static partial class OdsNumberFormat
                 case "seconds":
                     var letter = element.Name.LocalName[0];
                     var unit = new string(letter, IsLong(element) ? 2 : 1);
-                    var elapsed = (string?)style.Attribute(N + "truncate-on-overflow") == "false" && !code.ToString().Contains('[', StringComparison.Ordinal);
+                    // Only the first unit of an elapsed time is bracketed ([h]:mm); a colour's bracket does not count.
+                    var elapsed = (string?)style.Attribute(N + "truncate-on-overflow") == "false" && !elapsedShown;
+                    elapsedShown = true;
                     code.Append(elapsed ? "[" + unit + "]" : unit);
                     if (letter == 's' && Int(element, "decimal-places") is > 0 and var places)
                     {
@@ -540,7 +558,19 @@ internal static partial class OdsNumberFormat
         }
 
         var integer = Integer(number, (string?)number.Attribute(N + "grouping") == "true");
-        foreach (var text in number.Elements(N + "embedded-text").OrderByDescending(text => Int(text, "position")))
+        var texts = number.Elements(N + "embedded-text").ToList();
+        if (texts.Count > 0)
+        {
+            // A text needs as many placeholders to its right as its position, and one to its left.
+            var needed = texts.Max(text => Int(text, "position")) + 1;
+            var placeholders = integer.Count(IsPlaceholder);
+            if (placeholders < needed)
+            {
+                integer = new string('#', needed - placeholders) + integer;
+            }
+        }
+
+        foreach (var text in texts.OrderByDescending(text => Int(text, "position")))
         {
             var position = Int(text, "position");
             var placeholders = 0;

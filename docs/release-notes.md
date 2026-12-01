@@ -29,6 +29,16 @@
   `NETWORKDAYS.INTL`, `WORKDAY.INTL`, `ISO.CEILING` and the `IM*` hyperbolic functions stay without it, as LibreOffice
   reads them only so.
 
+### Workbooks
+
+- `GetFormattedText` shows fractions with a fixed denominator of two or more digits (`# ?/16`, `# ?/100`) right:
+  1234.567 with `# ?/100` is `1234 57/100`, was `1234 1/1`.
+- Shared formulas: a name with a non-ASCII letter (`Umsätze2024`) is no longer split into a name and a cell
+  reference when the formula is moved to the other cells.
+- ODS (audit): number formats `# ?/16`, `[$-409]…` (a locale, no currency), `0 %`, `(###) ###-####` and
+  `[Red][h]:mm` read and write as Excel shows them; ODF's own `CEILING`/`FLOOR` read as `CEILING.MATH`/`FLOOR.MATH`;
+  references to other files and deleted sheets are not made local.
+
 ### API
 
 - `TableRow` and `RichText` have one constructor, `params IEnumerable<…>`, for individual cells or runs, collection
