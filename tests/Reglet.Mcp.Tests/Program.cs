@@ -68,7 +68,11 @@ try
     Check(sheet.Contains("## Items", StringComparison.Ordinal) && sheet.Contains("2\tArm\t4\t89.9\t=B2*C2", StringComparison.Ordinal) && sheet.Contains("3\tNote\tn/a", StringComparison.Ordinal), $"create_workbook and read_workbook: numbers, formulas, text:\n{sheet}");
     Check(tools.ValidateFile("sums.xlsx").Contains("XLSX: valid", StringComparison.Ordinal), "The workbook is valid.");
     Throws(() => tools.CreateWorkbookAsync("bad.xlsx", [new SheetInput { Name = "a/b", Rows = [] }]).GetAwaiter().GetResult(), "not a valid sheet name", "create_workbook rejects a sheet name Excel refuses.");
-    Throws(() => tools.CreateWorkbookAsync("bad.docx", [new SheetInput { Name = "S" }]).GetAwaiter().GetResult(), ".xlsx", "create_workbook writes .xlsx only.");
+    Throws(() => tools.CreateWorkbookAsync("bad.docx", [new SheetInput { Name = "S" }]).GetAwaiter().GetResult(), ".xlsx or .ods", "create_workbook writes .xlsx or .ods only.");
+    await tools.CreateWorkbookAsync("sums.ods", [new SheetInput { Name = "Items", Rows = [["Item", "Qty", "Price", "Total"], ["Arm", "4", "89.9", "=B2*C2"], ["Note", "n/a", null, ""]] }]);
+    var odsSheet = tools.ReadWorkbook("sums.ods");
+    Check(odsSheet == sheet, $"create_workbook and read_workbook give the same for .ods as for .xlsx:\n{odsSheet}");
+    Check(tools.ValidateFile("sums.ods").Contains("ODS: valid", StringComparison.Ordinal), "The ODS workbook is valid.");
 
     tools.MergePdfs(["report.pdf", "report.pdf"], "both.pdf");
     var pages = DocumentReader.ReadPdfPages(File.OpenRead(Path.Combine(root.FullName, "both.pdf"))).Count;

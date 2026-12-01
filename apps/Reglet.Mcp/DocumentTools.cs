@@ -114,15 +114,17 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>read_workbook</c> tool; see its description.</summary>
-    [McpServerTool(Name = "read_workbook", ReadOnly = true, OpenWorld = false), Description("Reads an Excel workbook (.xlsx) and returns each sheet as tab-separated rows of the values as Excel shows them; formulas are shown as =FORMULA when the file has no calculated value.")]
+    [McpServerTool(Name = "read_workbook", ReadOnly = true, OpenWorld = false), Description("Reads a workbook (Excel .xlsx or LibreOffice .ods) and returns each sheet as tab-separated rows of the values as the spreadsheet shows them; formulas are shown as =FORMULA when the file has no calculated value.")]
     public string ReadWorkbook(
-        [Description("The workbook to read (.xlsx).")] string path,
+        [Description("The workbook to read (.xlsx or .ods).")] string path,
         [Description("The most rows to return per sheet (default 200).")] int max_rows = 200,
         CancellationToken cancellationToken = default)
     {
         var input = paths.Existing(path);
         using var stream = File.OpenRead(input);
-        var workbook = Guard(() => new XlsxWorkbookReader().Read(stream, cancellationToken));
+        var workbook = Guard(() => IsOds(input)
+            ? new OdsWorkbookReader().Read(stream, cancellationToken)
+            : new XlsxWorkbookReader().Read(stream, cancellationToken));
         var limit = Math.Clamp(max_rows, 1, 100_000);
         var text = new StringBuilder();
         foreach (var sheet in workbook.Worksheets)
@@ -165,18 +167,19 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>create_workbook</c> tool; see its description.</summary>
-    [McpServerTool(Name = "create_workbook", OpenWorld = false), Description("Creates an Excel workbook (.xlsx). Each sheet is a name and rows of cells; a cell that parses as a number (invariant culture, e.g. 12.5) becomes a number, one starting with = becomes a formula (calculated when Excel opens the file), anything else text. The first row can be a bold header.")]
+    [McpServerTool(Name = "create_workbook", OpenWorld = false), Description("Creates a workbook, Excel (.xlsx) or LibreOffice (.ods) by the file extension. Each sheet is a name and rows of cells; a cell that parses as a number (invariant culture, e.g. 12.5) becomes a number, one starting with = becomes a formula (calculated when the spreadsheet opens the file), anything else text. The first row can be a bold header.")]
     public async Task<string> CreateWorkbookAsync(
-        [Description("The file to write (.xlsx).")] string output_path,
+        [Description("The file to write (.xlsx or .ods).")] string output_path,
         [Description("The sheets, in order.")] List<SheetInput> sheets,
         [Description("Make the first row of each sheet a bold, shaded header.")] bool header = true,
         [Description("Replace the file if it exists.")] bool overwrite = false,
         CancellationToken cancellationToken = default)
     {
         var path = paths.Writable(output_path, overwrite);
-        if (!path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+        var ods = IsOds(path);
+        if (!ods && !path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
         {
-            throw new McpException("A workbook is written as .xlsx.");
+            throw new McpException("A workbook is written as .xlsx or .ods.");
         }
 
         if (sheets is not { Count: > 0 })
@@ -229,9 +232,13 @@ public sealed class DocumentTools(PathPolicy paths)
             }
         }
 
-        var result = await WriteFile(path, stream => new XlsxWorkbookWriter().WriteAsync(workbook, stream, cancellationToken: cancellationToken));
+        var result = await WriteFile(path, stream => ods
+            ? new OdsWorkbookWriter().WriteAsync(workbook, stream, cancellationToken: cancellationToken)
+            : new XlsxWorkbookWriter().WriteAsync(workbook, stream, cancellationToken: cancellationToken));
         return Written(path, result);
     }
+
+    private static bool IsOds(string path) => path.EndsWith(".ods", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The <c>merge_pdfs</c> tool; see its description.</summary>
     [McpServerTool(Name = "merge_pdfs", OpenWorld = false), Description("Merges the pages of several PDF files into one, in the given order.")]

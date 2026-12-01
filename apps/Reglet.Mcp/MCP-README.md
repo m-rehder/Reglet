@@ -1,7 +1,7 @@
 # Reglet MCP server
 
 `reglet-mcp` lets AI agents (Claude, Copilot, Cursor and any other MCP client) create, convert, read, fill and validate
-office documents: DOCX, ODT, PDF, HTML and Excel workbooks. It runs locally over stdio and needs neither Office nor
+office documents: DOCX, ODT, PDF, HTML, and Excel or LibreOffice workbooks. It runs locally over stdio and needs neither Office nor
 LibreOffice; it is built on [Reglet](https://github.com/m-rehder/Reglet).
 
 ## Install
@@ -42,8 +42,8 @@ Claude Desktop and other clients (`mcpServers` in their JSON configuration):
 | `read_document` | Returns a document's content as Markdown-like text. |
 | `fill_template` | Fills the `{{Name}}` placeholders of a DOCX or ODT template; its styles stay. |
 | `validate_file` | Checks DOCX, XLSX, ODT/ODS or PDF against the standards, with part and line of each finding. |
-| `create_workbook` | Writes an Excel workbook from rows of values; `=` starts a formula. |
-| `read_workbook` | Returns each sheet as rows of the values Excel shows. |
+| `create_workbook` | Writes an Excel (.xlsx) or LibreOffice (.ods) workbook from rows of values; `=` starts a formula. |
+| `read_workbook` | Returns each sheet of an .xlsx or .ods as rows of the values the spreadsheet shows. |
 | `merge_pdfs` | Merges PDFs into one. |
 | `extract_pdf_pages` | Writes chosen pages of a PDF into a new one. |
 

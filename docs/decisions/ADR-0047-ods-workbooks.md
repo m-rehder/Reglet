@@ -1,6 +1,6 @@
 # ADR-0047: Workbooks as ODS (LibreOffice Calc)
 
-Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); steps 1–5 done.
+Status: Accepted (2026-11-30, product owner: ODS as the next step; the details are recommended defaults); all six steps done (2026-12-01).
 
 ## Context
 
