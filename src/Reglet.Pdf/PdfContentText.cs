@@ -42,12 +42,14 @@ internal sealed class PdfFontDecoder
         _texTable = isType0 ? null : TexTable(baseFont);
         _width = width;
         IsType0 = isType0;
-        _standardMetrics = isType0 ? null : new PdfStandardFontMetrics(PdfStandardFonts.Resolve(baseFont, false, false));
         Bold = baseFont.Contains("Bold", StringComparison.OrdinalIgnoreCase)
             || baseFont.Contains("Black", StringComparison.OrdinalIgnoreCase)
             || baseFont.Contains("Heavy", StringComparison.OrdinalIgnoreCase);
         Italic = baseFont.Contains("Italic", StringComparison.OrdinalIgnoreCase)
             || baseFont.Contains("Oblique", StringComparison.OrdinalIgnoreCase);
+
+        // Without /Widths the standard metrics stand in; Helvetica-Bold needs the bold ones, not the family's regular.
+        _standardMetrics = isType0 ? null : new PdfStandardFontMetrics(PdfStandardFonts.Resolve(baseFont, Bold, Italic));
     }
 
     public bool IsType0 { get; }

@@ -12,6 +12,7 @@ internal static class HtmlPagedChecks
         {
             PagesMatchThePdf();
             CanvasPagesMatchThePdf();
+            StandardFontsKeepTheirWidths();
             FragmentsAreScoped();
             ClipsCroppedImages();
             FailsOnApproximationWhenAsked();
@@ -127,6 +128,27 @@ internal static class HtmlPagedChecks
         // Centre anchor with ascender 800 and descender 200: the baseline is 12 * 0.3 below the point.
         Require(Math.Abs(matrix[5] - 43.6) < 0.01, "The text sits on the PDF's baseline.");
         Require(Regex.IsMatch(html, "<path d=\"M20 791.89L220 791.89\" transform=\"matrix\\(1 0 0 -1 0 841.89\\)\""), "The line is at the PDF's place.");
+    }
+
+    private static void StandardFontsKeepTheirWidths()
+    {
+        // Each word is drawn with the PDF's advance as textLength; a bold or italic standard font measured with the regular
+        // metrics was squeezed and left a gap before the next word.
+        var paragraph = new Paragraph(new Inline[]
+        {
+            new TextRun("Ihnen "), new TextRun("Folgendes") { Bold = true }, new TextRun(" in "), new TextRun("Rechnung") { Italic = true }, new TextRun(" zu"),
+        });
+        using var buffer = new MemoryStream();
+        new PdfDocumentWriter().WriteHtmlAsync(new PortableDocument(new DocumentMetadata(), new[] { new Section(paragraph) }), buffer).GetAwaiter().GetResult();
+        var texts = Regex.Matches(System.Text.Encoding.UTF8.GetString(buffer.ToArray()), "<text transform=\"matrix\\(1 0 0 1 ([\\d.]+) [\\d.]+\\)\"[^>]*textLength=\"([\\d.]+)\"")
+            .Select(match => (X: double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), Length: double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)))
+            .ToList();
+        Require(texts.Count >= 8, "The words are drawn: " + texts.Count);
+        for (var index = 0; index + 1 < texts.Count; index++)
+        {
+            Require(Math.Abs(texts[index].X + texts[index].Length - texts[index + 1].X) < 0.01,
+                $"Text {index} ends where the next begins: {texts[index].X} + {texts[index].Length} vs {texts[index + 1].X}.");
+        }
     }
 
     private static void FragmentsAreScoped()
