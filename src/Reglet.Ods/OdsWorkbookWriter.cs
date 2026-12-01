@@ -559,6 +559,21 @@ public sealed class OdsWorkbookWriter
     /// XLSX writer stores it, ADR-0046) times 5.55 pt. Measured on LibreOffice 26.8 (20 → 4.055 cm, 8.43 → 1.79 cm,
     /// 50 → 9.929 cm), so a workbook shows the same as XLSX and as ODS there, and LibreOffice saves it back as 20.
     /// </summary>
+    /// <summary>Image data compared by its bytes.</summary>
+    private sealed class PictureData : IEqualityComparer<ReadOnlyMemory<byte>>
+    {
+        public static readonly PictureData Instance = new();
+
+        public bool Equals(ReadOnlyMemory<byte> x, ReadOnlyMemory<byte> y) => x.Span.SequenceEqual(y.Span);
+
+        public int GetHashCode(ReadOnlyMemory<byte> obj)
+        {
+            var hash = new HashCode();
+            hash.AddBytes(obj.Span);
+            return hash.ToHashCode();
+        }
+    }
+
     internal static double ColumnWidthPoints(double displayed)
         => Math.Min(255, Math.Truncate(((displayed * 7) + 5) / 7 * 256) / 256) * 5.55;
 
@@ -581,14 +596,16 @@ public sealed class OdsWorkbookWriter
         private readonly List<XElement> _dataStyles = [];
         private UnsupportedFeatureHandler? _handler;
         private readonly Dictionary<WorksheetCell, string> _formulas = [];
-        private readonly Dictionary<WorksheetImage, string> _images = new(ReferenceEqualityComparer.Instance);
+        // One picture per distinct image data (a logo placed on every sheet is stored once), in the order first placed.
+        private readonly Dictionary<ReadOnlyMemory<byte>, string> _pictures = new(PictureData.Instance);
+        private readonly List<(WorksheetImage Image, string Path)> _pictureOrder = [];
         private int _frames;
         private readonly List<SheetPageSetup> _pages = [];
         private readonly Dictionary<Worksheet, string> _tables = [];
 
-        public IEnumerable<(WorksheetImage Image, string Path)> Images => _images.Select(entry => (entry.Key, entry.Value));
+        public IEnumerable<(WorksheetImage Image, string Path)> Images => _pictureOrder;
 
-        public string ImagePath(WorksheetImage image) => _images[image];
+        public string ImagePath(WorksheetImage image) => _pictures[image.Data];
 
         /// <summary>The number of the next frame written, for its unique name and z-index.</summary>
         public int NextFrame() => ++_frames;
@@ -719,10 +736,14 @@ public sealed class OdsWorkbookWriter
 
                 foreach (var image in sheet.Images)
                 {
-                    var number = styles._images.Count + 1;
-                    var extension = image.Info.MediaType == ImageMediaType.Png ? "png" : "jpeg";
-                    // One image object may be placed more than once (a logo on every sheet); its picture is stored once.
-                    styles._images.TryAdd(image, $"Pictures/image{number.ToString(CultureInfo.InvariantCulture)}.{extension}");
+                    if (!styles._pictures.ContainsKey(image.Data))
+                    {
+                        var number = styles._pictureOrder.Count + 1;
+                        var extension = image.Info.MediaType == ImageMediaType.Png ? "png" : "jpeg";
+                        var path = $"Pictures/image{number.ToString(CultureInfo.InvariantCulture)}.{extension}";
+                        styles._pictures.Add(image.Data, path);
+                        styles._pictureOrder.Add((image, path));
+                    }
                 }
 
                 // Equal page setups (without print area and repeated rows, which belong to the table) share one layout.

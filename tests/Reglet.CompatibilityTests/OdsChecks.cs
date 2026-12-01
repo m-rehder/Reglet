@@ -427,7 +427,7 @@ internal static class OdsChecks
         var frames = content.Descendants(draw + "frame").ToList();
         Require(frames.Count == 2 && (string?)frames[0].Attribute(XName.Get("width", "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0")) == "60pt"
             && frames[0].Element(XName.Get("desc", "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"))?.Value == "Logo"
-            && (string?)frames[1].Element(draw + "image")!.Attribute(xlink + "href") == "Pictures/image2.png", "frames: " + frames.Count);
+            && (string?)frames[1].Element(draw + "image")!.Attribute(xlink + "href") == "Pictures/image1.png", "frames (equal data share one picture): " + frames.Count);
         using (var zip = new ZipArchive(new MemoryStream(bytes)))
         {
             Require(zip.GetEntry("Pictures/image1.png") is not null && Part(bytes, "META-INF/manifest.xml").ToString().Contains("Pictures/image1.png", StringComparison.Ordinal), "picture and manifest");
