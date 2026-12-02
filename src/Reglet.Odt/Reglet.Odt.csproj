@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>ODT (OpenDocument 1.3) reader and writer for Reglet.</Description>
+    <Description>ODT (OpenDocument 1.3) reader and writer for Reglet: templates, encryption and signatures.</Description>
   </PropertyGroup>
 
   <ItemGroup>

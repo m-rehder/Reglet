@@ -36,9 +36,9 @@
   </PropertyGroup>
 
   <!--
-    Package metadata. One package per project: the facade Reglet and the packages
-    Reglet.Core/Fonts/Docx/Odt/Pdf/Html/Hyphenation. Repository metadata and symbols
-    (snupkg) are set so that the sources stay traceable.
+    Package metadata. One package per project: the facade Reglet, the packages
+    Reglet.Core/Fonts/Docx/Odt/Pdf/Html/Hyphenation/Xlsx/Ods/Validation and the tool Reglet.Mcp.
+    Repository metadata and symbols (snupkg) are set so that the sources stay traceable.
   -->
   <PropertyGroup>
     <Version>1.10.1</Version>
@@ -54,7 +54,7 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <Description>Create, read, convert and validate Word (DOCX), Excel (XLSX), LibreOffice (ODT), PDF and HTML files in .NET, with no dependencies beyond the base class library.</Description>
+    <Description>Create, read, convert and validate Word (DOCX), Excel (XLSX), LibreOffice (ODT, ODS), PDF and HTML files in .NET, with no dependencies beyond the base class library.</Description>
     <PackageTags>docx;odt;pdf;html;word;libreoffice;documents;office;report;invoice;mail-merge</PackageTags>
 
     <!-- Packing checks the public API and the target frameworks. -->

@@ -1,6 +1,6 @@
 # Reglet
 
-> .NET 10 library that creates, reads and converts DOCX, ODT, PDF and HTML documents from one format-neutral model, with no dependencies beyond the base class library.
+> .NET 10 library that creates, reads, converts and validates DOCX, ODT, PDF and HTML documents from one format-neutral model and writes and reads XLSX and ODS workbooks, with no dependencies beyond the base class library; an MCP server makes it available to agents.
 
 - Install: `dotnet add package Reglet` (facade). `Reglet.Core`, `Reglet.Docx`, `Reglet.Odt`, `Reglet.Pdf`, `Reglet.Html`, `Reglet.Fonts` and `Reglet.Hyphenation` can be used on their own. `Reglet.Xlsx` writes and reads Excel workbooks; `Reglet.Ods` writes and reads the same workbook as ODS (ADR-0047). `Reglet.Validation` validates files. `Reglet.Mcp` is an MCP server (`reglet-mcp`) for agents.
 - Build a document with `PortableDocument.Create()`, write it with `DocumentWriter.WriteAsync(document, "out.pdf")` (format from the extension), read one with `DocumentReader`.

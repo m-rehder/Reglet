@@ -5,7 +5,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>reglet-mcp</ToolCommandName>
     <PackageId>Reglet.Mcp</PackageId>
-    <Description>MCP server for Reglet: lets AI agents create, convert, read, fill and validate DOCX, ODT, PDF, HTML, XLSX and ODS files, with no Office or LibreOffice installed.</Description>
+    <Description>MCP server for Reglet: lets AI agents create, convert, read, fill and validate DOCX, ODT, PDF, HTML, XLSX and ODS files and merge or split PDFs, with no Office or LibreOffice installed.</Description>
     <PackageTags>mcp;model-context-protocol;ai;agents;docx;xlsx;ods;odt;pdf;validation</PackageTags>
     <!-- A tool, not a library: package validation and the zero-dependency rule do not apply (ADR-0045). -->
     <EnablePackageValidation>false</EnablePackageValidation>

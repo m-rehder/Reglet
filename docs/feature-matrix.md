@@ -1,7 +1,8 @@
-# Feature matrix version 1
+# Feature matrix
 
 This matrix is the **single leading document for feature status**: how each public feature is
-implemented in the three formats, the known limits, the open work and what is out of scope. It is
+implemented in each format (the main tables cover DOCX, ODT and PDF; HTML, workbooks, validation and
+the MCP server have their own sections), the known limits, the open work and what is out of scope. It is
 the binding basis for the compatibility promise (see [../README.md](../README.md)). Other documents
 (ADRs, README, release notes, sample mappings) explain decisions and history and link here instead
 of repeating a status. A change that alters a status updates this file in the same commit.
@@ -13,13 +14,18 @@ Sections: [Document and pages](#document-and-pages) · [Text structure](#text-st
 [Accessibility](#accessibility-phase-q) · [PDF/A](#pdfa-archive-formats-phase-r) ·
 [Templates](#templates-phase-s) · [Known limits](#known-limits) · [Open work](#open-work) ·
 [Out of scope](#out-of-scope) ·
-[Fallback behavior](#fallback-behavior-i09i10)
+[Fallback behavior](#fallback-behavior-i09i10) · [Drawing layer](#drawing-layer-adr-0022-accepted-implemented) ·
+[Barcodes](#barcodes) · [Comments](#comments) · [Revisions](#revisions) · [Flow diagrams](#flow-diagrams) ·
+[Positioned areas](#positioned-areas) · [Equations](#equations) · [HTML](#html) ·
+[DOCX↔PDF conversion](#docxpdf-conversion) · [Form fields](#form-fields) · [Charts](#charts) ·
+[Workbooks (XLSX)](#workbooks-xlsx) · [Workbooks (ODS)](#workbooks-ods) · [Validation](#validation) ·
+[MCP server](#mcp-server)
 
 Legend:
 - **supported** – the feature is mapped directly in the respective format.
 - **approximated** – the feature is mapped in spirit, but not exactly.
 - **unsupported** – the feature is not mapped (produces a warning or error depending on the
-  option, see [Fallback behavior](#fallback-behavior)).
+  option, see [Fallback behavior](#fallback-behavior-i09i10)).
 
 ## Document and pages
 
@@ -632,7 +638,7 @@ interoperability checks, or the ongoing consistency task — not missing code.
 
 Shapes (line, rectangle, rounded rectangle, ellipse, polygon/freeform) and text boxes, inline or
 anchored, also in headers and footers. Version 1: solid fill and outline, no gradients, no tables in
-text boxes. Charts, barcodes and equations stay out of scope until their own ADRs.
+text boxes. Charts, barcodes and equations have their own sections below.
 
 - [x] Model `DrawingShape` in `Core` (`ShapeKind`, `ShapePathStep`); the path type is not shared with the SVG converter yet (decide when the PDF renderer is written)
 - [x] DOCX writer (`wps:wsp`, inline or anchored, also in headers and footers; checked with LibreOffice)
@@ -701,7 +707,7 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 - [x] Model: `Diagram`, `FlowNode`, `FlowConnector`, `FlowNodeKind`, `FlowSide`, `FlowRoute`; geometry (node shapes, straight and elbow paths, arrowheads, labels)
 - [x] DOCX: inline group `wpg:wgp` of `wps:wsp`
 - [x] ODT: `draw:g` of the shapes (text at the top of a node, see ADR)
-- [x] PDF: shapes at their positions in a reserved area (not in table cells yet)
+- [x] PDF: shapes at their positions in a reserved area, also in table cells
 - [x] Reported: a diagram in a header, footer or note
 - [x] Tests (`DiagramChecks`), LibreOffice check, picture check of the PDF
 - [x] Swift port (2026-11-18; cross-parity `flow`, reader parity unchanged)
@@ -848,10 +854,10 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | Markdown, TXT, RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, a layout engine that follows Word, DOCX→image (HTML as a format moved into scope: [HTML](#html)) | comments, a layout engine | XL |
+| Conversion engine: other formats | Markdown (beyond the subset the MCP server's `create_document` reads), TXT, RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, a layout engine that follows Word, DOCX→image (HTML as a format moved into scope: [HTML](#html)) | comments, a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
-| Swift port parity | readers, templates, protection, shaping, PDF/A and the rest of the .NET feature set, in the Swift version of Reglet (to be published later) | stable .NET features | XL |
+| Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |
 | Small formatting details | numbering spacing, drawing the text effects in the PDF (the effects and the numbering trailing character are written and read in DOCX and ODT) | drawing/forms decisions | M |
 
 These stay out even in a later scope: executing VBA macros (preserving them moved into scope: [VBA](#vba)), pixel-identical rendering between Word,

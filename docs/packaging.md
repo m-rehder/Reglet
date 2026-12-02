@@ -10,13 +10,15 @@ writers as a dependency. Advanced users can reference individual packages.
 | `Reglet` | Facade and builder (recommended entry) |
 | `Reglet.Core` | Model, value types, writer contracts |
 | `Reglet.Fonts` | Caller-provided fonts: `FontFace`, `FontCollection` (depends on `Core`; `Pdf` depends on `Fonts`) |
-| `Reglet.Docx` | DOCX writer |
-| `Reglet.Odt` | ODT writer |
-| `Reglet.Pdf` | PDF writer |
-| `Reglet.Hyphenation` | Optional: TeX hyphenation patterns of 24 languages (depends on `Core` only; the facade does not pull it in) |
+| `Reglet.Docx` | DOCX reader and writer |
+| `Reglet.Odt` | ODT reader and writer |
+| `Reglet.Pdf` | PDF writer and reader, `PdfCanvas`, the page-faithful HTML preview |
+| `Reglet.Html` | HTML reader and writer (simple, editable HTML; depends on `Core`) |
+| `Reglet.Hyphenation` | Optional: TeX hyphenation patterns, 24 pattern sets for 22 languages (depends on `Core` only; the facade does not pull it in) |
 | `Reglet.Mcp` | The MCP server for AI agents as a .NET tool (`reglet-mcp`); an application under `apps/`, not a library: it depends on the MCP C# SDK and Microsoft.Extensions hosting, whose licences ship in the package (ADR-0045) |
 | `Reglet.Validation` | Optional: document validator for DOCX, XLSX, ODF and PDF with the embedded ECMA-376 schemas (depends on `Core` and `Pdf`; the facade does not pull it in; ADR-0044) |
 | `Reglet.Xlsx` | Optional: Excel workbook writer and reader for the workbook model in `Core` (depends on `Core` only; the facade does not pull it in; ADR-0043) |
+| `Reglet.Ods` | Optional: ODS workbook writer and reader for the same workbook model (depends on `Core` only; the facade does not pull it in; ADR-0047) |
 
 ```csharp
 var document = PortableDocument.Create()
@@ -61,7 +63,7 @@ with the packages; consumers verify with `sha256sum --check SHA256SUMS` (macOS:
 `build/check-beta.sh` packs the library into a local feed and builds/runs `smoke/Smoke.Package`,
 which references only the NuGet package `Reglet` (local `NuGet.config`). This proves
 package consumption without third-party sources; the two examples under `examples/` additionally
-serve as independent consumers. A version is released once all gates are green; the package
+build against the library as consumers. A version is released once all gates are green; the package
 version lives centrally in `Directory.Build.props`, and the package consumer
 `smoke/Smoke.Package` references the same version.
 
@@ -83,35 +85,22 @@ set (`REGLET_SIGN_CERT`). By hand, registry publication happens via
 [.github/workflows/release.yml](../.github/workflows/release.yml) invokes `build/release.sh` without them and
 publishes to nuget.org by trusted publishing (see [versioning.md](versioning.md)).
 
-## Remotes and publication (L10)
+## Publication
 
-The repository has exactly one remote per server:
-
-| Remote | Server |
-| --- | --- |
-| `github` | `https://github.com/m-rehder/Reglet.git` (public) |
-| `gitea` | a private Forgejo mirror that runs the CI and release workflows |
-
-`main` tracks `github/main`. A release tag `vX.Y.Z` is pushed to both servers:
+A release tag `vX.Y.Z` is pushed to GitHub (`https://github.com/m-rehder/Reglet`):
 
 ```bash
 build/set-version.sh X.Y.Z        # set the version
 build/release.sh X.Y.Z            # check, pack, sign, checksums
 git tag -a vX.Y.Z -m "Version X.Y.Z"
-git push github main vX.Y.Z
-git push gitea main vX.Y.Z
+git push origin main vX.Y.Z
 ```
 
-Pushing the tag triggers the release workflow, which uploads the packages to the Gitea package
-registry. A release is then created on both servers with the artifacts from
-`artifacts/packages/` (one `.nupkg` and one `.snupkg` per package, `SHA256SUMS`, `RELEASE-NOTES.md`):
-
-* GitHub: `gh release create vX.Y.Z artifacts/packages/* --notes-file <notes>`
-* Gitea: `POST /api/v1/repos/{owner}/{repo}/releases` and per artifact
-  `POST /api/v1/repos/{owner}/{repo}/releases/{id}/assets?name=<name>` (authentication via token;
-  `tea` is not installed).
-
-The mirror runs Forgejo (Gitea-compatible API, same endpoints as above).
+Pushing the tag triggers the release workflow
+([.github/workflows/release.yml](../.github/workflows/release.yml)): it publishes the packages to
+nuget.org by trusted publishing and creates the GitHub release with the artifacts from
+`artifacts/packages/` (one `.nupkg` and one `.snupkg` per package, `SHA256SUMS`, `RELEASE-NOTES.md`).
+Maintainers also push the tag to a private mirror; see [versioning.md](versioning.md).
 
 ## PDF/A validation (R01)
 

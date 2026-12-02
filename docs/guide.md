@@ -1,12 +1,12 @@
 # Reglet guide
 
-Writer options per format, document templates, Excel workbooks, file validation and the MCP server in detail. For a first overview see the
+Writer options per format, document templates, Excel and LibreOffice workbooks, positioned areas, file validation and the MCP server in detail. For a first overview see the
 [README](../README.md) and the [example gallery](examples.md).
 
 ## Format options
 
 `DocumentWriter.WriteAsync` accepts optional, format-specific options
-(`DocxWriteOptions`, `OdtWriteOptions`, `PdfWriteOptions`) based on `WriteOptions`:
+(`DocxWriteOptions`, `OdtWriteOptions`, `PdfWriteOptions`, `HtmlWriteOptions`) based on `WriteOptions`:
 
 - `UnsupportedContent` (`Warn`/`Fail`): unsupported features are collected as warnings or
   reported as errors — never silent data loss.
@@ -38,7 +38,7 @@ Further PDF options are optional:
 
 - `Hyphenation` (`HyphenationPatterns`): the words are broken at the positions that the
   patterns of the caller allow (Liang algorithm, TeX format). The optional package
-  `Reglet.Hyphenation` ships the TeX patterns of 24 languages (`HyphenationLanguages.Load("de")`);
+  `Reglet.Hyphenation` ships 24 TeX pattern sets for 22 languages (`HyphenationLanguages.Load("de")`);
   the other packages ship none. The soft hyphen (`U+00AD`) in the text is a break opportunity in every format.
 - `Signature` (`PdfSignatureOptions`): the document is signed with the private key of a
   certificate (RSA); the PDF carries a detached CMS SignedData (RFC 5652) in its signature
@@ -54,7 +54,7 @@ Further PDF options are optional:
 - `ViewerPreferences`, `PageLayout` and `PageMode`: window flags and opening mode of the viewer;
   `PageTemplate.PictureWatermark` (PNG/JPEG) draws a picture watermark behind every page.
 
-The DOCX and PDF writers can protect a document:
+The DOCX, ODT and PDF writers can protect a document:
 
 - `DocxWriteOptions.Encryption` (`DocxEncryptionOptions`) wraps the package in the ECMA-376 agile
   container; `DocxReadOptions.Password` or `DocumentReader.Read(stream, format, password)` opens
@@ -63,6 +63,9 @@ The DOCX and PDF writers can protect a document:
   of the package; `DocxSignatureReader.Read` verifies it and can check the certificate chain
   against caller-supplied trusted roots. `PdfSignatureReader.Read` does the same for PDF
   signatures and document timestamps (byte range, CMS signature, time-stamp token).
+- `OdtWriteOptions.Encryption` (`OdtEncryptionOptions`) encrypts an ODT package as LibreOffice does;
+  `OdtReadOptions.Password` opens it. `OdtWriteOptions.Signature` (`OdtSignatureOptions`) signs it, and
+  `OdtSignatureReader.Read` verifies it.
 
 ## Floating images and shapes
 
@@ -81,6 +84,25 @@ new ImageBlock(png, ImageMediaType.Png)
 };
 ```
 
+## Positioned areas
+
+`new PositionedArea(width, height, items)` (ADR-0048) is a block of fixed size in the flow whose `DrawingShape` items
+(text boxes, rectangles, lines) sit at their `OffsetX`/`OffsetY` from the area's top left corner, for forms with a
+fixed grid. The text of a text box has no inset and is clipped to its box; the PDF moves on by exactly the area's
+height, also in a table cell. DOCX and ODT write the area as a group, HTML as a `position:relative` box with
+`position:absolute` children, and the HTML reader reads that form back (lengths also in `mm`, `cm` and `in`).
+
+```csharp
+var area = new PositionedArea(Length.FromMillimeters(170), Length.FromMillimeters(45),
+[
+    new DrawingShape(ShapeKind.TextBox, Length.FromMillimeters(85), Length.FromMillimeters(40),
+        [new Paragraph(new TextRun("Sample Ltd")), new Paragraph(new TextRun("1 Example Street"))])
+    { OffsetX = Length.FromMillimeters(0), OffsetY = Length.FromMillimeters(5) },
+    new DrawingShape(ShapeKind.Rectangle, Length.FromMillimeters(60), Length.FromMillimeters(20))
+    { OffsetX = Length.FromMillimeters(110), OffsetY = Length.Zero, Outline = new Color(0, 0, 0) },
+]);
+```
+
 ## Drawing a PDF page by page
 
 `PdfCanvas` writes a PDF whose pages are drawn at fixed coordinates instead of laid out: data sheets,
@@ -89,7 +111,7 @@ forms, labels. Units are points, the origin is the top left of the page and y po
 ```csharp
 var canvas = new PdfCanvas(new PdfWriteOptions { FontCollection = fonts })
 {
-    Metadata = new DocumentMetadata { Title = "Production data sheet", Creator = "Planning tool 26.11" },
+    Metadata = new DocumentMetadata { Title = "Production data sheet", Creator = "Example app 1.0" },
 };
 var font = new PdfCanvasFont("Narrow Sans");
 var page = canvas.AddPage(PageSize.A3, PageOrientation.Landscape);
@@ -124,7 +146,7 @@ that looks like the saved file: the same page count, page breaks, line breaks, h
 numbers, landscape sections and floating objects. Every page is a `div` with the class `{prefix}page` and the page's
 size in points, holding an SVG with the drawing and real text: it can be selected, copied and found, in the order
 `PdfDocumentReader` extracts it. The fonts of `PdfWriteOptions.FontCollection` that the pages use are embedded as
-`@font-face`; every text run is stretched to the PDF's width, so it ends where it ends in the PDF. `PdfCanvas.WriteHtmlAsync`
+`@font-face`, reduced to the characters the pages write with them (whole when the font's licence forbids subsetting); every text run is stretched to the PDF's width, so it ends where it ends in the PDF. `PdfCanvas.WriteHtmlAsync`
 does the same for a canvas.
 
 ```csharp
@@ -220,9 +242,10 @@ var logo = new ImageBlock(svgBytes, ImageMediaType.Svg)
 };
 ```
 
-## Excel workbooks
+## Workbooks (XLSX and ODS)
 
-`Reglet.Xlsx` writes and reads Excel workbooks (ADR-0043). The model lives in Reglet.Core beside the document model,
+`Reglet.Xlsx` writes and reads Excel workbooks (ADR-0043); `Reglet.Ods` writes and reads the same workbook as ODS for
+LibreOffice Calc (ADR-0047). The model lives in Reglet.Core beside the document model,
 but unlike a document it is filled cell by cell:
 
 ```csharp
@@ -248,6 +271,10 @@ await new XlsxWorkbookWriter().WriteAsync(workbook, stream);
 - `cell.Evaluate()` calculates a cell for tests: references (also `Sheet2!B3`), `SUM` and `PRODUCT` over ranges,
   `+ - * / ^`, sign, `%` and parentheses; anything beyond throws a `FormulaException` with the reason.
 - An indent applies to left or right aligned cells; an indented General cell is written left aligned.
+- `new OdsWorkbookWriter().WriteAsync(workbook, stream)` writes the same workbook as ODS: formulas are translated to
+  OpenFormula and calculated by LibreOffice on load, number formats become ODF data styles; values, rich text, cell
+  styles, merged ranges, sizes, images and the page setup are kept. `new OdsWorkbookReader().Read(stream)` reads an
+  ODS workbook back, also LibreOffice's own files.
 
 ## Validating files
 

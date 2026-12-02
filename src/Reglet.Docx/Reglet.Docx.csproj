@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>DOCX (Office Open XML, ECMA-376) reader and writer for Reglet.</Description>
+    <Description>DOCX (Office Open XML, ECMA-376) reader and writer for Reglet: templates, encryption and signatures.</Description>
   </PropertyGroup>
 
   <ItemGroup>

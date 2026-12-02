@@ -3,6 +3,7 @@
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
     <Description>TrueType and OpenType fonts supplied by the caller for Reglet: validation, font information and font collections with bold and italic faces. Contains no font files.</Description>
+    <PackageTags>fonts;truetype;opentype;pdf;reglet</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
