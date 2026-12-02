@@ -98,6 +98,12 @@ public static class ExampleRunner
                     _ = new XlsxWorkbookReader().Read(workbook);
                 }
 
+                if (Path.GetExtension(path).ToLowerInvariant() == ".ods")
+                {
+                    using var workbook = File.OpenRead(path);
+                    _ = new OdsWorkbookReader().Read(workbook);
+                }
+
                 if (Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".odt" or ".pdf" or ".html")
                 {
                     // The protected examples share one password; an unprotected file ignores it.

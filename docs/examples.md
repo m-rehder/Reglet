@@ -1,6 +1,6 @@
 # Example gallery
 
-Forty-five small programs, from "Hello World" to a complete invoice, report and calculation workbook. Each one
+Forty-seven small programs, from "Hello World" to a complete invoice, report and calculation workbook. Each one
 builds a document or workbook with Reglet and writes it to the formats it is meant for (usually DOCX, ODT and PDF);
 every file is read back and checked by the document validator, so the gallery doubles as a test.
 
@@ -51,6 +51,7 @@ Source: [`examples/Gallery/Layout.cs`](../examples/Gallery/Layout.cs)
 | `columns` | A newspaper page: a headline across the page and the text in two columns. |
 | `footnotes` | Footnotes numbered automatically at the foot of each page. |
 | `table-of-contents` | A table of contents built from the headings, with page numbers and links. |
+| `positioned-area` | A form head on a fixed grid: the address in the envelope window and boxes placed by hand, with flowing text below. |
 
 ## Tables
 
@@ -111,12 +112,13 @@ Source: [`examples/Gallery/Pdf.cs`](../examples/Gallery/Pdf.cs)
 
 ## Workbooks
 
-Source: [`examples/Gallery/Workbooks.cs`](../examples/Gallery/Workbooks.cs) (package `Reglet.Xlsx`)
+Source: [`examples/Gallery/Workbooks.cs`](../examples/Gallery/Workbooks.cs) (packages `Reglet.Xlsx` and `Reglet.Ods`)
 
 | Example | What it shows |
 | --- | --- |
 | `calculation` | A quotation as an Excel workbook: formulas, number formats, borders, a logo and fit to one page wide. |
 | `read-a-workbook` | Reads a workbook back and lists every cell as Excel shows it. |
+| `open-document-spreadsheet` | The same quotation as an OpenDocument spreadsheet for LibreOffice Calc, and an Excel workbook converted to one. |
 
 ## Validation
 

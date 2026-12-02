@@ -28,6 +28,63 @@ public static class Layout
         {
             Document = TableOfContents,
         };
+        yield return new Example("layout", "positioned-area", "A form head on a fixed grid: the address in the envelope window and boxes placed by hand, with flowing text below.")
+        {
+            Document = FormHead,
+        };
+    }
+
+    private static PortableDocument FormHead()
+    {
+        var mm = Length.FromMillimeters;
+        var tight = ParagraphStyle.Default with { SpaceAfter = Length.Zero };
+
+        // A text box at its place in the area: left and top from the area's top left corner, then its size.
+        static DrawingShape Box(double left, double top, double width, double height, params Paragraph[] text)
+            => new(ShapeKind.TextBox, Length.FromMillimeters(width), Length.FromMillimeters(height), text)
+            {
+                OffsetX = Length.FromMillimeters(left),
+                OffsetY = Length.FromMillimeters(top),
+            };
+
+        Paragraph Line(string text, bool bold = false, double? size = null)
+            => new(new TextRun(text) { Bold = bold, FontSize = size is { } points ? Length.FromPoints(points) : null }) { Style = tight };
+
+        // The area takes exactly 55 mm of the page; nothing in it moves when a text is longer (it is clipped instead).
+        var head = new PositionedArea(mm(165), mm(55),
+        [
+            // The window of a DIN long envelope: return line and address, 85 mm wide.
+            Box(0, 0, 85, 4, Line("Harbour Design · Am Hafen 7 · 28217 Bremen", size: 7)),
+            Box(0, 6, 85, 28, Line("Northline Publishing Ltd"), Line("Attn. Ms Clara Holm"), Line("14 Mill Lane"), Line("Cambridge CB2 1RX")),
+
+            // Labels and values on a grid at the right, as a pre-printed form has them.
+            Box(105, 0, 28, 5, Line("Order number", size: 8)),
+            Box(133, 0, 32, 5, Line("O-2026-0417", bold: true)),
+            Box(105, 6, 28, 5, Line("Date", size: 8)),
+            Box(133, 6, 32, 5, Line("2 December 2026")),
+            Box(105, 12, 28, 5, Line("Customer", size: 8)),
+            Box(133, 12, 32, 5, Line("10482")),
+
+            // A frame for a stamp and a rule that closes the head.
+            new DrawingShape(ShapeKind.Rectangle, mm(60), mm(18)) { OffsetX = mm(105), OffsetY = mm(22), Outline = Assets.Petrol, OutlineWidth = Length.FromPoints(0.75) },
+            Box(107, 23, 56, 5, Line("Received", size: 8)),
+            new DrawingShape(ShapeKind.Line, mm(165), Length.Zero) { OffsetX = Length.Zero, OffsetY = mm(50), Outline = Assets.Petrol },
+        ])
+        {
+            AltText = "Form head with the address and the order data",
+        };
+
+        return new PortableDocument(new DocumentMetadata { Title = "Positioned area" },
+        [
+            new Section(
+            [
+                head,
+                new Heading(HeadingLevel.Level1, new TextRun("Order confirmation")),
+                new Paragraph(new TextRun("The head above is one block of fixed height whose boxes are placed by hand. The text below it flows as usual, "
+                    + "so a form can mix a fixed grid with tables and paragraphs that grow with the data.")),
+                new Paragraph(new TextRun(Words.Paragraph(3, 90))),
+            ]),
+        ]);
     }
 
     private static PortableDocument PageSetup()

@@ -4,7 +4,10 @@ using Reglet;
 
 namespace Gallery;
 
-/// <summary>Excel workbooks (package Reglet.Xlsx): a calculation with formulas and print setup, and reading one back.</summary>
+/// <summary>
+/// Workbooks (packages Reglet.Xlsx and Reglet.Ods): a calculation with formulas and print setup, reading one back, and
+/// the same workbook as an OpenDocument spreadsheet.
+/// </summary>
 public static class Workbooks
 {
     /// <summary>The examples of this category.</summary>
@@ -18,6 +21,29 @@ public static class Workbooks
         {
             Run = ReadAsync,
         };
+        yield return new Example("workbooks", "open-document-spreadsheet", "The same quotation as an OpenDocument spreadsheet for LibreOffice Calc, and an Excel workbook converted to one.")
+        {
+            Run = OpenDocumentAsync,
+        };
+    }
+
+    private static async Task<IReadOnlyList<string>> OpenDocumentAsync(string output)
+    {
+        // One workbook model for both formats; the ODS writer translates the formulas to OpenFormula.
+        var path = Path.Combine(output, "workbooks-open-document-spreadsheet.ods");
+        await using (var file = File.Create(path))
+        {
+            await new OdsWorkbookWriter().WriteAsync(Calculation(), file);
+        }
+
+        // An existing Excel file becomes an OpenDocument spreadsheet by reading it and writing it again.
+        using var excel = new MemoryStream();
+        await new XlsxWorkbookWriter().WriteAsync(Calculation(), excel);
+        excel.Position = 0;
+        var converted = Path.Combine(output, "workbooks-open-document-spreadsheet-converted.ods");
+        await using var target = File.Create(converted);
+        await new OdsWorkbookWriter().WriteAsync(new XlsxWorkbookReader().Read(excel), target);
+        return [path, converted];
     }
 
     private static Workbook Calculation()
