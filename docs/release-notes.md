@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.11.0
 
 ### Positioned areas
 
