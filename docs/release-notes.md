@@ -1,5 +1,14 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### MCP server
+
+- `Reglet.Mcp` is of the package type `McpServer` (beside `DotnetTool`) and carries `.mcp/server.json`, so nuget.org
+  lists it among MCP servers and offers a ready client configuration (`dnx Reglet.Mcp`). The file is the description
+  for the MCP registry too (`io.github.m-rehder/reglet`); `build/set-version.sh` keeps its version and
+  `build/check-package.sh` checks it.
+
 ## 1.11.0
 
 ### Positioned areas

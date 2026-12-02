@@ -844,6 +844,7 @@ placed by their offsets; written on the diagram path.
 
 - [x] Tools: `create_document` (Markdown subset → DOCX/ODT/PDF/HTML), `convert_document`, `read_document` (Markdown-like text), `fill_template`, `validate_file`, `create_workbook` and `read_workbook` (`.xlsx` or `.ods`), `merge_pdfs`, `extract_pdf_pages`
 - [x] Files only inside `--root` directories (no `..` or link escape), overwrite only on request, input errors as tool errors, logging on stderr
+- [x] Listed among nuget.org's MCP servers: package types `DotnetTool` and `McpServer`, `.mcp/server.json` (also the MCP registry description, `io.github.m-rehder/reglet`; not yet published to the registry)
 - [ ] Not offered: HTTP transport, resources, prompts, roots negotiated with the client
 
 ## Out of scope

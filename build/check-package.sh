@@ -38,6 +38,26 @@ for pkg in "$out"/*.nupkg; do
     echo "ERROR: font file in $name"
     status=1
   fi
+
+  # 4. The MCP server is listed among nuget.org's MCP servers: package type McpServer and .mcp/server.json naming the
+  #    package's own version (nuget.org builds the client configuration from it).
+  case "$name" in
+    Reglet.Mcp.*)
+      version="${name#Reglet.Mcp.}"
+      version="${version%.nupkg}"
+      if ! unzip -p "$pkg" '*.nuspec' | grep -q '<packageType name="McpServer"'; then
+        echo "ERROR: $name is not of the package type McpServer"
+        status=1
+      fi
+      if ! server="$(unzip -p "$pkg" .mcp/server.json 2>/dev/null)"; then
+        echo "ERROR: $name has no .mcp/server.json"
+        status=1
+      elif [ "$(printf '%s' "$server" | grep -oE '"version": "[^"]+"' | sort -u)" != "\"version\": \"$version\"" ]; then
+        echo "ERROR: .mcp/server.json in $name does not name the version $version"
+        status=1
+      fi
+      ;;
+  esac
 done
 
 if [ "$status" -eq 0 ]; then

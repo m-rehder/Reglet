@@ -1,5 +1,7 @@
 # Reglet MCP server
 
+<!-- mcp-name: io.github.m-rehder/reglet -->
+
 `reglet-mcp` lets AI agents (Claude, Copilot, Cursor and any other MCP client) create, convert, read, fill and validate
 office documents: DOCX, ODT, PDF, HTML, and Excel or LibreOffice workbooks. It runs locally over stdio and needs neither Office nor
 LibreOffice; it is built on [Reglet](https://github.com/m-rehder/Reglet).
@@ -10,7 +12,12 @@ LibreOffice; it is built on [Reglet](https://github.com/m-rehder/Reglet).
 dotnet tool install -g Reglet.Mcp
 ```
 
-It needs the .NET 10 runtime.
+It needs the .NET 10 runtime. With the .NET 10 SDK it also runs without installing, as nuget.org shows on the
+package's "MCP Server" tab:
+
+```
+dnx Reglet.Mcp --yes
+```
 
 ## Configure
 

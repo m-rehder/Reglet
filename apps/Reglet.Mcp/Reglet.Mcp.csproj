@@ -4,6 +4,9 @@
     <OutputType>Exe</OutputType>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>reglet-mcp</ToolCommandName>
+    <!-- McpServer next to DotnetTool: nuget.org lists the package among MCP servers and builds the client configuration
+         from .mcp/server.json (its version is kept by build/set-version.sh and checked by build/check-package.sh). -->
+    <PackageType>DotnetTool;McpServer</PackageType>
     <PackageId>Reglet.Mcp</PackageId>
     <Description>MCP server for Reglet: lets AI agents create, convert, read, fill and validate DOCX, ODT, PDF, HTML, XLSX and ODS files and merge or split PDFs, with no Office or LibreOffice installed.</Description>
     <PackageTags>mcp;model-context-protocol;ai;agents;docx;xlsx;ods;odt;pdf;validation</PackageTags>
@@ -22,6 +25,7 @@
   <ItemGroup>
     <!-- The licences of the assemblies the tool package carries (ADR-0045). -->
     <None Include="THIRD-PARTY-NOTICES.md;MICROSOFT-THIRD-PARTY-NOTICES.TXT;MCP-README.md" Pack="true" PackagePath="" Visible="false" />
+    <None Include=".mcp/server.json" Pack="true" PackagePath=".mcp/" Visible="false" />
     <None Include="$(MSBuildThisFileDirectory)..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="REGLET-THIRD-PARTY-NOTICES.md" Visible="false" />
   </ItemGroup>
 

@@ -23,5 +23,7 @@ cd "$root"
 
 perl -pi -e "s{(<Version>)[^<]+(</Version>)}{\${1}$version\${2}}" Directory.Build.props
 perl -pi -e "s{(<PackageReference Include=\"Reglet\" Version=\")[^\"]+(\")}{\${1}$version\${2}}" smoke/Smoke.Package/Smoke.Package.csproj
+# The MCP server's description for nuget.org and the MCP registry names the version twice.
+perl -pi -e "s{(\"version\": \")[^\"]+(\")}{\${1}$version\${2}}g" apps/Reglet.Mcp/.mcp/server.json
 
-echo "Version set to $version (Directory.Build.props, Smoke.Package)."
+echo "Version set to $version (Directory.Build.props, Smoke.Package, Reglet.Mcp server.json)."
