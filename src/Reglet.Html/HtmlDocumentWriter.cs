@@ -60,7 +60,7 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
         }
 
         _out.Append(">\n<head>\n<meta charset=\"utf-8\">\n<title>").Append(Escape(document.Metadata.Title ?? string.Empty)).Append("</title>\n");
-        _out.Append("<style>body{font-family:serif;line-height:1.4;max-width:50em;margin:2em auto}table{border-collapse:collapse}td,th{padding:.2em .5em;vertical-align:top}table.b td,table.b th{border:1px solid #000}</style>\n</head>\n<body>\n");
+        _out.Append("<style>body{font-family:serif;line-height:1.4;max-width:50em;margin:2em auto}table{border-collapse:collapse}td,th{padding:.2em .5em;vertical-align:top}table.b td,table.b th{border:1px solid #000}.area p,.area h1,.area h2,.area h3,.area h4,.area h5,.area h6{margin:0}</style>\n</head>\n<body>\n");
         foreach (var section in document.Sections)
         {
             Blocks(section.Blocks);
@@ -117,6 +117,9 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
                     break;
                 case ImageBlock image:
                     WriteImage(image);
+                    break;
+                case PositionedArea area:
+                    WriteArea(area);
                     break;
                 case PageBreak:
                     _out.Append("<div style=\"page-break-after:always\"></div>\n");
@@ -339,6 +342,64 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
 
         _out.Append("</table>\n");
     }
+
+    /// <summary>
+    /// A positioned area (ADR-0048): a box of its size whose items are placed absolutely, text boxes with their text,
+    /// rectangles and ellipses with outline and fill, straight horizontal and vertical lines as borders.
+    /// </summary>
+    private void WriteArea(PositionedArea area)
+    {
+        _out.Append("<div class=\"area\" style=\"position:relative;width:").Append(Pt(area.Width)).Append(";height:").Append(Pt(area.Height)).Append("\">\n");
+        foreach (var item in area.Items)
+        {
+            var css = new StringBuilder("position:absolute;box-sizing:border-box;overflow:hidden;left:")
+                .Append(Pt(item.OffsetX ?? Length.Zero)).Append(";top:").Append(Pt(item.OffsetY ?? Length.Zero))
+                .Append(";width:").Append(Pt(item.Width)).Append(";height:").Append(Pt(item.Height));
+            var border = item.Outline is { } outline
+                ? $"{Pt(item.OutlineWidth)} {(item.Dash == ShapeDash.Solid ? "solid" : item.Dash == ShapeDash.Dash ? "dashed" : "dotted")} {Css(outline)}"
+                : null;
+            switch (item.Kind)
+            {
+                case ShapeKind.Line when item.Height.Points == 0 || item.Width.Points == 0:
+                    css.Append(item.Height.Points == 0 ? ";border-top:" : ";border-left:").Append(border ?? "1pt solid #000");
+                    break;
+                case ShapeKind.Line or ShapeKind.Freeform:
+                    Report("A slanted line or a freeform shape in a positioned area");
+                    continue;
+                default:
+                    if (border is not null)
+                    {
+                        css.Append(";border:").Append(border);
+                    }
+
+                    if (item.Fill is { } fill)
+                    {
+                        css.Append(";background:").Append(Css(fill));
+                    }
+
+                    if (item.Kind is ShapeKind.Ellipse or ShapeKind.RoundRectangle)
+                    {
+                        css.Append(item.Kind == ShapeKind.Ellipse ? ";border-radius:50%" : ";border-radius:").Append(item.Kind == ShapeKind.Ellipse
+                            ? string.Empty : Pt(Length.FromPoints(Math.Min(item.Width.Points, item.Height.Points) / 6)));
+                    }
+
+                    break;
+            }
+
+            _out.Append("<div style=\"").Append(css).Append("\">");
+            if (item.Content is { } content)
+            {
+                _out.Append('\n');
+                Blocks(content);
+            }
+
+            _out.Append("</div>\n");
+        }
+
+        _out.Append("</div>\n");
+    }
+
+    private static string Pt(Length length) => length.Points.ToString("0.##", CultureInfo.InvariantCulture) + "pt";
 
     private void WriteImage(ImageBlock image, bool inLine = false)
     {

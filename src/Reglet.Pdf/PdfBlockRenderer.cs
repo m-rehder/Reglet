@@ -316,8 +316,8 @@ internal sealed class PdfBlockRenderer
             case Chart chart:
                 RenderChart(chart, indent);
                 break;
-            case Diagram diagram:
-                RenderDiagram(diagram, indent);
+            case IShapeGroup group:
+                RenderShapeGroup(group, indent);
                 break;
             case Equation equation:
                 RenderEquation(equation, indent);
@@ -349,28 +349,30 @@ internal sealed class PdfBlockRenderer
     }
 
     /// <summary>
-    /// A diagram (ADR-0030) in the text flow: its shapes at their positions in a reserved area, scaled down
-    /// to fit the page, text included.
+    /// A diagram (ADR-0030) or a positioned area (ADR-0048) in the text flow: its shapes at their positions in a
+    /// reserved area, scaled down to fit the page, text included. A diagram is a figure followed by a small space; an
+    /// area takes exactly its height.
     /// </summary>
-    private void RenderDiagram(Diagram diagram, double indent)
+    private void RenderShapeGroup(IShapeGroup group, double indent)
     {
-        var spacing = Math.Min(6, _page.ContentHeight / 10);
-        var scale = Math.Min(1, Math.Min(Math.Max(1, _page.ContentWidth - indent) / diagram.Width.Points,
-            Math.Max(1, _page.ContentHeight - spacing) / diagram.Height.Points));
-        var height = diagram.Height.Points * scale;
+        var spacing = group.IsFigure ? Math.Min(6, _page.ContentHeight / 10) : 0;
+        var scale = Math.Min(1, Math.Min(Math.Max(1, _page.ContentWidth - indent) / group.Width.Points,
+            Math.Max(1, _page.ContentHeight - spacing) / group.Height.Points));
+        var height = group.Height.Points * scale;
         _page.EnsureSpace(height + spacing);
         var left = _page.ContentLeft + indent;
         var top = _page.CursorY;
-        _page.BeginStructure("Figure", diagram.AltText);
-        DrawDiagramShapes(diagram, scale, left, top);
+        _page.BeginStructure(group.IsFigure ? "Figure" : "Div", group.AltText);
+        DrawShapeGroup(group, scale, left, top);
         _page.EndStructure();
         _page.Advance(height + spacing);
     }
 
-    /// <summary>The shapes of a diagram at their positions below the top-left corner, scaled (text included).</summary>
-    private void DrawDiagramShapes(Diagram diagram, double scale, double left, double top)
+    /// <summary>The shapes of a diagram or area at their positions below the top-left corner, scaled (text included).</summary>
+    private void DrawShapeGroup(IShapeGroup group, double scale, double left, double top)
     {
-        foreach (var placed in DiagramLayout.Scale(diagram.Shapes, scale))
+        var inset = group.IsFigure ? 4 * scale : 0;
+        foreach (var placed in DiagramLayout.Scale(group.Shapes, scale))
         {
             var width = placed.Shape.Width.Points;
             var shapeHeight = placed.Shape.Height.Points;
@@ -379,7 +381,7 @@ internal sealed class PdfBlockRenderer
             _page.DrawShape(placed.Shape, width, shapeHeight, x, y);
             if (placed.Shape.Content is { } content)
             {
-                DrawTextBoxContent(content, width, shapeHeight, x, y, 4 * scale);
+                DrawTextBoxContent(content, width, shapeHeight, x, y, inset);
             }
         }
     }
@@ -2255,16 +2257,16 @@ internal sealed class PdfBlockRenderer
                     break;
                 }
 
-                case Diagram diagram:
+                case IShapeGroup group:
                 {
                     FlushText();
-                    var diagramScale = Math.Min(1, Math.Min(available / diagram.Width.Points, maxBoxHeight / diagram.Height.Points));
-                    var diagramWidth = diagram.Width.Points * diagramScale;
-                    var diagramHeight = diagram.Height.Points * diagramScale;
-                    lines.Add(new CellLine(null, diagramWidth, diagramHeight, (x, top) => DrawDiagramShapes(diagram, diagramScale, x, top))
+                    var groupScale = Math.Min(1, Math.Min(available / group.Width.Points, maxBoxHeight / group.Height.Points));
+                    var groupWidth = group.Width.Points * groupScale;
+                    var groupHeight = group.Height.Points * groupScale;
+                    lines.Add(new CellLine(null, groupWidth, groupHeight, (x, top) => DrawShapeGroup(group, groupScale, x, top))
                     {
-                        Figure = true,
-                        AltText = diagram.AltText,
+                        Figure = group.IsFigure,
+                        AltText = group.AltText,
                     });
                     break;
                 }

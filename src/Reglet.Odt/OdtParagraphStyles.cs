@@ -285,7 +285,7 @@ internal sealed class OdtParagraphStyles
                     }
 
                     break;
-                case Diagram diagram:
+                case IShapeGroup diagram:
                     using (spacing.EnterCompact())
                     {
                         foreach (var key in Enumerate(OdtDiagrams.Shapes(diagram).SelectMany(placed => placed.Shape.Content ?? []).ToList(), spacing, breaks, styles, sourceStyles))

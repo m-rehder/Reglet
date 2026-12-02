@@ -512,6 +512,12 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
     {
         var name = element.Name!;
         var inner = HtmlStyles.Apply(format, element, BaseSize);
+        if (IsArea(element))
+        {
+            ReadArea(element, inner, output, depth, listDepth);
+            return;
+        }
+
         var style = HtmlStyles.ParagraphOf(element, outerStyle);
         switch (name)
         {
@@ -581,6 +587,124 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 Container(element, inner, style, output, depth, listDepth);
                 break;
         }
+    }
+
+    /// <summary>A box with a height and position:relative whose element children are placed absolutely (ADR-0048).</summary>
+    private static bool IsArea(HtmlNode element)
+    {
+        var style = HtmlStyles.Declarations(element.Attribute("style"));
+        return style.GetValueOrDefault("position")?.Trim() == "relative" && style.ContainsKey("height")
+            && element.Children.Any(child => !child.IsText && Absolute(child));
+    }
+
+    private static bool Absolute(HtmlNode element) => HtmlStyles.Declarations(element.Attribute("style")).GetValueOrDefault("position")?.Trim() == "absolute";
+
+    /// <summary>
+    /// A positioned area (ADR-0048): each absolutely placed child becomes a text box at its left/top with its width and
+    /// height (its text, border and background), a box without text a rectangle, a box of no height or width a line.
+    /// The area is as wide as its width, else as its items reach.
+    /// </summary>
+    private void ReadArea(HtmlNode element, HtmlFormat format, List<Block> output, int depth, int listDepth)
+    {
+        var style = HtmlStyles.Declarations(element.Attribute("style"));
+        var height = HtmlStyles.ParseLength(style["height"], BaseSize) ?? 0;
+        var items = new List<DrawingShape>();
+        foreach (var child in element.Children)
+        {
+            if (child.IsText)
+            {
+                if (!string.IsNullOrWhiteSpace(child.Text))
+                {
+                    Warn("HTML: text in a positioned area outside its placed boxes is not read.");
+                }
+
+                continue;
+            }
+
+            if (!Absolute(child))
+            {
+                Warn("HTML: an element in a positioned area that is not placed absolutely is not read.");
+                continue;
+            }
+
+            if (Item(child, format, depth, listDepth, height) is { } item)
+            {
+                items.Add(item);
+            }
+        }
+
+        var width = HtmlStyles.ParseLength(style.GetValueOrDefault("width"), 0) is { } given && !style["width"].Trim().EndsWith('%') ? given
+            : items.Select(item => (item.OffsetX?.Points ?? 0) + item.Width.Points).DefaultIfEmpty(1).Max();
+        if (height <= 0 || width <= 0 || items.Count > PositionedArea.MaxItems)
+        {
+            Warn("HTML: a positioned area without a height or with too many items is not read.");
+            return;
+        }
+
+        Count();
+        output.Add(new PositionedArea(Length.FromPoints(width), Length.FromPoints(height), items));
+    }
+
+    private DrawingShape? Item(HtmlNode child, HtmlFormat format, int depth, int listDepth, double areaHeight)
+    {
+        var style = HtmlStyles.Declarations(child.Attribute("style"));
+        double? Size(string name) => HtmlStyles.ParseLength(style.GetValueOrDefault(name), BaseSize) is { } value && double.IsFinite(value) ? Math.Max(0, value) : null;
+        var left = Size("left") ?? 0;
+        var top = Size("top") ?? 0;
+        var width = Size("width") ?? 0;
+        var height = Size("height") ?? Math.Max(0, areaHeight - top);
+        var (outline, outlineWidth) = Border(style.GetValueOrDefault("border") ?? style.GetValueOrDefault("border-top") ?? style.GetValueOrDefault("border-left"));
+        var fill = HtmlStyles.ParseColor(style.GetValueOrDefault("background-color") ?? style.GetValueOrDefault("background"));
+        var blocks = new List<Block>();
+        Container(child, HtmlStyles.Apply(format, child, BaseSize), HtmlStyles.ParagraphOf(child, null), blocks, depth, listDepth);
+        if (blocks.Any(block => block is not (Paragraph or Heading)))
+        {
+            Warn("HTML: a positioned box holds paragraphs and headings only; lists, tables and images in it are not read.");
+            blocks.RemoveAll(block => block is not (Paragraph or Heading));
+        }
+
+        var kind = blocks.Count > 0 ? ShapeKind.TextBox
+            : width == 0 || height == 0 ? ShapeKind.Line
+            : ShapeKind.Rectangle;
+        if (kind == ShapeKind.Line && (outline is null || (width == 0 && height == 0)) || kind == ShapeKind.TextBox && (width == 0 || height == 0)
+            || kind == ShapeKind.Rectangle && outline is null && fill is null)
+        {
+            return null;
+        }
+
+        return new DrawingShape(kind, Length.FromPoints(width), Length.FromPoints(height), kind == ShapeKind.TextBox ? blocks : null)
+        {
+            OffsetX = Length.FromPoints(left),
+            OffsetY = Length.FromPoints(top),
+            Outline = outline,
+            Fill = fill,
+            OutlineWidth = Length.FromPoints(outlineWidth is > 0 and var thickness ? thickness : 1),
+        };
+    }
+
+    /// <summary>A CSS border shorthand ("0.5pt solid #000"): its colour (black when none is given) and width.</summary>
+    private static (Color? Color, double? Width) Border(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Contains("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, null);
+        }
+
+        double? width = null;
+        Color? color = null;
+        foreach (var part in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (char.IsDigit(part[0]) || part[0] == '.')
+            {
+                width = HtmlStyles.ParseLength(part, BaseSize);
+            }
+            else
+            {
+                color ??= HtmlStyles.ParseColor(part);
+            }
+        }
+
+        return (color ?? new Color(0, 0, 0), width);
     }
 
     private void Container(HtmlNode element, HtmlFormat format, ParagraphStyle? style, List<Block> output, int depth, int listDepth)

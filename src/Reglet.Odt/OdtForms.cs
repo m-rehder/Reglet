@@ -55,7 +55,7 @@ internal static class OdtForms
                 case DrawingShape { Content: { } content }:
                     Collect(content, ids);
                     break;
-                case Diagram diagram:
+                case IShapeGroup diagram:
                     Collect(OdtDiagrams.Shapes(diagram).SelectMany(placed => placed.Shape.Content ?? []).ToList(), ids);
                     break;
             }

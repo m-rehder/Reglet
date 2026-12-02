@@ -1496,11 +1496,11 @@ internal static class DocxPackageBuilder
             case Equation:
                 context.Handler.Report("DOCX: an equation in a header or footer is not written.");
                 break;
-            case Diagram diagram when context.BandName is null:
-                WriteDiagram(writer, diagram, availableWidth, context);
+            case IShapeGroup group when context.BandName is null:
+                WriteShapeGroup(writer, group, availableWidth, context);
                 break;
-            case Diagram:
-                context.Handler.Report("DOCX: a diagram in a header or footer is not written.");
+            case IShapeGroup group:
+                context.Handler.Report($"DOCX: a {(group.IsFigure ? "diagram" : "positioned area")} in a header or footer is not written.");
                 break;
             case Chart chart when context.BandName is null && context.ChartRelationships.TryGetValue(chart, out var chartRelationship):
                 DocxCharts.WriteInline(writer, chart, chartRelationship, context.NextDrawingId(), context.XmlBehavior, availableWidth);
@@ -1682,14 +1682,30 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
     }
 
-    /// <summary>A diagram (ADR-0030): an inline group of the shapes it expands to, scaled down to the available width.</summary>
-    private static void WriteDiagram(XmlWriter writer, Diagram diagram, long availableWidth, DocxWriteContext context)
+    /// <summary>
+    /// A diagram (ADR-0030) or a positioned area (ADR-0048): an inline group of its shapes in a paragraph of its own,
+    /// scaled down to the available width. An area's text boxes have no inset and its paragraph no spacing, so it
+    /// takes its own height as in the PDF.
+    /// </summary>
+    private static void WriteShapeGroup(XmlWriter writer, IShapeGroup diagram, long availableWidth, DocxWriteContext context)
     {
         var drawingId = context.NextDrawingId();
         var scale = Math.Min(1.0, Math.Max(1, availableWidth) / (double)Twips(diagram.Width));
         var extentX = (long)Math.Round(Emu(diagram.Width) * scale, MidpointRounding.AwayFromZero);
         var extentY = (long)Math.Round(Emu(diagram.Height) * scale, MidpointRounding.AwayFromZero);
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
+        if (!diagram.IsFigure)
+        {
+            writer.WriteStartElement("w", "pPr", DocxConstants.WordprocessingML);
+            writer.WriteStartElement("w", "spacing", DocxConstants.WordprocessingML);
+            writer.WriteAttributeString("w", "before", DocxConstants.WordprocessingML, "0");
+            writer.WriteAttributeString("w", "after", DocxConstants.WordprocessingML, "0");
+            writer.WriteAttributeString("w", "line", DocxConstants.WordprocessingML, "240");
+            writer.WriteAttributeString("w", "lineRule", DocxConstants.WordprocessingML, "auto");
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+
         writer.WriteStartElement("w", "r", DocxConstants.WordprocessingML);
         writer.WriteStartElement("w", "drawing", DocxConstants.WordprocessingML);
         writer.WriteStartElement("wp", "inline", DocxConstants.DrawingWordprocessingNamespace);
@@ -1701,7 +1717,7 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
         writer.WriteStartElement("wp", "docPr", DocxConstants.DrawingWordprocessingNamespace);
         writer.WriteAttributeString("id", drawingId.ToString(CultureInfo.InvariantCulture));
-        writer.WriteAttributeString("name", $"Diagram {drawingId}");
+        writer.WriteAttributeString("name", $"{(diagram.IsFigure ? "Diagram" : "Area")} {drawingId}");
         if (!string.IsNullOrEmpty(diagram.AltText))
         {
             writer.WriteAttributeString("descr", XmlText.Clean(diagram.AltText, context.XmlBehavior));
@@ -1725,7 +1741,7 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
         foreach (var placed in DiagramLayout.Scale(diagram.Shapes, scale))
         {
-            WriteShapeBody(writer, placed.Shape, Emu(placed.X), Emu(placed.Y), context, scale);
+            WriteShapeBody(writer, placed.Shape, Emu(placed.X), Emu(placed.Y), context, diagram.IsFigure ? scale : 0);
         }
 
         writer.WriteEndElement();

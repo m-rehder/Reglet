@@ -31,7 +31,7 @@ internal static class ClosingParagraph
             // Written as field paragraphs, the last one closing the field.
             TableOfContents or TableOfFigures or AlphabeticalIndex => true,
             // Written as a paragraph in the body only; in a band they are left out.
-            Diagram or Equation or Chart or EmbeddedObject or PageBreak or ColumnBreak => !inBand,
+            Diagram or PositionedArea or Equation or Chart or EmbeddedObject or PageBreak or ColumnBreak => !inBand,
             // An entry without a paragraph gets an empty numbered paragraph at the end.
             ListBlock { Items.Count: > 0 } list => !list.Items[^1].Blocks.Any(block => block is Paragraph)
                 || EndsWithParagraph(list.Items[^1].Blocks, inBand),

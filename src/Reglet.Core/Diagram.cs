@@ -190,7 +190,7 @@ public sealed class FlowConnector
 /// drawn as a group of shapes; the connectors are paths with arrowheads, not glued to the nodes. The caller places
 /// the nodes; there is no automatic layout and the elbow route does not avoid other nodes.
 /// </summary>
-public sealed class Diagram : Block
+public sealed class Diagram : Block, IShapeGroup
 {
     /// <summary>The most nodes in one diagram.</summary>
     public const int MaxNodes = 1000;
@@ -263,8 +263,37 @@ public sealed class Diagram : Block
     /// <summary>The shapes the diagram is drawn as, with their positions in the area, in drawing order.</summary>
     internal IReadOnlyList<PlacedShape> Shapes => _shapes ??= DiagramLayout.Build(this);
 
+    IReadOnlyList<PlacedShape> IShapeGroup.Shapes => Shapes;
+
+    bool IShapeGroup.IsFigure => true;
+
     internal static string Num(double value) => value.ToString("R", CultureInfo.InvariantCulture);
 }
 
 /// <summary>A shape of an expanded diagram and the position of its top left corner in the diagram.</summary>
 internal readonly record struct PlacedShape(DrawingShape Shape, Length X, Length Y);
+
+/// <summary>
+/// A block drawn as shapes at fixed places in a box of its own size: a <see cref="Diagram"/> or a
+/// <see cref="PositionedArea"/>. The writers place both alike.
+/// </summary>
+internal interface IShapeGroup
+{
+    /// <summary>The width of the box.</summary>
+    Length Width { get; }
+
+    /// <summary>The height of the box.</summary>
+    Length Height { get; }
+
+    /// <summary>The shapes with the positions of their top left corners in the box, in drawing order.</summary>
+    IReadOnlyList<PlacedShape> Shapes { get; }
+
+    /// <summary>Alternative text for accessibility.</summary>
+    string? AltText { get; }
+
+    /// <summary>
+    /// A figure (a diagram): tagged as a figure, its text boxes inset by 4 pt, followed by a small space. Otherwise a
+    /// part of the text (a positioned area): its text sits exactly where it is placed and the box takes its own height.
+    /// </summary>
+    bool IsFigure { get; }
+}

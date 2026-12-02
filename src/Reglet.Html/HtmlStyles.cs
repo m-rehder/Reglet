@@ -102,6 +102,18 @@ internal static class HtmlStyles
         {
             (factor, number) = (reference / 100, text[..^1]);
         }
+        else if (text.EndsWith("mm", StringComparison.Ordinal))
+        {
+            (factor, number) = (72 / 25.4, text[..^2]);
+        }
+        else if (text.EndsWith("cm", StringComparison.Ordinal))
+        {
+            (factor, number) = (72 / 2.54, text[..^2]);
+        }
+        else if (text.EndsWith("in", StringComparison.Ordinal))
+        {
+            (factor, number) = (72, text[..^2]);
+        }
         else
         {
             (factor, number) = (0.75, text);

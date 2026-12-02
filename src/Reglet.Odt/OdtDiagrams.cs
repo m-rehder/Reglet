@@ -7,16 +7,16 @@ namespace Reglet;
 /// </summary>
 internal static class OdtDiagrams
 {
-    private static readonly AsyncLocal<Dictionary<Diagram, IReadOnlyList<PlacedShape>>?> Current = new();
+    private static readonly AsyncLocal<Dictionary<IShapeGroup, IReadOnlyList<PlacedShape>>?> Current = new();
 
     /// <summary>The shapes to write for a diagram: shrunk to its place while a write is running, else its own.</summary>
-    internal static IReadOnlyList<PlacedShape> Shapes(Diagram diagram)
+    internal static IReadOnlyList<PlacedShape> Shapes(IShapeGroup diagram)
         => Current.Value is { } map && map.TryGetValue(diagram, out var shapes) ? shapes : diagram.Shapes;
 
     /// <summary>Works out the place of every diagram of the document for the time of one write.</summary>
     internal static IDisposable Use(PortableDocument document)
     {
-        var map = new Dictionary<Diagram, IReadOnlyList<PlacedShape>>(ReferenceEqualityComparer.Instance);
+        var map = new Dictionary<IShapeGroup, IReadOnlyList<PlacedShape>>(ReferenceEqualityComparer.Instance);
         foreach (var section in document.Sections)
         {
             var landscape = section.Orientation == PageOrientation.Landscape;
@@ -29,7 +29,7 @@ internal static class OdtDiagrams
         return new Scope(previous);
     }
 
-    private static void Collect(IReadOnlyList<Block> blocks, double available, Dictionary<Diagram, IReadOnlyList<PlacedShape>> map, int depth)
+    private static void Collect(IReadOnlyList<Block> blocks, double available, Dictionary<IShapeGroup, IReadOnlyList<PlacedShape>> map, int depth)
     {
         if (depth > 32)
         {
@@ -40,7 +40,7 @@ internal static class OdtDiagrams
         {
             switch (block)
             {
-                case Diagram diagram when !map.ContainsKey(diagram):
+                case IShapeGroup diagram when !map.ContainsKey(diagram):
                     map[diagram] = DiagramLayout.Scale(diagram.Shapes, Math.Min(1, Math.Max(1, available) / diagram.Width.Points));
                     break;
                 case ListBlock list:
@@ -75,7 +75,7 @@ internal static class OdtDiagrams
         }
     }
 
-    private sealed class Scope(Dictionary<Diagram, IReadOnlyList<PlacedShape>>? previous) : IDisposable
+    private sealed class Scope(Dictionary<IShapeGroup, IReadOnlyList<PlacedShape>>? previous) : IDisposable
     {
         public void Dispose() => Current.Value = previous;
     }

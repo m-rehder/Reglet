@@ -39,11 +39,12 @@ internal static class OdtShapes
                 case DrawingShape shape:
                     yield return (shape, false);
                     break;
-                case Diagram diagram:
+                case IShapeGroup diagram:
                     foreach (var placed in OdtDiagrams.Shapes(diagram))
                     {
-                        // The text of a diagram node is centred vertically (LibreOffice ignores the space above it).
-                        yield return (placed.Shape, placed.Shape.Kind == ShapeKind.TextBox);
+                        // The text of a diagram node is centred vertically (LibreOffice ignores the space above it); the
+                        // text of a positioned area starts at the top of its box.
+                        yield return (placed.Shape, diagram.IsFigure && placed.Shape.Kind == ShapeKind.TextBox);
                     }
 
                     break;

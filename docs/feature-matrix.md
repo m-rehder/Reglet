@@ -706,6 +706,20 @@ text boxes. Charts, barcodes and equations stay out of scope until their own ADR
 - [x] Tests (`DiagramChecks`), LibreOffice check, picture check of the PDF
 - [x] Swift port (2026-11-18; cross-parity `flow`, reader parity unchanged)
 
+## Positioned areas
+
+[ADR-0048](decisions/ADR-0048-positioned-areas.md): `PositionedArea` block of fixed size whose `DrawingShape` items are
+placed by their offsets; written on the diagram path.
+
+- [x] Model: `PositionedArea` (width, height, items; offsets not negative, at most 1000 items)
+- [x] PDF: items at their offsets, text without inset and clipped, the area takes exactly its height (`Div` when tagged); in table cells
+- [x] DOCX: inline group in a paragraph without spacing, text boxes without insets
+- [x] ODT: `draw:g` anchored as a character
+- [x] HTML: `position:relative` box with `position:absolute` items; the reader reads that form (also hand-written, lengths in mm/cm/in)
+- [x] Reported: an area in a DOCX header or footer; a slanted line or freeform in HTML
+- [x] Tests (`PositionedAreaChecks`)
+- [ ] Swift port
+
 ## Equations
 
 [ADR-0031](decisions/ADR-0031-equations.md): display `Equation` block of a math tree (text, row, fraction, script, radical, n-ary operator, delimiter). Not in version 1: inline equations, matrices, accents, equation arrays, a LaTeX parser.

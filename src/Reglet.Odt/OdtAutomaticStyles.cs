@@ -254,7 +254,7 @@ internal static class OdtAutomaticStyles
                     }
 
                     break;
-                case Diagram diagram:
+                case IShapeGroup diagram:
                     foreach (var entry in EnumerateTextRuns(OdtDiagrams.Shapes(diagram).SelectMany(placed => placed.Shape.Content ?? []).ToList()))
                     {
                         yield return entry;

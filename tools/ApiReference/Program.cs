@@ -176,7 +176,7 @@ static string TypeDeclaration(Type type)
         bases.Add(TypeName(baseType));
     }
     var inherited = type.BaseType?.GetInterfaces() ?? [];
-    bases.AddRange(type.GetInterfaces().Where(i => !inherited.Contains(i) && !i.Name.StartsWith("IEquatable", StringComparison.Ordinal)).Select(i => TypeName(i)).Order(StringComparer.Ordinal));
+    bases.AddRange(type.GetInterfaces().Where(i => i.IsVisible && !inherited.Contains(i) && !i.Name.StartsWith("IEquatable", StringComparison.Ordinal)).Select(i => TypeName(i)).Order(StringComparer.Ordinal));
     return $"{kind} {CleanName(type)}{(bases.Count > 0 ? " : " + string.Join(", ", bases) : "")}";
 }
 

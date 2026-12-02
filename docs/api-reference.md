@@ -1355,6 +1355,17 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `PortableDocumentBuilder Paragraph(Action<ParagraphBuilder> configure)` — Adds a paragraph via the paragraph builder.
 - `PortableDocumentBuilder Table(Action<TableBuilder> configure)` — Adds a table via the table builder.
 
+#### PositionedArea
+
+`sealed class PositionedArea : Block` — A block of fixed size in the text flow whose shapes and text boxes are placed by hand (ADR-0048): each item's `DrawingShape.OffsetX` and `DrawingShape.OffsetY` are the position of its top left corner in the area. The area takes exactly its height in the flow; the text of a text box sits at its place without an inset, and what does not fit is clipped. The other placement properties of the items (wrap, anchors, alignment) are not used. A form with a fixed grid is built from such areas, with tables that grow with the data between them.
+
+- `new PositionedArea(Length width, Length height, IEnumerable<DrawingShape> items)` — Creates a positioned area.
+- `const int MaxItems` — The most items in one area.
+- `Length Width { get; }` — The width of the area.
+- `Length Height { get; }` — The height of the area; the space it takes in the flow.
+- `IReadOnlyList<DrawingShape> Items { get; }` — The shapes and text boxes, in drawing order.
+- `string? AltText { get; init; }` — Alternative text for accessibility.
+
 #### QrErrorCorrection
 
 `enum QrErrorCorrection` — The error correction level of a QR code: the share of damaged codewords it survives.

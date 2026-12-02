@@ -887,7 +887,7 @@ internal static class OdtContentWriter
             case DrawingShape shape:
                 WriteDrawingShape(writer, shape, textStyles, paragraphStyles, images, xmlBehavior, state, numbering, fields);
                 break;
-            case Diagram diagram:
+            case IShapeGroup diagram:
                 WriteDiagram(writer, diagram, textStyles, paragraphStyles, images, xmlBehavior, state, numbering, fields);
                 break;
             case FormField field when state.Forms.TryGetValue(field, out var controlId):
@@ -1147,10 +1147,10 @@ internal static class OdtContentWriter
         writer.WriteEndElement();
     }
 
-    /// <summary>A diagram (ADR-0030): a group, anchored as a character, of the shapes it expands to.</summary>
+    /// <summary>A diagram (ADR-0030) or a positioned area (ADR-0048): a group, anchored as a character, of its shapes.</summary>
     private static void WriteDiagram(
         XmlWriter writer,
-        Diagram diagram,
+        IShapeGroup diagram,
         IReadOnlyDictionary<OdtTextStyleKey, string> textStyles,
         OdtParagraphStyles paragraphStyles,
         IReadOnlyDictionary<ImageBlock, OdtImageResource> images,
@@ -1171,7 +1171,7 @@ internal static class OdtContentWriter
 
         foreach (var placed in OdtDiagrams.Shapes(diagram))
         {
-            WriteShapeElement(writer, placed.Shape, textStyles, paragraphStyles, images, xmlBehavior, state, numbering, fields, placed);
+            WriteShapeElement(writer, placed.Shape, textStyles, paragraphStyles, images, xmlBehavior, state, numbering, fields, placed, diagram.IsFigure);
         }
 
         writer.WriteEndElement();
@@ -1188,7 +1188,8 @@ internal static class OdtContentWriter
         OdtBlockState state,
         NumberingLookup numbering,
         FieldContext? fields,
-        PlacedShape? placed)
+        PlacedShape? placed,
+        bool figure = false)
     {
         var element = shape.Kind switch
         {
@@ -1199,7 +1200,7 @@ internal static class OdtContentWriter
             _ => "rect",
         };
         writer.WriteStartElement("draw", element, OdtNamespaces.Draw);
-        writer.WriteAttributeString("draw", "style-name", OdtNamespaces.Draw, OdtShapes.StyleName(shape, placed is not null && shape.Kind == ShapeKind.TextBox));
+        writer.WriteAttributeString("draw", "style-name", OdtNamespaces.Draw, OdtShapes.StyleName(shape, figure && shape.Kind == ShapeKind.TextBox));
         if (placed is null)
         {
             writer.WriteAttributeString("text", "anchor-type", OdtNamespaces.Text, shape.Wrap == ImageWrap.None ? "as-char" : "paragraph");

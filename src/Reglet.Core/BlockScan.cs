@@ -18,6 +18,7 @@ internal static class BlockScan
                 TableBlock table => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Blocks),
                 ListBlock list => list.Items.SelectMany(item => item.Blocks),
                 DrawingShape { Content: { } content } => content,
+                PositionedArea area => area.Items.SelectMany(item => item.Content ?? []),
                 _ => more?.Invoke(block),
             };
             if (block is T item)

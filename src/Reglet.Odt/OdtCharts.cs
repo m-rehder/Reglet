@@ -27,7 +27,7 @@ internal static class OdtCharts
     /// <summary>All blocks of type <typeparamref name="T"/> in document order (also in tables, lists, text boxes and diagrams).</summary>
     internal static IEnumerable<T> Enumerate<T>(IEnumerable<Block> blocks)
         where T : Block
-        => BlockScan.Enumerate<T>(blocks, block => block is Diagram diagram
+        => BlockScan.Enumerate<T>(blocks, block => block is IShapeGroup diagram
             ? OdtDiagrams.Shapes(diagram).SelectMany(placed => placed.Shape.Content ?? []).ToList()
             : null);
 

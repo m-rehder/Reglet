@@ -1,5 +1,14 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### Positioned areas
+
+- `PositionedArea` (ADR-0048): a block of fixed size in the flow whose shapes and text boxes are placed by their
+  offsets, for forms with a fixed grid. PDF places the text exactly (no inset) and moves on by exactly the area's height;
+  DOCX and ODT write a group, HTML `position:absolute` boxes, which the HTML reader reads back.
+- The HTML reader reads CSS lengths in `mm`, `cm` and `in`.
+
 ## 1.10.1
 
 1.10.0 was unlisted on nuget.org: two of its packages (`Reglet.Docx`, `Reglet.Mcp`) stayed in nuget.org's validation, so
