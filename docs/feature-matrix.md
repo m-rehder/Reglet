@@ -652,7 +652,7 @@ text boxes. Charts, barcodes and equations have their own sections below.
 ## Alignment tabs
 
 - [x] `AlignmentTab` (`w:ptab`: left, center, right, leader, relative to margin or indent): DOCX writes and reads it natively (Word shows it correctly, LibreOffice ignores `ptab` and shows a plain tab); ODT and PDF turn it into a tab and a tab stop at the matching position (body, headers, footers, lists; in a table cell or a text box it is a plain tab); ODT reads such a tab back as tab and tab stop, not as `AlignmentTab`
-- [ ] Swift port
+- [x] Swift port (DOCX, ODT, PDF; cross-parity document `tabs`)
 
 ## Barcodes
 
@@ -724,7 +724,7 @@ placed by their offsets; written on the diagram path.
 - [x] HTML: `position:relative` box with `position:absolute` items; the reader reads that form (also hand-written, lengths in mm/cm/in)
 - [x] Reported: an area in a DOCX header or footer; a slanted line or freeform in HTML
 - [x] Tests (`PositionedAreaChecks`)
-- [ ] Swift port
+- [x] Swift port (2026-12-02, Reglet-Swift 1.11.0)
 
 ## Equations
 
