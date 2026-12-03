@@ -23,6 +23,8 @@ internal static class PdfFormChecks
             FillsWithEmbeddedFont();
             FillsCombsRichTextAndLists();
             FillsEncryptedForm();
+            TagsFields();
+            WritesFieldsInBands();
             Console.WriteLine("Form fields: all checks passed.");
             return 0;
         }
@@ -204,6 +206,47 @@ internal static class PdfFormChecks
         var flatResult = PdfForm.Flatten(new MemoryStream(viewer), flat, options: new PdfFormFillOptions { Fonts = FontCollection.Empty.Add(greek) });
         Require(flatResult.Warnings.Count == 0 && DocumentReader.ReadPdfPages(new MemoryStream(flat.ToArray()))[0].Contains("Ωμ", StringComparison.Ordinal),
             "flattened in the font of the options: " + string.Join(" | ", flatResult.Warnings.Select(warning => warning.Message)));
+    }
+
+    private static void WritesFieldsInBands()
+    {
+        // A field of a header is drawn on every page: one field with a widget per page, filled and flattened on all.
+        var body = Enumerable.Range(0, 3).SelectMany(page => new Block[] { Text("Page " + (page + 1)), new PageBreak() }).ToArray();
+        var section = new Section(body[..^1]) { Header = new HeaderFooter(new FormField(FormFieldKind.Text, "reference") { Value = "R-1" }) };
+        using var output = new MemoryStream();
+        var written = DocumentWriter.WriteAsync(new PortableDocument(new DocumentMetadata(), section), output, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        var pdf = output.ToArray();
+        var fields = PdfForm.Read(new MemoryStream(pdf)).Fields;
+        Require(written.Warnings.Count == 0 && fields.Count == 1 && fields[0] is { Name: "reference", Value: "R-1", Page: 1 },
+            "one field for the header: " + string.Join(" | ", fields.Select(field => field.Name)) + " " + string.Join(" | ", written.Warnings.Select(warning => warning.Message)));
+        Require(System.Text.RegularExpressions.Regex.IsMatch(Encoding.Latin1.GetString(pdf), @"/Kids \[\d+ 0 R \d+ 0 R \d+ 0 R \]"), "a widget on each page");
+        var (filled, _) = Fill(pdf, new() { ["reference"] = "R-2" });
+        var (flat, _) = Flatten(filled);
+        var pages = DocumentReader.ReadPdfPages(new MemoryStream(flat));
+        Require(pages.Count == 3 && pages.All(page => page.Contains("R-2", StringComparison.Ordinal)), "the value on every page: " + string.Join(" / ", pages));
+    }
+
+    private static void TagsFields()
+    {
+        // PDF/UA: each widget has a Form element in the reading order, which references it (OBJR), and a /StructParent key
+        // that the parent tree maps to that element; a skipped field leaves no element behind.
+        var pdf = Encoding.Latin1.GetString(Pdf(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            Text("Before"),
+            new FormField(FormFieldKind.Text, "name") { ToolTip = "Your name" },
+            new FormField(FormFieldKind.Text, "name"),
+            Text("After"),
+        }))));
+        var forms = System.Text.RegularExpressions.Regex.Matches(pdf, @"/S /Form /P (\d+) 0 R /Pg \d+ 0 R /Alt \(Your name\) /K <</Type /OBJR /Obj (\d+) 0 R");
+        Require(forms.Count == 1, "one Form element for the written widget: " + forms.Count);
+        var widget = forms[0].Groups[2].Value;
+        var key = System.Text.RegularExpressions.Regex.Match(pdf, widget + @" 0 obj\n<</Type /Annot /Subtype /Widget [^>]*?/StructParent (\d+)").Groups[1].Value;
+        var element = System.Text.RegularExpressions.Regex.Match(pdf, @"(\d+) 0 obj\n<</Type /StructElem /S /Form").Groups[1].Value;
+        var nums = pdf[pdf.IndexOf("/Nums [", StringComparison.Ordinal)..];
+        nums = nums[..nums.IndexOf(">>", StringComparison.Ordinal)];
+        Require(key.Length > 0 && nums.Contains("]" + key + " " + element + " 0 R", StringComparison.Ordinal),
+            "the parent tree maps the widget's key " + key + " to its element " + element);
+        Require(pdf.Split("/S /Form", StringSplitOptions.None).Length == 2, "the skipped second field left no element");
     }
 
     private static void FillsEncryptedForm()

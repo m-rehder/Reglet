@@ -16,6 +16,8 @@ internal sealed class PdfFormWriter
     private readonly UnsupportedFeatureHandler _handler;
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RadioGroup> _groups = new(StringComparer.Ordinal);
+    private readonly Dictionary<FormField, BandField> _band = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<FormField> _bandSeen = new(ReferenceEqualityComparer.Instance);
 
     internal PdfFormWriter(PdfFileWriter file, PdfFontCatalog fonts, int resourcesObject, UnsupportedFeatureHandler handler, bool pdfA)
     {
@@ -46,8 +48,11 @@ internal sealed class PdfFormWriter
     /// Writes the widget of a field placed at the rectangle (bottom left corner x/y) and returns its
     /// annotation object, or null when the field is skipped (and reported).
     /// </summary>
-    internal int? WriteWidget(FormField field, double x, double y, double width, double height, int pageObject)
+    internal int? WriteWidget(FormField field, double x, double y, double width, double height, int pageObject, int? structParent = null, bool inBand = false)
     {
+        // A field of a header or footer is drawn on every page: the same field again is one more widget of it.
+        var again = inBand && !_bandSeen.Add(field);
+        BandField? band = null;
         if (field.Kind == FormFieldKind.RadioButton)
         {
             if (string.IsNullOrEmpty(field.ExportValue))
@@ -59,6 +64,20 @@ internal sealed class PdfFormWriter
             if (_names.Contains(field.Name) && !_groups.ContainsKey(field.Name))
             {
                 return Duplicate(field);
+            }
+        }
+        else if (inBand)
+        {
+            if (!_band.TryGetValue(field, out band))
+            {
+                if (!_names.Add(field.Name))
+                {
+                    return Duplicate(field);
+                }
+
+                band = new BandField(field, _file.ReserveObject());
+                _band[field] = band;
+                Fields.Add(band.Object);
             }
         }
         else if (!_names.Add(field.Name))
@@ -77,18 +96,25 @@ internal sealed class PdfFormWriter
                 _groups[field.Name] = group;
             }
 
-            if (group.Values.Contains(field.ExportValue!))
+            if (group.Values.Contains(field.ExportValue!) && !again)
             {
                 _handler.Report($"PDF: the radio button value '{field.ExportValue}' of '{field.Name}' is used twice; the second button is skipped.");
                 return null;
             }
 
-            group.Values.Add(field.ExportValue!);
+            if (!again)
+            {
+                group.Values.Add(field.ExportValue!);
+            }
             group.Kids.Add(widget);
             if (field.Checked && group.Selected is null)
             {
                 group.Selected = field.ExportValue;
             }
+        }
+        else if (band is not null)
+        {
+            band.Kids.Add(widget);
         }
         else
         {
@@ -115,14 +141,20 @@ internal sealed class PdfFormWriter
             });
             dictionary.WriteName("P");
             dictionary.WriteReference(pageObject);
+            if (structParent is { } key)
+            {
+                // Its Form element in the structure tree (PDF/UA).
+                dictionary.WriteName("StructParent");
+                dictionary.WriteInteger(key);
+            }
 
             // Print flag: the widget belongs to the printed output (required for PDF/A).
             dictionary.WriteName("F");
             dictionary.WriteInteger(4);
-            if (group is not null)
+            if (group is not null || band is not null)
             {
                 dictionary.WriteName("Parent");
-                dictionary.WriteReference(group.Object);
+                dictionary.WriteReference(group?.Object ?? band!.Object);
             }
             else
             {
@@ -166,9 +198,27 @@ internal sealed class PdfFormWriter
         return widget;
     }
 
-    /// <summary>Writes the parent fields of the radio groups; call once after the last page.</summary>
+    /// <summary>Writes the parent fields of the radio groups and of the fields of headers and footers; call once after the last page.</summary>
     internal void Complete()
     {
+        foreach (var band in _band.Values)
+        {
+            var field = band.Field;
+            _file.WriteObject(band.Object, tokens => tokens.WriteDictionary(dictionary =>
+            {
+                WriteFieldEntries(dictionary, field, field.FontSize?.Points ?? 10, "Yes");
+                dictionary.WriteName("Kids");
+                dictionary.WriteArray(kids =>
+                {
+                    foreach (var kid in band.Kids)
+                    {
+                        kids.WriteReference(kid);
+                    }
+                });
+            }));
+        }
+
+        _band.Clear();
         foreach (var (name, group) in _groups)
         {
             _file.WriteObject(group.Object, tokens => tokens.WriteDictionary(dictionary =>
@@ -382,6 +432,16 @@ internal sealed class PdfFormWriter
     }
 
     private static string PdfAnnotationName(string name) => PdfPageRenderer.PdfAnnotationName(name);
+
+    /// <summary>A field of a header or footer: its parent field object and its widgets, one per page.</summary>
+    private sealed class BandField(FormField field, int obj)
+    {
+        public FormField Field { get; } = field;
+
+        public int Object { get; } = obj;
+
+        public List<int> Kids { get; } = [];
+    }
 
     private sealed class RadioGroup(int obj)
     {

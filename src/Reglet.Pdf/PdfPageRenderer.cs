@@ -29,7 +29,7 @@ internal sealed class PdfPageRenderer
     private readonly PdfPageDecoration? _decoration;
     private readonly List<int> _pageObjects = [];
     private readonly List<(string Target, double X1, double Y1, double X2, double Y2)> _annotations = [];
-    private readonly List<(FormField Field, double X, double Y, double Width, double Height)> _widgets = [];
+    private readonly List<(FormField Field, double X, double Y, double Width, double Height, (int Element, int Key)? Tag, bool InBand)> _widgets = [];
     private readonly List<PdfAnnotation> _pageComments = [];
     private readonly Dictionary<string, string> _alphaStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _svgShadings = new(StringComparer.Ordinal);
@@ -1162,7 +1162,8 @@ internal sealed class PdfPageRenderer
     {
         if (!_suppressAnnotations)
         {
-            _widgets.Add((field, x, y, width, height));
+            // PDF/UA: a Form element in the reading order where the field stands, its widget referenced once written.
+            _widgets.Add((field, x, y, width, height, _inBand ? null : _structure.AddAnnotation("Form", field.ToolTip ?? field.Name, _pageObject), _inBand));
         }
     }
 
@@ -1523,11 +1524,19 @@ internal sealed class PdfPageRenderer
         _pageComments.Clear();
 
         // ADR-0024: the widgets of the form fields of this page.
-        foreach (var (field, x, y, width, height) in _widgets)
+        foreach (var (field, x, y, width, height, tag, inBand) in _widgets)
         {
-            if (Forms?.WriteWidget(field, x, y, width, height, pageObject) is { } formWidget)
+            if (Forms?.WriteWidget(field, x, y, width, height, pageObject, tag?.Key, inBand) is { } formWidget)
             {
                 annotationObjects.Add(formWidget);
+                if (tag is { } written)
+                {
+                    _structure.SetReference(written.Element, formWidget, pageObject);
+                }
+            }
+            else if (tag is { } skipped)
+            {
+                _structure.Remove(skipped.Element, skipped.Key);
             }
         }
 

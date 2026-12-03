@@ -27,6 +27,9 @@ internal sealed class PdfStructureTree
         public List<int> Children { get; } = [];
 
         public (int Page, int Mcid)? Content { get; set; }
+
+        /// <summary>The annotation this element stands for (an object reference, OBJR), its page.</summary>
+        public (int Annotation, int Page)? Reference { get; set; }
     }
 
     private readonly PdfFileWriter _file;
@@ -35,6 +38,9 @@ internal sealed class PdfStructureTree
     private readonly Dictionary<int, Element> _elements = [];
     private readonly Stack<Element> _stack = [];
     private readonly Dictionary<int, List<int>> _parentTree = [];
+
+    /// <summary>The parent tree entries of annotations: their /StructParent key and their element.</summary>
+    private readonly Dictionary<int, int> _annotationKeys = [];
     private int _nextKey;
 
     public PdfStructureTree(PdfFileWriter file)
@@ -99,6 +105,43 @@ internal sealed class PdfStructureTree
         _stack.Push(element);
     }
 
+    /// <summary>
+    /// Adds an element for an annotation (a form field's widget, ISO 32000-1 14.7.4.3) at the current place of the
+    /// reading order and returns its element and the /StructParent key the annotation takes; <see cref="SetReference"/>
+    /// names the annotation once it is written, <see cref="Remove"/> takes the element back when it is not.
+    /// </summary>
+    public (int Element, int Key) AddAnnotation(string role, string? alt, int pageObject)
+    {
+        var parent = _stack.Peek();
+        var element = new Element
+        {
+            Object = _file.ReserveObject(),
+            Role = role,
+            Alt = alt,
+            Parent = parent.Object,
+            Page = pageObject,
+        };
+        _elements[element.Object] = element;
+        parent.Children.Add(element.Object);
+        var key = _nextKey++;
+        _annotationKeys[key] = element.Object;
+        return (element.Object, key);
+    }
+
+    /// <summary>Names the annotation an element of <see cref="AddAnnotation"/> stands for.</summary>
+    public void SetReference(int element, int annotation, int pageObject) => _elements[element].Reference = (annotation, pageObject);
+
+    /// <summary>Takes back an element of <see cref="AddAnnotation"/> whose annotation was not written.</summary>
+    public void Remove(int element, int key)
+    {
+        if (_elements.Remove(element, out var removed) && _elements.TryGetValue(removed.Parent, out var parent))
+        {
+            parent.Children.Remove(element);
+        }
+
+        _annotationKeys.Remove(key);
+    }
+
     /// <summary>Ends the most recently started element.</summary>
     public void End()
     {
@@ -155,7 +198,19 @@ internal sealed class PdfStructureTree
             }
 
             dict.WriteName("K");
-            if (element.Content is { } content)
+            if (element.Reference is { } reference)
+            {
+                dict.WriteDictionary(k =>
+                {
+                    k.WriteName("Type");
+                    k.WriteName("OBJR");
+                    k.WriteName("Obj");
+                    k.WriteReference(reference.Annotation);
+                    k.WriteName("Pg");
+                    k.WriteReference(reference.Page);
+                });
+            }
+            else if (element.Content is { } content)
             {
                 dict.WriteDictionary(k =>
                 {
@@ -187,12 +242,19 @@ internal sealed class PdfStructureTree
             dict.WriteName("Nums");
             dict.WriteArray(nums =>
             {
-                foreach (var (key, elements) in _parentTree)
+                // The keys in ascending order (a number tree): pages map to arrays, annotations to their element.
+                foreach (var key in _parentTree.Keys.Concat(_annotationKeys.Keys).Order())
                 {
                     nums.WriteInteger(key);
+                    if (_annotationKeys.TryGetValue(key, out var annotation))
+                    {
+                        nums.WriteReference(annotation);
+                        continue;
+                    }
+
                     nums.WriteArray(entry =>
                     {
-                        foreach (var element in elements)
+                        foreach (var element in _parentTree[key])
                         {
                             entry.WriteReference(element);
                         }

@@ -9,6 +9,8 @@
 
 ### Form fields
 
+- PDF: form fields are tagged for PDF/UA (a `Form` element in the reading order that references the widget), and a
+  field of a header or footer is one field with a widget on every page instead of a duplicate name from page 2 on.
 - ODT: a multi-line text field carries the MultiLine property, so LibreOffice shows it on several lines and exports
   it to PDF as multi-line (it read `form:textarea` alone as one line); LibreOffice's own form (`form:text` with the
   property) is read as multi-line.
