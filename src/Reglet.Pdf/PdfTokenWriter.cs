@@ -24,7 +24,7 @@ internal sealed class PdfTokenWriter
     /// object number unless <see cref="SuppressEncryption"/> is set (the <c>/Encrypt</c>
     /// dictionary and the trailer <c>/ID</c> stay unencrypted).
     /// </summary>
-    public PdfStandardSecurity? Security { get; set; }
+    public IPdfEncryptor? Security { get; set; }
 
     /// <summary>object number used for the per-object key.</summary>
     public int ObjectNumber { get; set; }

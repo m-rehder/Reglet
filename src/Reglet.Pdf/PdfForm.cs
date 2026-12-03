@@ -74,6 +74,12 @@ public sealed record PdfFormFillOptions
     /// form); null to draw values Helvetica can show in Helvetica.
     /// </summary>
     public string? FontFamily { get; init; }
+
+    /// <summary>
+    /// The password of an encrypted form (user or owner); null tries the empty password, as forms often have only an
+    /// owner password. The update is encrypted with the form's own key and method.
+    /// </summary>
+    public string? Password { get; init; }
 }
 
 /// <summary>
@@ -106,7 +112,7 @@ public static class PdfForm
     /// </param>
     /// <param name="options">Fonts to embed for values outside WinAnsi; null for Helvetica only.</param>
     /// <returns>What could not be filled.</returns>
-    /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form or is encrypted.</exception>
+    /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form, or is encrypted and the password is wrong.</exception>
     public static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values, PdfFormFillOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -129,7 +135,7 @@ public static class PdfForm
     /// are drawn here; null for Helvetica only.
     /// </param>
     /// <returns>What could not be flattened.</returns>
-    /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form or is encrypted.</exception>
+    /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form, or is encrypted and the password is wrong.</exception>
     public static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null, PdfFormFillOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);

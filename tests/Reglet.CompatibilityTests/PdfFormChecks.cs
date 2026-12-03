@@ -22,6 +22,7 @@ internal static class PdfFormChecks
             ReadsForeignFieldTree();
             FillsWithEmbeddedFont();
             FillsCombsRichTextAndLists();
+            FillsEncryptedForm();
             Console.WriteLine("Form fields: all checks passed.");
             return 0;
         }
@@ -203,6 +204,38 @@ internal static class PdfFormChecks
         var flatResult = PdfForm.Flatten(new MemoryStream(viewer), flat, options: new PdfFormFillOptions { Fonts = FontCollection.Empty.Add(greek) });
         Require(flatResult.Warnings.Count == 0 && DocumentReader.ReadPdfPages(new MemoryStream(flat.ToArray()))[0].Contains("Ωμ", StringComparison.Ordinal),
             "flattened in the font of the options: " + string.Join(" | ", flatResult.Warnings.Select(warning => warning.Message)));
+    }
+
+    private static void FillsEncryptedForm()
+    {
+        // ADR-0052: an encrypted form is filled and flattened with its password; the update is encrypted with its key.
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { new FormField(FormFieldKind.Text, "name"), new FormField(FormFieldKind.CheckBox, "ok") }));
+        using var encrypted = new MemoryStream();
+        new PdfDocumentWriter().WriteAsync(document, encrypted, new PdfWriteOptions { Encryption = new PdfEncryptionOptions { UserPassword = "user", OwnerPassword = "owner" } })
+            .GetAwaiter().GetResult();
+        var source = encrypted.ToArray();
+        using var filled = new MemoryStream();
+        var result = PdfForm.Fill(new MemoryStream(source), filled, new Dictionary<string, string> { ["name"] = "Secret Agent", ["ok"] = "true" },
+            new PdfFormFillOptions { Password = "user" });
+        Require(result.Warnings.Count == 0, "filled: " + string.Join(" | ", result.Warnings.Select(warning => warning.Message)));
+        var appended = Encoding.Latin1.GetString(filled.ToArray().AsSpan(source.Length));
+        Require(!appended.Contains("Secret Agent", StringComparison.Ordinal) && appended.Contains("/Encrypt", StringComparison.Ordinal), "the update is encrypted and names its handler");
+        var read = PdfForm.Read(new MemoryStream(filled.ToArray()), new PdfReadOptions { Password = "owner" }).Fields.ToDictionary(field => field.Name, field => field.Value);
+        Require(read["name"] == "Secret Agent" && read["ok"] != "Off", "read back with the owner password: " + string.Join(" | ", read.Select(pair => $"{pair.Key}={pair.Value}")));
+        using var flat = new MemoryStream();
+        PdfForm.Flatten(new MemoryStream(filled.ToArray()), flat, options: new PdfFormFillOptions { Password = "user" });
+        Require(DocumentReader.ReadPdfPages(new MemoryStream(flat.ToArray()), "user")[0].Contains("Secret Agent", StringComparison.Ordinal), "flattened in the encrypted file");
+        var wrong = false;
+        try
+        {
+            PdfForm.Fill(new MemoryStream(source), new MemoryStream(), new Dictionary<string, string> { ["name"] = "x" }, new PdfFormFillOptions { Password = "wrong" });
+        }
+        catch (DocumentValidationException)
+        {
+            wrong = true;
+        }
+
+        Require(wrong, "a wrong password is an error before anything is written");
     }
 
     private static void ReadsForeignFieldTree()

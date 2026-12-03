@@ -11,7 +11,7 @@ namespace Reglet;
 /// MD5-based key of Algorithm 2) are only derived for reading; RC4 is implemented here because
 /// <see cref="System.Security.Cryptography"/> does not expose it.
 /// </summary>
-internal sealed class PdfStandardSecurity
+internal sealed class PdfStandardSecurity : IPdfEncryptor
 {
     /// <summary>The 32-byte padding string of ISO 32000-1, Algorithm 2, step (a).</summary>
     private static readonly byte[] Padding =
@@ -186,6 +186,9 @@ internal sealed class PdfStandardSecurity
         aes.Key = key;
         return aes.EncryptCbc(data, new byte[16], PaddingMode.None);
     }
+
+    /// <summary>Encrypts a stream (as a string: AESV3 has one method for both).</summary>
+    public byte[] EncryptStream(byte[] data, int objectNumber) => Encrypt(data, objectNumber);
 
     /// <summary>Encrypts a string or stream: AES-256-CBC with the file key and a random IV (AESV3).</summary>
     public byte[] Encrypt(byte[] data, int objectNumber)
@@ -429,7 +432,7 @@ internal sealed class PdfStandardSecurity
 /// with RC4 (R2/R3), AES-128-CBC (R4/<c>AESV2</c>) and AES-256-CBC (V5/R5/R6/<c>AESV3</c>) so that
 /// files written by <see cref="PdfStandardSecurity"/> and by other producers can be read.
 /// </summary>
-internal sealed class PdfDecryptor
+internal sealed class PdfDecryptor : IPdfEncryptor
 {
     internal const string WrongPassword = "The PDF is encrypted and the password is wrong or missing.";
 
@@ -555,6 +558,31 @@ internal sealed class PdfDecryptor
         }
 
         return Decrypt(type == "EmbeddedFile" ? _embeddedFiles : _streams, data, objectNumber, generation);
+    }
+
+    /// <summary>
+    /// Encrypts a string of a new revision with the file's method (ADR-0052: an incremental update of an encrypted form):
+    /// AES with a random IV (AES-256 with the file key, AES-128 with the object key), else RC4 with the object key.
+    /// </summary>
+    public byte[] Encrypt(byte[] data, int objectNumber) => Encrypt(_strings, data, objectNumber);
+
+    /// <summary>Encrypts the data of a stream of a new revision with the method of <c>/StmF</c>.</summary>
+    public byte[] EncryptStream(byte[] data, int objectNumber) => Encrypt(_streams, data, objectNumber);
+
+    private byte[] Encrypt(Method method, byte[] data, int objectNumber)
+    {
+        switch (method)
+        {
+            case Method.None:
+                return data;
+            case Method.Rc4:
+                return PdfStandardSecurity.Rc4(PdfStandardSecurity.ComputeObjectKey(_key, objectNumber, 0, aes: false), data);
+        }
+
+        var iv = RandomNumberGenerator.GetBytes(16);
+        using var aes = Aes.Create();
+        aes.Key = method == Method.Aes256 ? _key : PdfStandardSecurity.ComputeObjectKey(_key, objectNumber, 0, aes: true);
+        return [.. iv, .. aes.EncryptCbc(data, iv, PaddingMode.PKCS7)];
     }
 
     private byte[] Decrypt(Method method, byte[] data, int objectNumber, int generation)

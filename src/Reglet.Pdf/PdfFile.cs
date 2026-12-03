@@ -235,6 +235,9 @@ internal sealed class PdfFile
     /// merely inspects the trailer (for example the page operations) does not need a
     /// password; accessing content of an encrypted file without one raises a clear error.
     /// </summary>
+    /// <summary>The security handler of an encrypted file (opened with its password), which also encrypts an update.</summary>
+    internal PdfDecryptor? Encryptor => Decryptor;
+
     private PdfDecryptor? Decryptor
     {
         get

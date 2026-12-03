@@ -40,14 +40,18 @@ from data and, for archiving or sending, turn the filled fields into plain page 
   box draws all its entries with the chosen ones on a highlight, and with multiple selection (bit 22) takes several
   entries separated by line breaks (`/V` an array of export values, `/I` their indexes). `Flatten` takes the same font
   options for the values of fields whose appearance the form leaves to the viewer.
+- **Encrypted forms** (2026-12-03): `PdfFormFillOptions.Password` opens them (user or owner password; none tries the
+  empty one, as forms often have only an owner password). The update encrypts its strings and streams with the file's
+  own key and method (RC4, AES-128 or AES-256, the object key where the method uses one) and names `/Encrypt` in its
+  trailer; checked with Reglet's AES-256 and a LibreOffice form in RC4 128 bit (poppler reads the result). The
+  permissions of `/P` are not enforced, as they are not when reading.
 - **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
   fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
   not run, so computed fields keep their old value), a value no font can show (WinAnsi, nor a font of the options; the field
   keeps its old value and appearance), a name that matches no field, a value that is no option, a signature or push button given a
   value, a rotated widget (`/MK /R`, appearance drawn unrotated), a widget that is a direct object (cannot be revised
   in an update; skipped).
-- **Not done:** encrypted files (an update needs the file key; `DocumentValidationException`), rich text formatting
-  (a filled rich text field shows plain text).
+- **Not done:** rich text formatting (a filled rich text field shows plain text).
 
 ## Consequences
 

@@ -10,6 +10,8 @@ namespace Reglet;
 /// </summary>
 internal sealed class PdfIncrementalUpdate : IPdfObjectSink
 {
+    private readonly PdfDecryptor? _encryptor;
+
     private readonly PdfFile _file;
     private readonly byte[] _existing;
     private readonly List<(int Number, byte[] Body)> _objects = [];
@@ -31,13 +33,10 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
             throw new DocumentValidationException("PDF catalog is missing.");
         }
 
-        if (file.IsEncrypted)
-        {
-            throw new DocumentValidationException(
-                "An incremental update of an encrypted PDF is not supported; the appended objects would not be encrypted.");
-        }
-
         _file = file;
+
+        // An encrypted file: the appended strings and streams are encrypted with its key and method (ADR-0052).
+        _encryptor = file.IsEncrypted ? file.Encryptor : null;
         _existing = existing;
         _next = (int)(file.Trailer.Get("Size") is PdfInteger size ? size.Value : 1);
         PreviousOffset = FindStartXref(existing);
@@ -65,7 +64,11 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
         using var buffer = new MemoryStream();
         var tokens = new PdfTokenWriter(buffer);
         tokens.WriteRaw(number.ToString(CultureInfo.InvariantCulture) + " 0 obj\n");
+        tokens.Security = _encryptor;
+        tokens.ObjectNumber = number;
+        tokens.SuppressEncryption = _encryptor is null;
         body(tokens);
+        tokens.SuppressEncryption = true;
         tokens.WriteRaw("\nendobj\n");
         _objects.Add((number, buffer.ToArray()));
     }
@@ -73,6 +76,11 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
     /// <summary>Writes a prepared object body (<c>&lt;n&gt; 0 obj</c> is added) as a new revision.</summary>
     public void WriteRawObject(int number, byte[] body)
     {
+        if (_encryptor is not null)
+        {
+            throw new DocumentValidationException("A prepared object cannot be appended to an encrypted PDF; its strings would not be encrypted.");
+        }
+
         ArgumentNullException.ThrowIfNull(body);
         using var buffer = new MemoryStream(body.Length + 32);
         var tokens = new PdfTokenWriter(buffer);
@@ -90,6 +98,11 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
     /// <summary>Writes a stream object as a new revision.</summary>
     public void WriteStreamObject(int number, ReadOnlySpan<byte> data, string? extraDictionary = null)
     {
+        if (_encryptor is not null)
+        {
+            data = _encryptor.EncryptStream(data.ToArray(), number);
+        }
+
         using var buffer = new MemoryStream();
         var tokens = new PdfTokenWriter(buffer);
         tokens.WriteRaw(number.ToString(CultureInfo.InvariantCulture) + " 0 obj\n");
@@ -147,6 +160,12 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
             {
                 writer.WriteName("Info");
                 PdfPageOperations.WriteValue(writer, info);
+            }
+
+            if (_file.Trailer.Get("Encrypt") is { } encrypt)
+            {
+                writer.WriteName("Encrypt");
+                PdfPageOperations.WriteValue(writer, encrypt);
             }
 
             if (_file.Trailer.Get("ID") is { } id)

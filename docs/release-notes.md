@@ -21,7 +21,8 @@
   signature stays valid), `PdfForm.Flatten` draws the fields into the pages and removes them. XFA forms, JavaScript
   calculations, unknown names and values that are no option are reported. Values Helvetica cannot show (Greek,
   Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`. Comb fields draw a character per cell, rich text
-  fields take the plain value, list boxes show all entries and take several with multiple selection.
+  fields take the plain value, list boxes show all entries and take several with multiple selection. Encrypted forms are
+  filled and flattened with `PdfFormFillOptions.Password`; the update is encrypted with the form's own key.
 
 ## 1.12.1
 

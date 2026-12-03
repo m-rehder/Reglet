@@ -2333,6 +2333,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `new PdfFormFillOptions()`
 - `FontCollection? Fonts { get; init; }` — Fonts to embed for values Helvetica cannot show (Greek, Cyrillic, Chinese…): the first font of the collection (its default, then its families, then its fallbacks) that has every character of a value draws it, embedded as a subset. Null: such values are reported and not filled.
 - `string? FontFamily { get; init; }` — A family of `PdfFormFillOptions.Fonts` that draws every value, also those Helvetica could show (for one look across the form); null to draw values Helvetica can show in Helvetica.
+- `string? Password { get; init; }` — The password of an encrypted form (user or owner); null tries the empty password, as forms often have only an owner password. The update is encrypted with the form's own key and method.
 
 #### PdfFormOption
 

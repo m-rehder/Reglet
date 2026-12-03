@@ -254,18 +254,19 @@ internal sealed class PdfFormEditor
     /// <summary>The bounding boxes of the appearances this update writes (they are not in the file yet).</summary>
     private readonly Dictionary<int, double[]> _ownForms = [];
 
-    private PdfFormFillOptions _options = new();
+    private readonly PdfFormFillOptions _options;
 
     /// <summary>The fonts embedded for values outside WinAnsi, written with their used glyphs at the end.</summary>
     private readonly Dictionary<FontFace, PdfEmbeddedFont> _embedded = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<FontFace> _restricted = new(ReferenceEqualityComparer.Instance);
 
-    private PdfFormEditor(byte[] bytes, List<string> warnings)
+    private PdfFormEditor(byte[] bytes, List<string> warnings, PdfFormFillOptions options)
     {
-        _file = PdfFile.Load(bytes);
+        _options = options;
+        _file = PdfFile.Load(bytes, options.Password);
         if (_file.IsEncrypted)
         {
-            throw new DocumentValidationException("PDF: an encrypted form cannot be filled or flattened (the update would need the file key).");
+            _ = _file.Encryptor; // opens the security handler now: a wrong password fails before anything is written
         }
 
         _warnings = warnings;
@@ -281,7 +282,7 @@ internal sealed class PdfFormEditor
     internal static (byte[] Result, List<string> Warnings) Fill(byte[] bytes, IReadOnlyDictionary<string, string> values, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings) { _options = options };
+        var editor = new PdfFormEditor(bytes, warnings, options);
         if (options.FontFamily is { } family && (options.Fonts is null || !options.Fonts.Contains(family)))
         {
             warnings.Add($"PDF: the font family \"{family}\" is not in the fonts of the options; values are drawn without it.");
@@ -307,7 +308,7 @@ internal sealed class PdfFormEditor
     internal static (byte[] Result, List<string> Warnings) Flatten(byte[] bytes, HashSet<string>? names, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings) { _options = options };
+        var editor = new PdfFormEditor(bytes, warnings, options);
         var chosen = editor._tree.Fields.Where(field => names is null || names.Contains(field.Name)).ToList();
         foreach (var name in names?.Where(name => editor._tree.Fields.All(field => field.Name != name)) ?? [])
         {
