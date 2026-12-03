@@ -1163,7 +1163,9 @@ internal sealed class PdfPageRenderer
         if (!_suppressAnnotations)
         {
             // PDF/UA: a Form element in the reading order where the field stands, its widget referenced once written.
-            _widgets.Add((field, x, y, width, height, _inBand ? null : _structure.AddAnnotation("Form", field.ToolTip ?? field.Name, _pageObject), _inBand));
+            // A field of a header or footer is tagged too (PDF/UA wants every visible annotation in the tree), where the page's
+            // reading order stands when the band is drawn.
+            _widgets.Add((field, x, y, width, height, _structure.AddAnnotation("Form", field.ToolTip ?? field.Name, _pageObject), _inBand));
         }
     }
 

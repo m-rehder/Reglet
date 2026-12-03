@@ -23,6 +23,7 @@ internal static class PdfFormChecks
             FillsWithEmbeddedFont();
             FillsCombsRichTextAndLists();
             FillsEncryptedForm();
+            FillsReviewCases();
             TagsFields();
             WritesFieldsInBands();
             Console.WriteLine("Form fields: all checks passed.");
@@ -220,6 +221,7 @@ internal static class PdfFormChecks
         Require(written.Warnings.Count == 0 && fields.Count == 1 && fields[0] is { Name: "reference", Value: "R-1", Page: 1 },
             "one field for the header: " + string.Join(" | ", fields.Select(field => field.Name)) + " " + string.Join(" | ", written.Warnings.Select(warning => warning.Message)));
         Require(System.Text.RegularExpressions.Regex.IsMatch(Encoding.Latin1.GetString(pdf), @"/Kids \[\d+ 0 R \d+ 0 R \d+ 0 R \]"), "a widget on each page");
+        Require(Encoding.Latin1.GetString(pdf).Split("/S /Form", StringSplitOptions.None).Length == 4, "each widget of the header is tagged");
         var (filled, _) = Fill(pdf, new() { ["reference"] = "R-2" });
         var (flat, _) = Flatten(filled);
         var pages = DocumentReader.ReadPdfPages(new MemoryStream(flat));
@@ -247,6 +249,44 @@ internal static class PdfFormChecks
         Require(key.Length > 0 && nums.Contains("]" + key + " " + element + " 0 R", StringComparison.Ordinal),
             "the parent tree maps the widget's key " + key + " to its element " + element);
         Require(pdf.Split("/S /Form", StringSplitOptions.None).Length == 2, "the skipped second field left no element");
+
+        // Review: a field in a table cell is a kid of the cell's paragraph, next to its content, so the tree reaches it.
+        var cell = Encoding.Latin1.GetString(Pdf(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new TableBlock([new TableRow(new TableCell([new FormField(FormFieldKind.Text, "inCell")]))]),
+        }))));
+        var form = System.Text.RegularExpressions.Regex.Match(cell, @"(\d+) 0 obj\n<</Type /StructElem /S /Form /P (\d+) 0 R");
+        var parentObject = System.Text.RegularExpressions.Regex.Match(cell, form.Groups[2].Value + @" 0 obj\n<</Type /StructElem [^\n]*");
+        Require(form.Success && parentObject.Value.Contains(form.Groups[1].Value + " 0 R", StringComparison.Ordinal), "the Form element is reachable: " + parentObject.Value);
+    }
+
+    private static void FillsReviewCases()
+    {
+        // The form's /DA is the default of a field without one; a password field shows stars; nothing to fill writes nothing.
+        var form = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 20 Tf 1 0 0 rg) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R] >>",
+            "<< /T (plain) /FT /Tx /Subtype /Widget /Rect [10 250 150 280] >>",
+            "<< /T (pw) /FT /Tx /Ff 8192 /Subtype /Widget /Rect [10 200 150 230] >>");
+        var (filled, _) = Fill(form, new() { ["plain"] = "Big", ["pw"] = "s3cret" });
+        var appended = Encoding.Latin1.GetString(filled.AsSpan(form.Length));
+        var plainStream = appended[..appended.IndexOf("(Big) Tj", StringComparison.Ordinal)];
+        plainStream = plainStream[plainStream.LastIndexOf("stream", StringComparison.Ordinal)..];
+        Require(plainStream.Contains("/Helv 20 Tf", StringComparison.Ordinal) && plainStream.Contains("1 0 0 rg", StringComparison.Ordinal), "the form's /DA: " + plainStream);
+        Require(!appended.Contains("s3cret", StringComparison.Ordinal) || appended.Contains("(******) Tj", StringComparison.Ordinal), "stars for a password");
+        Require(appended.Contains("(******) Tj", StringComparison.Ordinal), "a password field draws stars");
+        var (same, _) = Fill(form, new() { ["missing"] = "x" });
+        Require(same.AsSpan().SequenceEqual(form), "nothing to fill: the file unchanged");
+
+        // An object of another generation is reported (the update writes generation 0).
+        var text = Encoding.Latin1.GetString(form).Replace("4 0 obj", "4 1 obj", StringComparison.Ordinal);
+        var lines = text.Split('\n').ToList();
+        var entry = lines.FindIndex(line => line == "xref") + 2 + 4;
+        lines[entry] = lines[entry].Replace(" 00000 n", " 00001 n", StringComparison.Ordinal);
+        var (_, generation) = Fill(Encoding.Latin1.GetBytes(string.Join('\n', lines)), new() { ["plain"] = "x" });
+        Require(generation.Warnings.Any(warning => warning.Message.Contains("generation 1", StringComparison.Ordinal)), "another generation is reported: "
+            + string.Join(" | ", generation.Warnings.Select(warning => warning.Message)));
     }
 
     private static void FillsEncryptedForm()
@@ -279,6 +319,36 @@ internal static class PdfFormChecks
         }
 
         Require(wrong, "a wrong password is an error before anything is written");
+
+        // Review: the permissions of the user password hold; the owner password may do all.
+        using var locked = new MemoryStream();
+        new PdfDocumentWriter().WriteAsync(document, locked, new PdfWriteOptions
+        {
+            Encryption = new PdfEncryptionOptions { UserPassword = "user", OwnerPassword = "owner", Permissions = PdfPermissions.Print },
+        }).GetAwaiter().GetResult();
+        var refused = 0;
+        foreach (var flatten in new[] { false, true })
+        {
+            try
+            {
+                if (flatten)
+                {
+                    PdfForm.Flatten(new MemoryStream(locked.ToArray()), new MemoryStream(), options: new PdfFormFillOptions { Password = "user" });
+                }
+                else
+                {
+                    PdfForm.Fill(new MemoryStream(locked.ToArray()), new MemoryStream(), new Dictionary<string, string> { ["name"] = "x" }, new PdfFormFillOptions { Password = "user" });
+                }
+            }
+            catch (DocumentValidationException exception) when (exception.Message.Contains("permissions", StringComparison.Ordinal))
+            {
+                refused++;
+            }
+        }
+
+        Require(refused == 2, "filling and flattening are refused by the permissions: " + refused);
+        Require(PdfForm.Fill(new MemoryStream(locked.ToArray()), new MemoryStream(), new Dictionary<string, string> { ["name"] = "x" },
+            new PdfFormFillOptions { Password = "owner" }).Warnings.Count == 0, "the owner may fill");
     }
 
     private static void ReadsForeignFieldTree()
@@ -448,6 +518,17 @@ internal static class PdfFormChecks
         var pdf = Encoding.Latin1.GetString(bytes);
         Require(pdf.Contains("/SigFlags 3") && pdf.Contains("/FT /Tx"), "A signed document keeps the signature field and the form field.");
         Require(PdfSignatureReader.Read(bytes).Single().IsValid, "The signature of a document with a form field is valid.");
+
+        // Review: flattening every field keeps the signature (it is no field to draw); named, it is reported and kept.
+        var (flat, all) = Flatten(bytes);
+        Require(PdfSignatureReader.Read(flat).Count == 1 && all.Warnings.Count == 0, "flattening keeps the signature");
+        var signatureName = PdfForm.Read(new MemoryStream(bytes)).Fields.Single(field => field.Kind == PdfFormFieldKind.Signature).Name;
+        var (_, named) = Flatten(bytes, [signatureName]);
+        Require(named.Warnings.Any(warning => warning.Message.Contains("is a signature", StringComparison.Ordinal)), "a named signature is reported");
+
+        // A form field updated after signing: the signature stays valid over its revision.
+        var (filled, _) = Fill(bytes, new() { ["name"] = "Ada" });
+        Require(PdfSignatureReader.Read(filled).Single().IsValid && PdfForm.Read(new MemoryStream(filled)).Fields.Single(field => field.Name == "name").Value == "Ada", "filled after signing");
     }
 
     private static void RoundTripsDocx()

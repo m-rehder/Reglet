@@ -212,7 +212,7 @@ internal sealed class PdfStructureTree
             }
             else if (element.Content is { } content)
             {
-                dict.WriteDictionary(k =>
+                void Marked(PdfTokenWriter k)
                 {
                     k.WriteName("Type");
                     k.WriteName("MCR");
@@ -220,7 +220,25 @@ internal sealed class PdfStructureTree
                     k.WriteReference(content.Page);
                     k.WriteName("MCID");
                     k.WriteInteger(content.Mcid);
-                });
+                }
+
+                if (element.Children.Count == 0)
+                {
+                    dict.WriteDictionary(Marked);
+                }
+                else
+                {
+                    // Content and elements in it (a form field in a table cell or text box): both are kids, or the
+                    // elements would be unreachable from the tree.
+                    dict.WriteArray(kids =>
+                    {
+                        kids.WriteDictionary(Marked);
+                        foreach (var child in element.Children)
+                        {
+                            kids.WriteReference(child);
+                        }
+                    });
+                }
             }
             else
             {

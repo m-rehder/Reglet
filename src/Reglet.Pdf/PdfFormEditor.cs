@@ -149,7 +149,10 @@ internal sealed class PdfAcroFormTree
         var fields = file.Array(tree.AcroForm.Get("Fields"))?.Items ?? [];
         for (var top = 0; top < fields.Count; top++)
         {
-            tree.Visit(fields[top], null, null, new Inherited(null, 0, null, null, null, 0, null), 0, top, warnings);
+            // The form's own /DA and /Q are the defaults of every field (ISO 32000-1, 12.7.3.3).
+            var formAppearance = file.Resolve(tree.AcroForm.Get("DA")) is PdfString da ? Encoding.Latin1.GetString(da.Bytes) : null;
+            var formAlignment = (int)(file.Integer(tree.AcroForm.Get("Q")) ?? 0);
+            tree.Visit(fields[top], null, null, new Inherited(null, 0, null, null, formAppearance, formAlignment, null), 0, top, warnings);
         }
 
         if (tree.AcroForm.Get("XFA") is not null)
@@ -260,13 +263,23 @@ internal sealed class PdfFormEditor
     private readonly Dictionary<FontFace, PdfEmbeddedFont> _embedded = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<FontFace> _restricted = new(ReferenceEqualityComparer.Instance);
 
-    private PdfFormEditor(byte[] bytes, List<string> warnings, PdfFormFillOptions options)
+    private PdfFormEditor(byte[] bytes, List<string> warnings, PdfFormFillOptions options, bool flatten)
     {
         _options = options;
+        _original = bytes;
         _file = PdfFile.Load(bytes, options.Password);
-        if (_file.IsEncrypted)
+
+        // An encrypted file opened with the user password keeps its permissions (/P, ISO 32000-1 table 22): filling needs
+        // bit 6 (annotations and forms) or 9 (fill forms), flattening bit 4 (change the contents). The owner may do all.
+        if (_file.IsEncrypted && _file.Encryptor is { Owner: false } user)
         {
-            _ = _file.Encryptor; // opens the security handler now: a wrong password fails before anything is written
+            var allowed = flatten ? (user.Permissions & (1 << 3)) != 0 : (user.Permissions & ((1 << 5) | (1 << 8))) != 0;
+            if (!allowed)
+            {
+                throw new DocumentValidationException(flatten
+                    ? "PDF: the form does not allow changing its contents (its permissions); open it with the owner password to flatten it."
+                    : "PDF: the form does not allow filling its fields (its permissions); open it with the owner password to fill it.");
+            }
         }
 
         _warnings = warnings;
@@ -282,7 +295,7 @@ internal sealed class PdfFormEditor
     internal static (byte[] Result, List<string> Warnings) Fill(byte[] bytes, IReadOnlyDictionary<string, string> values, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings, options);
+        var editor = new PdfFormEditor(bytes, warnings, options, flatten: false);
         if (options.FontFamily is { } family && (options.Fonts is null || !options.Fonts.Contains(family)))
         {
             warnings.Add($"PDF: the font family \"{family}\" is not in the fonts of the options; values are drawn without it.");
@@ -308,8 +321,14 @@ internal sealed class PdfFormEditor
     internal static (byte[] Result, List<string> Warnings) Flatten(byte[] bytes, HashSet<string>? names, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings, options);
-        var chosen = editor._tree.Fields.Where(field => names is null || names.Contains(field.Name)).ToList();
+        var editor = new PdfFormEditor(bytes, warnings, options, flatten: true);
+        // A signature stays: flattening it would remove the signature from the file. Named, it is reported and kept.
+        var chosen = editor._tree.Fields.Where(field => (names is null || names.Contains(field.Name)) && field.Kind != PdfFormFieldKind.Signature).ToList();
+        foreach (var signature in editor._tree.Fields.Where(field => field.Kind == PdfFormFieldKind.Signature && names?.Contains(field.Name) == true))
+        {
+            warnings.Add($"PDF: the field \"{signature.Name}\" is a signature; it is not flattened, so the signature stays.");
+        }
+
         foreach (var name in names?.Where(name => editor._tree.Fields.All(field => field.Name != name)) ?? [])
         {
             warnings.Add($"PDF: no field is named \"{name}\"; nothing is flattened for it.");
@@ -690,7 +709,10 @@ internal sealed class PdfFormEditor
             content.Append(Encoding.ASCII.GetString(new PdfContentWriter().ShowShapedGlyphs(glyphs).ToArray()));
         }
 
-        var single = (text.Replace('\n', ' ').Replace('\r', ' '));
+        // A password field shows a star for each character, never the value.
+        var single = (field.Flags & (1 << 13)) != 0 && field.Type == "Tx"
+            ? new string('*', text.EnumerateRunes().Count())
+            : text.Replace('\n', ' ').Replace('\r', ' ');
         var middle = (height - size) / 2 + size * 0.22;
         if ((field.Flags & (1 << 24)) != 0 && field.MaxLength is > 0 and var cells && !field.Multiline && entries is null)
         {
@@ -1147,11 +1169,26 @@ internal sealed class PdfFormEditor
     private void Change(int number, string key, PdfValue? value)
         => (_changes.TryGetValue(number, out var changes) ? changes : _changes[number] = [])[key] = value;
 
+    private readonly byte[] _original;
+
     private byte[] Complete()
     {
+        // Nothing to change (no value filled, nothing flattened): the file as it is, without an empty revision.
+        if (_changes.Count == 0 && _embedded.Count == 0)
+        {
+            return _original;
+        }
+
         foreach (var embedded in _embedded.Values)
         {
             PdfTrueTypeFontManager.Write(_update, embedded);
+        }
+
+        // The update writes revisions with generation 0 and refers to objects as generation 0, as Reglet parses them; a
+        // form whose objects have another generation may then be read differently by strict readers.
+        if (_changes.Keys.FirstOrDefault(number => _file.GenerationOf(number) != 0) is var other and > 0)
+        {
+            _warnings.Add($"PDF: object {other} of the form has generation {_file.GenerationOf(other)}; the update writes generation 0, which strict readers may not match.");
         }
 
         foreach (var (number, changes) in _changes)

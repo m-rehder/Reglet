@@ -41,7 +41,7 @@
    2c exist DOCX and ODT report a form field as not written.
 6. **Later:** existing AcroForms are read, filled and flattened since ADR-0052 (2026-12-03). PDF fields are tagged
    (a `Form` structure element in the reading order whose `OBJR` names the widget, which carries `/StructParent`), and
-   a field of a header or footer is one field whose widgets, one per page, share its value (2026-12-03; DOCX wrote
+   a field of a header or footer is one field whose widgets, one per page, share its value and are tagged too (2026-12-03; DOCX wrote
    header fields already, ODT still reports them: its headers live in styles.xml, the controls in content.xml).
    **Also (ADR-0051, 2026-12-03):** fields in HTML (read and written) and in text boxes, so a positioned area places a
    field at a fixed place.

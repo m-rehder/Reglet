@@ -450,6 +450,12 @@ internal sealed class PdfDecryptor : IPdfEncryptor
     private readonly Method _embeddedFiles;
     private readonly bool _encryptMetadata;
 
+    /// <summary>Whether the file was opened with the owner password, which grants every right.</summary>
+    public bool Owner { get; private init; }
+
+    /// <summary>The permission bits of <c>/P</c> (ISO 32000-1, table 22); all set when the file names none.</summary>
+    public int Permissions { get; private init; } = -1;
+
     private PdfDecryptor(byte[] key, PdfDictionary encrypt, int revision, bool encryptMetadata)
     {
         _key = key;
@@ -529,7 +535,7 @@ internal sealed class PdfDecryptor : IPdfEncryptor
             PdfStandardSecurity.PadPassword(password), owner, permissions, id, revision, keyLength, encryptMetadata);
         if (Verify(userKey, user, id, revision))
         {
-            return new PdfDecryptor(userKey, encrypt, revision, encryptMetadata);
+            return new PdfDecryptor(userKey, encrypt, revision, encryptMetadata) { Permissions = permissions };
         }
 
         var recovered = PdfStandardSecurity.RecoverUserPassword(password ?? string.Empty, owner, revision, keyLength);
@@ -537,7 +543,7 @@ internal sealed class PdfDecryptor : IPdfEncryptor
             recovered, owner, permissions, id, revision, keyLength, encryptMetadata);
         if (Verify(ownerKey, user, id, revision))
         {
-            return new PdfDecryptor(ownerKey, encrypt, revision, encryptMetadata);
+            return new PdfDecryptor(ownerKey, encrypt, revision, encryptMetadata) { Owner = true, Permissions = permissions };
         }
 
         throw new DocumentValidationException(WrongPassword);
@@ -624,7 +630,7 @@ internal sealed class PdfDecryptor : IPdfEncryptor
         if (HashV5(passwordBytes, userValidationSalt, [], revision).AsSpan(0, 32).SequenceEqual(user.AsSpan(0, 32)))
         {
             var intermediate = HashV5(passwordBytes, user.AsSpan(40, 8).ToArray(), [], revision);
-            return new PdfDecryptor(Aes256DecryptNoPad(intermediate, userEncrypted), encrypt, revision, encryptMetadata);
+            return new PdfDecryptor(Aes256DecryptNoPad(intermediate, userEncrypted), encrypt, revision, encryptMetadata) { Permissions = (int)(Integer(encrypt.Get("P")) ?? -1) };
         }
 
         // Owner password: the hash input additionally binds the first 48 bytes of /U.
@@ -632,7 +638,7 @@ internal sealed class PdfDecryptor : IPdfEncryptor
         if (HashV5(passwordBytes, owner.AsSpan(32, 8).ToArray(), userVector, revision).AsSpan(0, 32).SequenceEqual(owner.AsSpan(0, 32)))
         {
             var intermediate = HashV5(passwordBytes, owner.AsSpan(40, 8).ToArray(), userVector, revision);
-            return new PdfDecryptor(Aes256DecryptNoPad(intermediate, ownerEncrypted), encrypt, revision, encryptMetadata);
+            return new PdfDecryptor(Aes256DecryptNoPad(intermediate, ownerEncrypted), encrypt, revision, encryptMetadata) { Owner = true, Permissions = (int)(Integer(encrypt.Get("P")) ?? -1) };
         }
 
         throw new DocumentValidationException(WrongPassword);

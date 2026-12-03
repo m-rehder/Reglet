@@ -20,10 +20,10 @@ internal sealed class PdfIncrementalUpdate : IPdfObjectSink
     private int _next;
 
     /// <summary>
-    /// prepares an update for the loaded file. The catalog must be reachable and the file must
-    /// not be encrypted: the appended objects would need the file key.
+    /// prepares an update for the loaded file. The catalog must be reachable. An encrypted file (opened with its
+    /// password) gets an update whose strings and streams are encrypted with its own key and method (ADR-0052).
     /// </summary>
-    /// <exception cref="DocumentValidationException">The file has no catalog, no startxref or is encrypted.</exception>
+    /// <exception cref="DocumentValidationException">The file has no catalog or no startxref.</exception>
     public PdfIncrementalUpdate(PdfFile file, byte[] existing)
     {
         ArgumentNullException.ThrowIfNull(file);

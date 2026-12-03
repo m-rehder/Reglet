@@ -43,8 +43,13 @@ from data and, for archiving or sending, turn the filled fields into plain page 
 - **Encrypted forms** (2026-12-03): `PdfFormFillOptions.Password` opens them (user or owner password; none tries the
   empty one, as forms often have only an owner password). The update encrypts its strings and streams with the file's
   own key and method (RC4, AES-128 or AES-256, the object key where the method uses one) and names `/Encrypt` in its
-  trailer; checked with Reglet's AES-256 and a LibreOffice form in RC4 128 bit (poppler reads the result). The
-  permissions of `/P` are not enforced, as they are not when reading.
+  trailer; checked with Reglet's AES-256 and a LibreOffice form in RC4 128 bit (poppler reads the result). Opened with
+  the user password, the permissions of `/P` hold: filling needs bit 6 or 9, flattening bit 4, else an error says to use
+  the owner password; the owner may do all.
+- **Review (2026-12-03):** a field without `/DA` and `/Q` takes those of the AcroForm (ISO 32000-1, 12.7.3.3); a
+  password field (bit 14) draws a star per character, never the value; `Flatten` leaves signature fields alone (it would
+  remove the signature) and reports a named one; nothing to change returns the file unchanged, without an empty
+  revision; an object of a generation other than 0 is reported (the update writes generation 0).
 - **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
   fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
   not run, so computed fields keep their old value), a value no font can show (WinAnsi, nor a font of the options; the field

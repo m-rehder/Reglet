@@ -649,6 +649,8 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
     /// <c>title</c> as tool tip, and the size from the CSS <c>width</c> and <c>height</c>. Buttons, hidden and file
     /// inputs are reported and left out.
     /// </summary>
+    private static string TrimFirstBreak(string text) => text.StartsWith("\r\n", StringComparison.Ordinal) ? text[2..] : text.StartsWith('\n') ? text[1..] : text;
+
     private static FormField Resized(FormField field, Length width, Length height) => new(field.Kind, field.Name, width, height, field.Options)
     {
         Value = field.Value,
@@ -711,7 +713,8 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
             {
                 Value = fieldKind switch
                 {
-                    FormFieldKind.Text => name == "textarea" ? element.TextContent().TrimStart('\n') : element.Attribute("value"),
+                    // A text area drops one line break right after its start tag, as HTML does.
+                    FormFieldKind.Text => name == "textarea" ? TrimFirstBreak(element.TextContent()) : element.Attribute("value"),
                     FormFieldKind.DropDown => entries.Where(option => option.Attribute("selected") is not null)
                         .Select(option => Collapse(option.TextContent()).Trim()).FirstOrDefault(text => text.Length > 0),
                     _ => null,

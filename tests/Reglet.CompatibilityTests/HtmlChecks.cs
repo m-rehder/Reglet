@@ -206,6 +206,8 @@ internal static class HtmlChecks
         Require(country.Options is ["DE", "CH"] && country.Value == "CH", "drop-down with an option group");
         var note = fields.Single(field => field.Name == "note");
         Require(note.Multiline && note.ReadOnly && note.Value!.StartsWith("Line 1", StringComparison.Ordinal), "text area: " + note.Value);
+        var breaks = Blocks(Read("<textarea name=\"t\">\n\nkeep</textarea>")).OfType<FormField>().Single();
+        Require(breaks.Value == "\nkeep", "a text area drops one line break after its tag: " + breaks.Value?.Replace("\n", "\\n"));
         var cell = ((TableBlock)blocks.First(block => block is TableBlock)).Rows[0].Cells[1].Blocks.OfType<FormField>().Single();
         Require(cell.Name == "a_b", "a field in a cell, its name without a period: " + cell.Name);
         Require(fields.Any(field => field.Name == "Field1"), "a nameless field is numbered");

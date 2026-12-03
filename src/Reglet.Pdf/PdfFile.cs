@@ -263,6 +263,18 @@ internal sealed class PdfFile
         return value ?? PdfValue.Null;
     }
 
+    /// <summary>The generation of an object stored at an offset (0 for one in an object stream or unknown).</summary>
+    internal int GenerationOf(int number)
+    {
+        if (!_offsets.TryGetValue(number, out var offset) || offset < 0 || offset >= _data.Length)
+        {
+            return 0;
+        }
+
+        var parser = new PdfObjectParser(new PdfLexer(_data, (int)offset));
+        return parser.Peek(0).Kind == PdfTokenKind.Integer && parser.Peek(1).Kind == PdfTokenKind.Integer ? (int)parser.Peek(1).Integer : 0;
+    }
+
     public PdfValue GetObject(int number)
     {
         if (_cache.TryGetValue(number, out var cached))
