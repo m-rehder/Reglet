@@ -18,6 +18,7 @@ internal sealed class PdfFormWriter
     private readonly Dictionary<string, RadioGroup> _groups = new(StringComparer.Ordinal);
     private readonly Dictionary<FormField, BandField> _band = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<FormField> _bandSeen = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, BandField> _bandNames = new(StringComparer.Ordinal);
 
     internal PdfFormWriter(PdfFileWriter file, PdfFontCatalog fonts, int resourcesObject, UnsupportedFeatureHandler handler, bool pdfA)
     {
@@ -70,14 +71,24 @@ internal sealed class PdfFormWriter
         {
             if (!_band.TryGetValue(field, out band))
             {
-                if (!_names.Add(field.Name))
+                // A field of the same name and kind in another header (a first page's own) is the same field: one more widget.
+                if (_bandNames.TryGetValue(field.Name, out var named) && named.Field.Kind == field.Kind)
                 {
-                    return Duplicate(field);
+                    band = named;
+                }
+                else
+                {
+                    if (!_names.Add(field.Name))
+                    {
+                        return Duplicate(field);
+                    }
+
+                    band = new BandField(field, _file.ReserveObject());
+                    _bandNames[field.Name] = band;
+                    Fields.Add(band.Object);
                 }
 
-                band = new BandField(field, _file.ReserveObject());
                 _band[field] = band;
-                Fields.Add(band.Object);
             }
         }
         else if (!_names.Add(field.Name))

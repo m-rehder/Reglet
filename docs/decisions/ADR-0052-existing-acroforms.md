@@ -49,7 +49,9 @@ from data and, for archiving or sending, turn the filled fields into plain page 
 - **Review (2026-12-03):** a field without `/DA` and `/Q` takes those of the AcroForm (ISO 32000-1, 12.7.3.3); a
   password field (bit 14) draws a star per character, never the value; `Flatten` leaves signature fields alone (it would
   remove the signature) and reports a named one; nothing to change returns the file unchanged, without an empty
-  revision; an object of a generation other than 0 is reported (the update writes generation 0).
+  revision; an object of a generation other than 0 is reported (the update writes generation 0). Read, fill and flatten
+  run in `ReaderGuard.Run`, like the other PDF entry points; RC4 and AES-128 updates are checked against poppler's
+  `pdftotext` when it is installed.
 - **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
   fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
   not run, so computed fields keep their old value), a value no font can show (WinAnsi, nor a font of the options; the field

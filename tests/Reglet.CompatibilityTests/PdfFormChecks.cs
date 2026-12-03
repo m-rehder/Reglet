@@ -24,6 +24,8 @@ internal static class PdfFormChecks
             FillsCombsRichTextAndLists();
             FillsEncryptedForm();
             FillsReviewCases();
+            FillsLegacyEncryptionForPoppler();
+            RejectsMalformedFormsCleanly();
             TagsFields();
             WritesFieldsInBands();
             Console.WriteLine("Form fields: all checks passed.");
@@ -226,6 +228,14 @@ internal static class PdfFormChecks
         var (flat, _) = Flatten(filled);
         var pages = DocumentReader.ReadPdfPages(new MemoryStream(flat));
         Require(pages.Count == 3 && pages.All(page => page.Contains("R-2", StringComparison.Ordinal)), "the value on every page: " + string.Join(" / ", pages));
+
+        // The same name in the first page's own header is the same field, not a duplicate.
+        var first = section with { FirstHeader = new HeaderFooter(new FormField(FormFieldKind.Text, "reference") { Value = "R-1" }) };
+        using var both = new MemoryStream();
+        var bothWritten = DocumentWriter.WriteAsync(new PortableDocument(new DocumentMetadata(), first), both, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        Require(bothWritten.Warnings.Count == 0 && PdfForm.Read(new MemoryStream(both.ToArray())).Fields.Count == 1
+            && System.Text.RegularExpressions.Regex.IsMatch(Encoding.Latin1.GetString(both.ToArray()), @"/Kids \[\d+ 0 R \d+ 0 R \d+ 0 R \]"),
+            "first and other headers share the field: " + string.Join(" | ", bothWritten.Warnings.Select(warning => warning.Message)));
     }
 
     private static void TagsFields()
@@ -258,6 +268,114 @@ internal static class PdfFormChecks
         var form = System.Text.RegularExpressions.Regex.Match(cell, @"(\d+) 0 obj\n<</Type /StructElem /S /Form /P (\d+) 0 R");
         var parentObject = System.Text.RegularExpressions.Regex.Match(cell, form.Groups[2].Value + @" 0 obj\n<</Type /StructElem [^\n]*");
         Require(form.Success && parentObject.Value.Contains(form.Groups[1].Value + " 0 R", StringComparison.Ordinal), "the Form element is reachable: " + parentObject.Value);
+    }
+
+    private static void FillsLegacyEncryptionForPoppler()
+    {
+        // RC4 128 bit and AES-128 forms, filled and flattened with the user password, as poppler reads them: the update's
+        // strings and streams use the form's own method. Skipped without pdftotext.
+        foreach (var aes in new[] { false, true })
+        {
+            var form = LegacyEncryptedForm(aes);
+            var options = new PdfFormFillOptions { Password = "user" };
+            using var filled = new MemoryStream();
+            Require(PdfForm.Fill(new MemoryStream(form), filled, new Dictionary<string, string> { ["enc"] = "Poppler reads me" }, options).Warnings.Count == 0, "filled");
+            using var flat = new MemoryStream();
+            PdfForm.Flatten(new MemoryStream(filled.ToArray()), flat, options: options);
+            Require(PdfForm.Read(new MemoryStream(flat.ToArray()), new PdfReadOptions { Password = "user" }).Fields.Count == 0, "flattened");
+            if (Poppler(flat.ToArray(), "user") is { } text)
+            {
+                Require(text.Contains("Poppler reads me", StringComparison.Ordinal), (aes ? "AES-128" : "RC4") + " update read by poppler: " + text);
+            }
+        }
+    }
+
+    /// <summary>A one-field form encrypted with RC4 128 bit (V2 R3) or AES-128 (V4 R4), user password "user".</summary>
+    private static byte[] LegacyEncryptedForm(bool aes)
+    {
+        var id = Enumerable.Range(1, 16).Select(value => (byte)value).ToArray();
+        var revision = aes ? 4 : 3;
+        var owner = PdfStandardSecurity.ComputeOwnerEntry("owner", "user", revision, 16);
+        var key = PdfStandardSecurity.ComputeEncryptionKey(PdfStandardSecurity.PadPassword("user"), owner, -4, id, revision, 16);
+        var user = PdfStandardSecurity.ComputeUserEntry(key, id, revision);
+        var objectKey = PdfStandardSecurity.ComputeObjectKey(key, 4, 0, aes);
+        var name = Encoding.ASCII.GetBytes("enc");
+        byte[] encryptedName;
+        if (aes)
+        {
+            using var cipher = System.Security.Cryptography.Aes.Create();
+            cipher.Key = objectKey;
+            var iv = new byte[16];
+            encryptedName = [.. iv, .. cipher.EncryptCbc(name, iv)];
+        }
+        else
+        {
+            encryptedName = PdfStandardSecurity.Rc4(objectKey, name);
+        }
+
+        var filters = aes ? "/V 4 /R 4 /CF << /StdCF << /CFM /AESV2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF" : "/V 2 /R 3";
+        var plain = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>",
+            $"<< /T <{Convert.ToHexString(encryptedName)}> /FT /Tx /Subtype /Widget /Rect [20 300 380 330] /P 3 0 R >>",
+            $"<< /Filter /Standard {filters} /Length 128 /P -4 /O <{Convert.ToHexString(owner)}> /U <{Convert.ToHexString(user)}> >>");
+        var hex = Convert.ToHexString(id);
+        return Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(plain).Replace("/Root 1 0 R", $"/Root 1 0 R /Encrypt 5 0 R /ID [<{hex}><{hex}>]", StringComparison.Ordinal));
+    }
+
+    /// <summary>The text pdftotext reads, or null when poppler is not installed.</summary>
+    private static string? Poppler(byte[] pdf, string password)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"reglet-form-{Guid.NewGuid():N}.pdf");
+        try
+        {
+            File.WriteAllBytes(path, pdf);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pdftotext", ["-upw", password, path, "-"])
+                { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var text = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(60_000);
+            return process.ExitCode == 0 ? text : "pdftotext failed: " + process.StandardError.ReadToEnd();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return null; // not installed
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static void RejectsMalformedFormsCleanly()
+    {
+        // Damaged copies of a filled form: reading, filling and flattening either work or fail with a Reglet error.
+        var form = Pdf(Document(Text("x"), new FormField(FormFieldKind.Text, "name") { Value = "Ada" }, new FormField(FormFieldKind.CheckBox, "ok")));
+        var random = new Random(7);
+        for (var round = 0; round < 150; round++)
+        {
+            var damaged = (byte[])form.Clone();
+            for (var flip = 0; flip < 8; flip++)
+            {
+                damaged[random.Next(damaged.Length)] = (byte)"0123456789/<>[]() R"[random.Next(19)];
+            }
+
+            foreach (var action in new Action[]
+            {
+                () => PdfForm.Read(new MemoryStream(damaged)),
+                () => PdfForm.Fill(new MemoryStream(damaged), new MemoryStream(), new Dictionary<string, string> { ["name"] = "x", ["ok"] = "true" }),
+                () => PdfForm.Flatten(new MemoryStream(damaged), new MemoryStream()),
+            })
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception exception) when (exception is IRegletError)
+                {
+                }
+            }
+        }
     }
 
     private static void FillsReviewCases()

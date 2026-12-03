@@ -95,10 +95,16 @@ public static class PdfForm
     public static PdfFormReadResult Read(Stream source, PdfReadOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var file = PdfFile.Load(ReaderGuard.ReadAllBounded(source, "PDF"), options?.Password);
-        var warnings = new List<string>();
-        var tree = PdfAcroFormTree.Load(file, warnings);
-        return new PdfFormReadResult([.. tree.Fields.Select(field => field.Describe(file, tree))], [.. warnings.Select(message => new ReadWarning(message))]);
+        var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
+
+        // A malformed file is a DocumentValidationException, as with the other PDF readers.
+        return ReaderGuard.Run("PDF", () =>
+        {
+            var file = PdfFile.Load(bytes, options?.Password);
+            var warnings = new List<string>();
+            var tree = PdfAcroFormTree.Load(file, warnings);
+            return new PdfFormReadResult([.. tree.Fields.Select(field => field.Describe(file, tree))], [.. warnings.Select(message => new ReadWarning(message))]);
+        });
     }
 
     /// <summary>
@@ -119,7 +125,7 @@ public static class PdfForm
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(values);
         var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
-        var (result, warnings) = PdfFormEditor.Fill(bytes, values, options ?? new PdfFormFillOptions());
+        var (result, warnings) = ReaderGuard.Run("PDF", () => PdfFormEditor.Fill(bytes, values, options ?? new PdfFormFillOptions()));
         destination.Write(result);
         return new WriteResult(warnings.Select(message => new WriteWarning(message)));
     }
@@ -141,7 +147,7 @@ public static class PdfForm
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
-        var (result, warnings) = PdfFormEditor.Flatten(bytes, names?.ToHashSet(StringComparer.Ordinal), options ?? new PdfFormFillOptions());
+        var (result, warnings) = ReaderGuard.Run("PDF", () => PdfFormEditor.Flatten(bytes, names?.ToHashSet(StringComparer.Ordinal), options ?? new PdfFormFillOptions()));
         destination.Write(result);
         return new WriteResult(warnings.Select(message => new WriteWarning(message)));
     }
