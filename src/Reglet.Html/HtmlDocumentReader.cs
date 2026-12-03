@@ -520,6 +520,22 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
 
         var style = HtmlStyles.ParagraphOf(element, outerStyle);
+        if (name is "p" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
+        {
+            // Only the element's own paragraph takes its top and bottom margin (a div's would go to every paragraph in it).
+            var (top, bottom, _) = HtmlStyles.Margins(element, inner.Size ?? BaseSize);
+            var heading = name[0] == 'h';
+            if (top is not null || bottom is not null)
+            {
+                style = (style ?? ParagraphStyle.Default) with
+                {
+                    // A heading with one margin keeps the default of the other (the PDF takes both defaults only when neither is set).
+                    SpaceBefore = top is { } t ? Length.FromPoints(t) : heading ? Typography.HeadingSpaceBefore : null,
+                    SpaceAfter = bottom is { } b ? Length.FromPoints(b) : heading ? Typography.HeadingSpaceAfter : null,
+                };
+            }
+        }
+
         switch (name)
         {
             case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
@@ -540,7 +556,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 if (builder.Inlines.Count > 0)
                 {
                     Count();
-                    output.Add(new Heading((HeadingLevel)(name[1] - '0'), builder.Inlines.ToArray()));
+                    output.Add(new Heading((HeadingLevel)(name[1] - '0'), builder.Inlines.ToArray()) { Style = style ?? ParagraphStyle.Default });
                 }
 
                 output.AddRange(builder.Images);
@@ -818,12 +834,16 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 ? new ParagraphBorder()
                 : ParagraphBorder.None;
             var percents = ColumnPercents(table, rows, tableRows);
+            // table-layout:fixed as in a browser: the widths of the first row (or col elements), the rest shared equally,
+            // whatever the content; a word wider than its column breaks inside.
+            var fixedLayout = HtmlStyles.Declarations(table.Attribute("style")).GetValueOrDefault("table-layout")?.Trim().Equals("fixed", StringComparison.OrdinalIgnoreCase) == true;
             output.Add(new TableBlock(tableRows)
             {
                 Border = border,
                 ColumnWidthPercents = percents,
-                AutoFit = percents is null,
-                WidthPercent = Percent(table) is { } tableWidth && tableWidth <= TableBlock.MaxWidthPercent ? tableWidth : null,
+                AutoFit = percents is null && !fixedLayout,
+                FixedColumnWidths = fixedLayout,
+                WidthPercent = TableWidthPercent(table),
             });
         }
         catch (ArgumentException)
@@ -877,6 +897,30 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
 
         return declared.Select(percent => percent ?? (100 - known) / missing).ToArray();
+    }
+
+    /// <summary>
+    /// The width of a table in percent of the text width: a percent width as it is, an absolute one (cm, mm, in, pt, px)
+    /// against the text width of the default page, at most 100 % (a table wider than the text shrinks to it, as Reglet
+    /// does with wide tables).
+    /// </summary>
+    // shortcut: an absolute width is measured against the default page (A4, 1 in margins), not the section's; a page set
+    // later with other margins changes the result only for tables narrower than the text.
+    private static double? TableWidthPercent(HtmlNode table)
+    {
+        if (Percent(table) is { } percent)
+        {
+            return percent <= TableBlock.MaxWidthPercent ? percent : null;
+        }
+
+        var value = (HtmlStyles.Declarations(table.Attribute("style")).GetValueOrDefault("width") ?? table.Attribute("width"))?.Trim();
+        if (value is null || value.EndsWith('%') || value.EndsWith("em", StringComparison.OrdinalIgnoreCase) || HtmlStyles.ParseLength(value, BaseSize) is not { } points || points <= 0)
+        {
+            return null;
+        }
+
+        var textWidth = PageSize.A4.Width.Points - PageMargins.Normal.Left.Points - PageMargins.Normal.Right.Points;
+        return Math.Min(100, Math.Max(1, points / textWidth * 100));
     }
 
     /// <summary>A width in percent from the <c>style</c> or the <c>width</c> attribute; null for other units.</summary>

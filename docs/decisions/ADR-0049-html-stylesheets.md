@@ -32,8 +32,18 @@ a test document of 6 printed pages in Chrome gave 28 pages in the PDF.
 ## Consequences
 
 - Generated print HTML reads as it prints; the template designer (RegletTemplating) can take such documents as they are.
-- Still no CSS layout: `display`, floats, margins other than `margin-left`, and borders from rules are ignored as before.
+- Still no CSS layout: `display`, floats, padding and borders from rules are ignored as before.
 - Found with the same document: in an AutoFit table the PDF sized columns only by cells of one column, so a table whose
   text sat only in cells over two columns got columns as narrow as their padding (a letter per line). Such a cell's
   unbroken text now widens the columns it spans, shared in proportion to them, as in a browser; its longest word does not
   raise their minimum, so a long unbroken value breaks inside and does not squeeze the other columns.
+- With the same document, three properties a print stylesheet relies on (2026-12-03):
+  - `margin` (one to four values) and `margin-top`/`-bottom` on a paragraph or heading are its space before and after
+    (`h1 { margin: 0 }`); a heading with only one of them keeps the default of the other. Only the element's own
+    paragraph takes them: a `div`'s top margin would otherwise go to every paragraph in it. `margin-left` also comes from
+    the shorthand. Percent margins (of a width the reader does not know) and `auto` are left out. Headings now keep the
+    alignment and indent of their element as paragraphs do.
+  - `table-layout: fixed` is `FixedColumnWidths`: the widths of the first row or the `col` elements, the rest shared
+    equally, whatever the content (a long word breaks inside), as in a browser.
+  - An absolute table width (`width: 21cm`, also a pixel `width` attribute) is a share of the text width of the default
+    page (A4 with 1 in margins), at most 100 %: a table as wide as the sheet takes the text width.

@@ -240,11 +240,29 @@ internal static class HtmlStyles
         => ParseColor(Declarations(element.Attribute("style")).GetValueOrDefault("background-color")
             ?? Declarations(element.Attribute("style")).GetValueOrDefault("background") ?? element.Attribute("bgcolor"));
 
+    /// <summary>
+    /// The top, bottom and left margin of an element in points, from <c>margin</c> (one to four values, as in CSS) and
+    /// <c>margin-top</c>/<c>-bottom</c>/<c>-left</c>, which win; null where none is given or the value is not a length
+    /// (<c>auto</c>, percentages). Negative margins count as 0; em is measured against <paramref name="fontSize"/>.
+    /// </summary>
+    internal static (double? Top, double? Bottom, double? Left) Margins(HtmlNode element, double fontSize)
+    {
+        var style = Declarations(element.Attribute("style"));
+        // A percent margin is of the containing block's width, which the reader does not know; it is left out.
+        double? Length(string? value) => value?.TrimEnd().EndsWith('%') != true && ParseLength(value, fontSize) is { } points && points < 5000 ? Math.Max(0, points) : null;
+        var parts = style.GetValueOrDefault("margin")?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? [];
+        string? Part(params int[] indexes) => indexes.Where(index => index < parts.Length).Select(index => parts[index]).FirstOrDefault();
+        var top = Length(style.GetValueOrDefault("margin-top") ?? Part(0));
+        var bottom = Length(style.GetValueOrDefault("margin-bottom") ?? (parts.Length >= 3 ? parts[2] : Part(0)));
+        var left = Length(style.GetValueOrDefault("margin-left") ?? (parts.Length == 4 ? parts[3] : Part(1, 0)));
+        return (top, bottom, left);
+    }
+
     /// <summary>The paragraph style a block element asks for (alignment, left margin); null when it asks for none.</summary>
     internal static ParagraphStyle? ParagraphOf(HtmlNode element, ParagraphStyle? outer)
     {
         var alignment = AlignmentOf(element);
-        var margin = ParseLength(Declarations(element.Attribute("style")).GetValueOrDefault("margin-left"), 11);
+        var margin = Margins(element, 11).Left;
         if (alignment is null && margin is null or <= 0)
         {
             return outer;

@@ -14,6 +14,7 @@ internal static class HtmlChecks
             WriterKeepsCssClosed();
             ReadsTables();
             ReadsStylesheets();
+            ReadsMarginsAndTableLayout();
             ReadsPageFields();
             WritesAndRoundTrips();
             ConvertsToOtherFormats();
@@ -157,6 +158,29 @@ internal static class HtmlChecks
         Require(watch.Elapsed < TimeSpan.FromSeconds(2), "a long selector on a deep tree: " + watch.Elapsed);
         var huge = Read("<style>" + string.Concat(Enumerable.Repeat("p{color:#ff0000}", 20_000)) + "</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)));
         Require(huge.Warnings.Any(warning => warning.Message.Contains("too large", StringComparison.Ordinal)), "rules times elements past the limit leave the stylesheet out");
+    }
+
+    private static void ReadsMarginsAndTableLayout()
+    {
+        // margin on a paragraph or heading is its space before and after; a heading with one margin keeps the other default.
+        var blocks = Blocks(Read("<h1 style=\"margin:0\">A</h1><h2 style=\"margin-top:0\">B</h2><p style=\"margin:2pt 0 4pt\">c</p><p style=\"margin:1em 0 0 18pt;font-size:10pt\">d</p><h3>E</h3>"));
+        var none = ((Heading)blocks[0]).Style;
+        Require(none.SpaceBefore == Length.Zero && none.SpaceAfter == Length.Zero, "h1 margin:0: " + none.SpaceBefore + " " + none.SpaceAfter);
+        var top = ((Heading)blocks[1]).Style;
+        Require(top.SpaceBefore == Length.Zero && top.SpaceAfter == Typography.HeadingSpaceAfter, "h2 margin-top:0 keeps the space after");
+        var paragraph = ((Paragraph)blocks[2]).Style;
+        Require(paragraph.SpaceBefore?.Points == 2 && paragraph.SpaceAfter?.Points == 4, "p margin 2pt 0 4pt: " + paragraph.SpaceBefore + " " + paragraph.SpaceAfter);
+        var four = ((Paragraph)blocks[3]).Style;
+        Require(four.SpaceBefore?.Points == 10 && four.LeftIndent?.Points == 18, "em against the font size; the fourth value is the left margin: " + four.SpaceBefore + " " + four.LeftIndent);
+        Require(((Heading)blocks[4]).Style.SpaceBefore is null, "a heading without margin keeps the defaults of the writers");
+
+        // table-layout:fixed keeps the given (or equal) widths whatever the content; an absolute table width is a share of the text width.
+        var tables = Blocks(Read("<table style=\"table-layout:fixed;width:21cm\"><tr><td>a<td>b</table><table style=\"width:8cm\"><tr><td>a</table><table width=\"50%\"><tr><td>a</table>"));
+        var fixedTable = (TableBlock)tables[0];
+        Require(fixedTable.FixedColumnWidths && !fixedTable.AutoFit && fixedTable.WidthPercent == 100, "fixed layout, wider than the text: " + fixedTable.WidthPercent);
+        var narrow = (TableBlock)tables[1];
+        Require(narrow.AutoFit && Math.Abs(narrow.WidthPercent!.Value - (80 / 159.2 * 100)) < 0.01, "8cm of the A4 text width: " + narrow.WidthPercent);
+        Require(((TableBlock)tables[2]).WidthPercent == 50, "percent width as before");
     }
 
     private static void ReadsTables()
