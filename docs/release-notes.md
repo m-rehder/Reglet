@@ -1,6 +1,31 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.12.0
+
+### HTML: style sheets and print layout
+
+- The HTML reader applies the rules of `<style>` elements (ADR-0049): type, `*`, `.class` and `#id` selectors, their
+  compounds, the descendant and child combinators, ordered by specificity with the `style` attribute last. Rules for
+  print and all media apply (`@media print`, `<style media="print">`), screen-only ones do not. HTML that programs write
+  for printing, with its formatting in the head, now reads as it prints. Selectors with attributes, pseudo-classes or
+  sibling combinators are reported and left out; limits keep large or crafted style sheets from slowing the reader.
+- `margin` (one to four values) and `margin-top`/`-bottom` on paragraphs and headings are their space before and after;
+  headings keep their element's alignment and indent.
+- `table-layout: fixed` keeps the given column widths (or equal ones) whatever the content; an absolute table width
+  (`21cm`, a pixel `width` attribute) is a share of the text width, at most all of it.
+- `HtmlDocumentReader.ToXhtml(html)` (ADR-0050) writes any HTML, HTML 4 included (unclosed `<meta>` and `<br>`, implied
+  end tags, unquoted attributes), as XHTML an XML parser reads, from the tree the reader sees.
+
+### PDF tables
+
+- In a table sized by its content (`AutoFit`), cells spanning several columns now widen those columns to their text.
+  They were not measured, so a table whose text stood only in such cells got columns as narrow as their padding, one
+  letter per line. Tables with merged cells may therefore wrap differently than in 1.11; the longest word of a merged
+  cell does not raise the minimum, so a long unbroken value still breaks inside instead of squeezing other columns.
+
+### Gallery
+
+- Two new examples, 47 in all: a positioned area (a form head) and an OpenDocument spreadsheet.
 
 ### MCP server
 
