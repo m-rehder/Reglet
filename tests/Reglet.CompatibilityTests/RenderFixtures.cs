@@ -121,8 +121,23 @@ internal static class RenderFixtures
         Span<byte> length = stackalloc byte[4];
         BinaryPrimitives.WriteInt32BigEndian(length, data.Length);
         target.AddRange(length.ToArray());
-        target.AddRange(Encoding.ASCII.GetBytes(type));
+        var name = Encoding.ASCII.GetBytes(type);
+        target.AddRange(name);
         target.AddRange(data);
-        target.AddRange(new byte[4]);
+
+        // The CRC over type and data (ISO/IEC 15948): with zeros LibreOffice dropped the image, so the fixture showed none.
+        var crc = 0xFFFFFFFFu;
+        foreach (var value in name.Concat(data))
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 1) != 0 ? 0xEDB88320 ^ (crc >> 1) : crc >> 1;
+            }
+        }
+
+        Span<byte> checksum = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(checksum, ~crc);
+        target.AddRange(checksum.ToArray());
     }
 }
