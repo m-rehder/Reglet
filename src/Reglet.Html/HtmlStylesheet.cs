@@ -20,6 +20,12 @@ internal static class HtmlStylesheet
     /// <summary>The most rule parts times elements the reader matches; a larger stylesheet on a larger document is left out.</summary>
     private const long MaxWork = 20_000_000;
 
+    /// <summary>
+    /// The most declarations copied into the elements' styles (each match counts at least one); a rule with many
+    /// declarations matching many elements would otherwise fill the memory.
+    /// </summary>
+    private const long MaxCopies = 2_000_000;
+
     /// <summary>The most compounds in one selector; @media blocks nested deeper than <see cref="MaxNesting"/> are left out.</summary>
     private const int MaxParts = 32;
 
@@ -65,16 +71,30 @@ internal static class HtmlStylesheet
             return;
         }
 
+        // The class words of each element once: split per rule, a long class attribute cost rules × its length.
+        var classes = elements.Select(element => element.Attribute("class") is { } value
+            ? new HashSet<string>(value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal)
+            : NoClasses).ToArray();
+
         // Rule by rule (so in their order), each with its own memo of the ancestor searches.
         var matched = new List<Rule>?[elements.Count];
+        long copies = 0;
         foreach (var rule in rules)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var matcher = new Matcher(rule.Selector, elements.Count);
+            var matcher = new Matcher(rule.Selector, elements.Count, classes);
             foreach (var element in elements)
             {
                 if (matcher.Matches(0, element))
                 {
+                    // Stop as soon as the copies pass the limit, before the lists of matches grow any further.
+                    copies += Math.Max(1, rule.Declarations.Count);
+                    if (copies > MaxCopies)
+                    {
+                        warn("HTML: the stylesheet is too large for a document of this size; it is left out.");
+                        return;
+                    }
+
                     (matched[element.Index] ??= []).Add(rule);
                 }
             }
@@ -150,7 +170,8 @@ internal static class HtmlStylesheet
         while (i < css.Length)
         {
             var open = css.IndexOf('{', i);
-            var semicolon = css.IndexOf(';', i);
+            // Only up to the brace: searching to the end for every rule made a long sheet without ";" quadratic.
+            var semicolon = css.IndexOf(';', i, (open < 0 ? css.Length : open) - i);
             if (open < 0)
             {
                 return;
@@ -329,14 +350,14 @@ internal static class HtmlStylesheet
     /// remembered per part and element, so a selector such as <c>z * * * *</c> on a deep tree costs parts × elements, not
     /// every combination of ancestors.
     /// </summary>
-    private sealed class Matcher(Selector selector, int count)
+    private sealed class Matcher(Selector selector, int count, HashSet<string>[] classes)
     {
         private readonly System.Collections.BitArray _known = new(checked(selector.Parts.Length * count));
         private readonly System.Collections.BitArray _found = new(checked(selector.Parts.Length * count));
 
         internal bool Matches(int index, HtmlNode element)
         {
-            if (!HtmlStylesheet.Matches(selector.Parts[index], element))
+            if (!HtmlStylesheet.Matches(selector.Parts[index], element, classes[element.Index]))
             {
                 return false;
             }
@@ -382,7 +403,9 @@ internal static class HtmlStylesheet
         }
     }
 
-    private static bool Matches(Compound compound, HtmlNode element)
+    private static readonly HashSet<string> NoClasses = [];
+
+    private static bool Matches(Compound compound, HtmlNode element, HashSet<string> classes)
     {
         if (compound.Tag is not null && compound.Tag != element.Name
             || compound.Id is not null && compound.Id != element.Attribute("id"))
@@ -395,7 +418,6 @@ internal static class HtmlStylesheet
             return true;
         }
 
-        var classes = (element.Attribute("class") ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         return compound.Classes.All(classes.Contains);
     }
 }

@@ -159,6 +159,23 @@ internal static class HtmlChecks
         Require(watch.Elapsed < TimeSpan.FromSeconds(2), "a long selector on a deep tree: " + watch.Elapsed);
         var huge = Read("<style>" + string.Concat(Enumerable.Repeat("p{color:#ff0000}", 20_000)) + "</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)));
         Require(huge.Warnings.Any(warning => warning.Message.Contains("too large", StringComparison.Ordinal)), "rules times elements past the limit leave the stylesheet out");
+
+        // Crafted sheets read quickly (review of the Java port): a sheet without ";" (the search for one ran to its end for
+        // every rule), a long class attribute (split again for every rule), many declarations on many elements (copied into
+        // every style until the memory ran out).
+        static void Quick(string html, string what, bool tooLarge = false)
+        {
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            var result = Read(html);
+            Require(started.Elapsed < TimeSpan.FromSeconds(2), what + ": " + started.Elapsed);
+            Require(!tooLarge || result.Warnings.Any(warning => warning.Message.Contains("too large", StringComparison.Ordinal)), what + " is left out with a warning");
+        }
+
+        Quick("<style>" + string.Concat(Enumerable.Repeat("a{}", 400_000)) + "</style><p>x</p>", "a long sheet without semicolons");
+        Quick("<style>" + string.Concat(Enumerable.Repeat(".y{}", 16_000)) + "</style><p class=\"" + string.Concat(Enumerable.Repeat("z ", 24_000)) + "\">x</p>",
+            "many class rules and a long class attribute");
+        Quick("<style>*{" + string.Join(";", Enumerable.Range(0, 100_000).Select(index => $"x{index}:1")) + "}</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)),
+            "many declarations on many elements", tooLarge: true);
     }
 
     private static void WritesXhtml()

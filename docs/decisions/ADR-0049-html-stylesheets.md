@@ -25,8 +25,9 @@ several times as long as a browser prints it.
   at-rules (`@page`, `@font-face`, `@import`) are skipped; external style sheets (`<link>`) are not loaded.
 - `!important` is read as a normal declaration (the `style` attribute still wins); comments and a stray `;` between
   rules are skipped.
-- **Limits** (the reader reads foreign files): rule parts times elements at most 20 million, else the style sheet is
-  left out with a warning; whether an ancestor matches a part is remembered per element, so one selector costs
+- **Limits** (the reader reads foreign files): rule parts times elements at most 20 million, and at most 2 million
+  declarations copied into the elements (each match counts at least one), else the style sheet is left out with a
+  warning; each element's classes are split once, not per rule; whether an ancestor matches a part is remembered per element, so one selector costs
   parts × elements and not every combination of ancestors; reading can be cancelled between rules.
 
 ## Consequences

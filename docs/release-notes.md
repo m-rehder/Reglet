@@ -1,5 +1,16 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### HTML: limits against crafted style sheets
+
+- Small crafted documents no longer hold up the HTML reader or exhaust its memory: a long style sheet without
+  semicolons (the reader searched for one up to its end for every rule), a long `class` attribute against many class
+  rules (split again for every rule), and a rule with many declarations matching many elements (copied into every
+  element's style; now at most 2 million copies, beyond that the style sheet is left out with a warning).
+- `HtmlDocumentReader.ToXhtml` escapes the `>` of `]]>` in a style sheet, which XML does not allow in text; the child
+  combinator `>` stays as it is.
+
 ## 1.12.0
 
 ### HTML: style sheets and print layout
