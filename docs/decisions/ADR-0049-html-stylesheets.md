@@ -5,9 +5,9 @@ Status: Accepted (2026-12-03); changes ADR-0032, which left `<style>` and classe
 ## Context
 
 HTML that programs generate for printing (reports, forms, delivery notes) mostly puts its formatting in a `<style>` block
-of the head: `html { font-size: 10px }`, `td.label { font-weight: bold }`, `.firstCol { width: 20% }`. ADR-0032 read
-only the `style` attribute, so such a document came out in the default size, without its bold labels and column widths:
-a test document of 6 printed pages in Chrome gave 28 pages in the PDF.
+of the head: a base font size on `html`, bold label cells by class, column widths by class. ADR-0032 read only the
+`style` attribute, so such a document came out in the default size, without its bold labels and column widths, and
+several times as long as a browser prints it.
 
 ## Decision
 
@@ -16,7 +16,7 @@ a test document of 6 printed pages in Chrome gave 28 pages in the PDF.
   the document, and the element's own `style` last, so it wins as in a browser. The rest of the reader stays as it is
   and understands the same properties as before (ADR-0032), now also when they come from a rule; inherited properties
   (font size, family, colour) are passed down by the reader's walk, as for the attribute.
-- **Selectors:** type (`td`), `*`, `.class`, `#id`, compounds of them (`td.label`, `table.head td`), the descendant
+- **Selectors:** type (`td`), `*`, `.class`, `#id`, compounds of them (`td.name`, `table.data td`), the descendant
   combinator (space) and the child combinator (`>`), and lists separated by commas. A selector with attributes,
   pseudo-classes or elements, sibling combinators or more than 32 parts is left out with a warning; the other
   selectors of its list are kept.
