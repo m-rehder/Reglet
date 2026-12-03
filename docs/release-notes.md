@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.12.1
 
 ### HTML: limits against crafted style sheets
 
