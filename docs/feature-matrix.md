@@ -790,7 +790,7 @@ placed by their offsets; written on the diagram path.
   - [x] Fill (`PdfForm.Fill`): values by fully qualified name; new appearances for text and choice fields (Helvetica in WinAnsi, size and colour of `/DA`, `/Q`, wrapped multi-line text, background and border of `/MK`), `/V` and `/AS` for check boxes and radio groups (also by `/Opt`); an incremental update, so an existing signature stays valid
   - [x] Flatten (`PdfForm.Flatten`): appearances drawn into the page content (placed as ISO 32000 places them), widgets and fields removed, the whole `/AcroForm` when none is left; all fields or selected ones
   - [x] Report instead of silent loss: XFA forms (the `/XFA` entry is removed), JavaScript calculations, characters WinAnsi cannot show, unknown names, values that are no option, rotated widgets, direct widget objects. Not done: encrypted files, comb fields, rich text, several selections of a list box
-  - [ ] Swift port
+  - [x] Swift port (2026-12-03, `PdfForm.read/fill/flatten`)
 - [x] Swift port (2026-11-17; DOCX, ODT, PDF; cross-parity `forms`)
 
 ## Charts

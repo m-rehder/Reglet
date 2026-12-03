@@ -1,5 +1,18 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### Form fields
+
+- HTML form controls are form fields (ADR-0051): the reader maps `input` (text types, checkbox, radio), `select` and
+  `textarea` to `FormField` with name, value, state, options, limits, tool tip, size and font size, and the writer
+  writes them back. A text box may hold fields; a box of a positioned area that holds only a field is its frame, so the
+  PDF widget sits exactly at the box (ODT writes it as a control of the group, which LibreOffice shows).
+- Existing PDF forms (ADR-0052): `PdfForm.Read` lists the AcroForm fields (fully qualified names, kinds, values,
+  options, flags, page), `PdfForm.Fill` sets values by name as an incremental update with new appearances (an existing
+  signature stays valid), `PdfForm.Flatten` draws the fields into the pages and removes them. XFA forms, JavaScript
+  calculations, characters outside WinAnsi, unknown names and values that are no option are reported.
+
 ## 1.12.1
 
 ### HTML: limits against crafted style sheets
