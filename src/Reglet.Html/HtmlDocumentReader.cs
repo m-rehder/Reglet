@@ -22,6 +22,20 @@ public sealed class HtmlDocumentReader : IDocumentReader
         var converter = new HtmlConverter(warnings, cancellationToken);
         return converter.Convert(root);
     }
+
+    /// <summary>
+    /// Writes HTML as XHTML, so an XML parser reads it: the tree as a browser builds it (implied end tags, void elements
+    /// such as <c>&lt;meta&gt;</c> or <c>&lt;br&gt;</c>, unquoted attributes, any case) in XML syntax with lowercase
+    /// names, under <c>&lt;!DOCTYPE html&gt;</c>. Comments, scripts and processing instructions are left out, and so are
+    /// tags and attributes whose names XML cannot take (their content stays). The text and the style sheets are kept.
+    /// </summary>
+    /// <param name="html">The HTML, for example HTML 4 written by a program.</param>
+    /// <exception cref="DocumentValidationException">The HTML has too many elements.</exception>
+    public static string ToXhtml(string html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        return HtmlXhtml.Write(html);
+    }
 }
 
 /// <summary>Finds the character set of an HTML byte stream: a byte order mark, then a meta tag in the first 1,024 bytes.</summary>

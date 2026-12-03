@@ -15,6 +15,7 @@ internal static class HtmlChecks
             ReadsTables();
             ReadsStylesheets();
             ReadsMarginsAndTableLayout();
+            WritesXhtml();
             ReadsPageFields();
             WritesAndRoundTrips();
             ConvertsToOtherFormats();
@@ -158,6 +159,47 @@ internal static class HtmlChecks
         Require(watch.Elapsed < TimeSpan.FromSeconds(2), "a long selector on a deep tree: " + watch.Elapsed);
         var huge = Read("<style>" + string.Concat(Enumerable.Repeat("p{color:#ff0000}", 20_000)) + "</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)));
         Require(huge.Warnings.Any(warning => warning.Message.Contains("too large", StringComparison.Ordinal)), "rules times elements past the limit leave the stylesheet out");
+    }
+
+    private static void WritesXhtml()
+    {
+        // ADR-0050: HTML 4 as a program writes it becomes XML an XML parser reads, with the same text and style sheet.
+        const string html = """
+            <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+            <HTML><head><meta http-equiv="content-type" content="text/html; charset=UTF-8">
+            <style type="text/css">div > p { color: red } /* a & b */</style><title>A &amp; B</title>
+            <script>alert(1)</script></head>
+            <body><!-- note --><p class=lead>One<br>two &nbsp;<o:p>kept</o:p><p title='say "hi"'>A < B
+            <table><tr><td>x<td colspan=2>y</table><img src="data:image/png;base64,AA" alt=pic></body></HTML>
+            """;
+        var xhtml = HtmlDocumentReader.ToXhtml(html);
+        var document = System.Xml.Linq.XDocument.Parse(xhtml);
+        var root = document.Root!;
+        Require(root.Name.LocalName == "html" && root.Name.NamespaceName.Length == 0, "html root without a namespace: " + root.Name);
+        Require(xhtml.StartsWith("<!DOCTYPE html>", StringComparison.Ordinal) && !xhtml.Contains("<script", StringComparison.Ordinal) && !xhtml.Contains("note", StringComparison.Ordinal),
+            "doctype, no script, no comment: " + xhtml);
+        Require(xhtml.Contains("<meta http-equiv=\"content-type\" content=\"text/html; charset=UTF-8\" />", StringComparison.Ordinal), "a void element closes itself: " + xhtml);
+        Require(xhtml.Contains("div > p { color: red } /* a &amp; b */", StringComparison.Ordinal), "the style sheet keeps its child combinator: " + xhtml);
+        var paragraphs = root.Descendants("p").ToList();
+        Require(paragraphs.Count == 2 && paragraphs[0].Attribute("class")?.Value == "lead" && paragraphs[1].Attribute("title")?.Value == "say \"hi\"", "implied end tags, attributes");
+        Require(paragraphs[0].Value.Contains("kept", StringComparison.Ordinal) && !xhtml.Contains("o:p", StringComparison.Ordinal), "a tag XML cannot take keeps its content");
+        Require(root.Descendants("td").Count() == 2 && root.Descendants("td").Last().Attribute("colspan")?.Value == "2", "implied cell ends");
+        Require(paragraphs[1].Value.StartsWith("A < B", StringComparison.Ordinal), "a lone < is text");
+
+        // One root: a fragment and text after </html> go into the body.
+        var fragment = System.Xml.Linq.XDocument.Parse(HtmlDocumentReader.ToXhtml("<p>a<p>b")).Root!;
+        Require(fragment.Name.LocalName == "html" && fragment.Element("body")!.Elements("p").Count() == 2, "a fragment is wrapped: " + fragment);
+        var trailing = System.Xml.Linq.XDocument.Parse(HtmlDocumentReader.ToXhtml("<html><body><p>x</p></body></html>tail")).Root!;
+        Require(trailing.Element("body")!.Value == "xtail", "text after </html> goes into the body: " + trailing);
+
+        // The XHTML reads as the HTML did.
+        static string Texts(ReadResult result) => string.Join("|", result.Document.Sections[0].Blocks.Select(block => block switch
+        {
+            Paragraph paragraph => Text(paragraph),
+            TableBlock table => string.Join(",", table.Rows.SelectMany(row => row.Cells).Select(cell => Text((Paragraph)cell.Blocks[0]))),
+            _ => block.GetType().Name,
+        }));
+        Require(Texts(Read(html)) == Texts(Read(xhtml)), "the same document: " + Texts(Read(html)) + " / " + Texts(Read(xhtml)));
     }
 
     private static void ReadsMarginsAndTableLayout()

@@ -58,7 +58,7 @@ internal static class HtmlParser
     /// <summary>The deepest nesting of the tree; deeper elements are attached to the deepest one.</summary>
     internal const int MaxDepth = 256;
 
-    private static readonly HashSet<string> Void = new(StringComparer.Ordinal)
+    internal static readonly HashSet<string> Void = new(StringComparer.Ordinal)
     {
         "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
     };

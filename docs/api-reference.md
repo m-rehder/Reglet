@@ -2538,6 +2538,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 - `new HtmlDocumentReader()`
 - `ReadResult Read(Stream input, CancellationToken cancellationToken = default)`
+- `static string ToXhtml(string html)` — Writes HTML as XHTML, so an XML parser reads it: the tree as a browser builds it (implied end tags, void elements such as `<meta>` or `<br>`, unquoted attributes, any case) in XML syntax with lowercase names, under `<!DOCTYPE html>`. Comments, scripts and processing instructions are left out, and so are tags and attributes whose names XML cannot take (their content stays). The text and the style sheets are kept.
 
 #### HtmlDocumentWriter
 
