@@ -502,7 +502,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### DrawingShape
 
-`sealed class DrawingShape : Block` — A vector shape or a text box (ADR-0022), inline or anchored like an `ImageBlock`. In version 1 the fill is a solid color, a text box holds paragraphs and headings only.
+`sealed class DrawingShape : Block` — A vector shape or a text box (ADR-0022), inline or anchored like an `ImageBlock`. In version 1 the fill is a solid color, a text box holds paragraphs, headings and form fields.
 
 - `new DrawingShape(ShapeKind kind, Length width, Length height, IEnumerable<Block>? content = null, IEnumerable<ShapePathStep>? path = null)` — Creates a shape.
 - `ShapeKind Kind { get; }` — The kind of the shape.
@@ -675,7 +675,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### FormField
 
-`sealed class FormField : Block` — A fillable form field (ADR-0024), placed in the text flow like a shape and also allowed in table cells. Only the PDF writer writes it so far (an AcroForm widget); DOCX and ODT report it.
+`sealed class FormField : Block` — A fillable form field (ADR-0024), placed in the text flow like a shape and also allowed in table cells and text boxes (ADR-0051). PDF writes an AcroForm widget, DOCX a content control, ODT a form control and HTML the matching `input`, `select` or `textarea`.
 
 - `new FormField(FormFieldKind kind, string name, Length? width = null, Length? height = null, IEnumerable<string>? options = null)` — Creates a form field.
 - `FormFieldKind Kind { get; }` — The kind.

@@ -449,7 +449,14 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
 
             if (FormControls.Contains(name))
             {
-                Warn("HTML: form controls are not mapped when reading.");
+                // A field is a block (ADR-0051): the paragraph so far ends before it, as DOCX and ODT place a field.
+                if (ReadField(child, format) is { } formField)
+                {
+                    Flush(builder, output);
+                    Count();
+                    output.Add(formField);
+                }
+
                 continue;
             }
 
@@ -620,6 +627,105 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         }
     }
 
+    private int _fields;
+
+    /// <summary>
+    /// A form control as a form field (ADR-0051): <c>input</c> of type text (and the other text types), checkbox or
+    /// radio, <c>select</c> and <c>textarea</c>; the name from <c>name</c> (else <c>id</c>, else a number), the value,
+    /// the checked state, the options, <c>maxlength</c>, <c>readonly</c> (or <c>disabled</c>), <c>required</c>,
+    /// <c>title</c> as tool tip, and the size from the CSS <c>width</c> and <c>height</c>. Buttons, hidden and file
+    /// inputs are reported and left out.
+    /// </summary>
+    private static FormField Resized(FormField field, Length width, Length height) => new(field.Kind, field.Name, width, height, field.Options)
+    {
+        Value = field.Value,
+        Checked = field.Checked,
+        ExportValue = field.ExportValue,
+        Multiline = field.Multiline,
+        MaxLength = field.MaxLength,
+        ReadOnly = field.ReadOnly,
+        Required = field.Required,
+        FontSize = field.FontSize,
+        ToolTip = field.ToolTip,
+    };
+
+    private FormField? ReadField(HtmlNode element, HtmlFormat format)
+    {
+        var name = element.Name!;
+        var type = name == "input" ? (element.Attribute("type") ?? "text").Trim().ToLowerInvariant() : name;
+        FormFieldKind? kind = type switch
+        {
+            "text" or "email" or "tel" or "url" or "number" or "date" or "search" or "password" or "textarea" => FormFieldKind.Text,
+            "checkbox" => FormFieldKind.CheckBox,
+            "radio" => FormFieldKind.RadioButton,
+            "select" => FormFieldKind.DropDown,
+            _ => null,
+        };
+        if (kind is not { } fieldKind)
+        {
+            Warn($"HTML: a <{name}{(name == "input" ? $" type=\"{type}\"" : string.Empty)}> is not a form field Reglet writes; it is left out.");
+            return null;
+        }
+
+        // A field name has no period (it separates the levels of a PDF field name); empty names get a number.
+        var fieldName = (element.Attribute("name") ?? element.Attribute("id") ?? string.Empty).Trim().Replace('.', '_');
+        if (fieldName.Length == 0)
+        {
+            fieldName = "Field" + (++_fields).ToString(CultureInfo.InvariantCulture);
+        }
+
+        var style = HtmlStyles.Declarations(element.Attribute("style"));
+        format = HtmlStyles.Apply(format, element, BaseSize); // the control's own font size
+        var size = format.Size ?? BaseSize;
+        Length? Size(string property) => HtmlStyles.ParseLength(style.GetValueOrDefault(property), size) is { } points && points is > 1 and < 5000
+            && style[property].Trim().EndsWith('%') == false ? Length.FromPoints(points) : null;
+        var entries = element.Children.SelectMany(child => child.Name == "optgroup" ? child.Children : [child]).Where(child => child.Name == "option").ToList();
+        var options = fieldKind == FormFieldKind.DropDown
+            ? entries
+                .Select(option => Collapse(option.TextContent()).Trim()).Where(text => text.Length > 0).ToList()
+            : null;
+        if (options is [])
+        {
+            Warn("HTML: a <select> without options is left out.");
+            return null;
+        }
+
+        try
+        {
+            var maxLength = int.TryParse(element.Attribute("maxlength"), NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
+                && limit > 0 && fieldKind == FormFieldKind.Text ? limit : (int?)null;
+            var field = new FormField(fieldKind, fieldName, Size("width"), Size("height"), options)
+            {
+                Value = fieldKind switch
+                {
+                    FormFieldKind.Text => name == "textarea" ? element.TextContent().TrimStart('\n') : element.Attribute("value"),
+                    FormFieldKind.DropDown => entries.Where(option => option.Attribute("selected") is not null)
+                        .Select(option => Collapse(option.TextContent()).Trim()).FirstOrDefault(text => text.Length > 0),
+                    _ => null,
+                },
+                Checked = element.Attribute("checked") is not null,
+                ExportValue = fieldKind == FormFieldKind.RadioButton ? element.Attribute("value") ?? "on" : null,
+                Multiline = name == "textarea",
+                MaxLength = maxLength,
+                ReadOnly = element.Attribute("readonly") is not null || element.Attribute("disabled") is not null,
+                Required = element.Attribute("required") is not null,
+                ToolTip = element.Attribute("title") is { Length: > 0 } title ? title : null,
+                FontSize = format.Size is { } fontSize ? Length.FromPoints(fontSize) : null,
+            };
+            if (type is "password" or "date" or "number")
+            {
+                Warn($"HTML: an <input type=\"{type}\"> is read as a plain text field.");
+            }
+
+            return field;
+        }
+        catch (ArgumentException exception)
+        {
+            Warn($"HTML: the form field \"{fieldName}\" is left out: {exception.Message}");
+            return null;
+        }
+    }
+
     /// <summary>A box with a height and position:relative whose element children are placed absolutely (ADR-0048).</summary>
     private static bool IsArea(HtmlNode element)
     {
@@ -688,10 +794,16 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         var fill = HtmlStyles.ParseColor(style.GetValueOrDefault("background-color") ?? style.GetValueOrDefault("background"));
         var blocks = new List<Block>();
         Container(child, HtmlStyles.Apply(format, child, BaseSize), HtmlStyles.ParagraphOf(child, null), blocks, depth, listDepth);
-        if (blocks.Any(block => block is not (Paragraph or Heading)))
+        if (blocks.Any(block => block is not (Paragraph or Heading or FormField)))
         {
-            Warn("HTML: a positioned box holds paragraphs and headings only; lists, tables and images in it are not read.");
-            blocks.RemoveAll(block => block is not (Paragraph or Heading));
+            Warn("HTML: a positioned box holds paragraphs, headings and form fields only; lists, tables and images in it are not read.");
+            blocks.RemoveAll(block => block is not (Paragraph or Heading or FormField));
+        }
+
+        // A box that holds only a field is the field's frame (ADR-0051): the field takes the box's size.
+        if (blocks is [FormField only] && width > 1 && height > 1)
+        {
+            blocks[0] = Resized(only, Length.FromPoints(width), Length.FromPoints(height));
         }
 
         var kind = blocks.Count > 0 ? ShapeKind.TextBox

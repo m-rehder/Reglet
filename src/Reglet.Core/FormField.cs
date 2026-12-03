@@ -18,7 +18,8 @@ public enum FormFieldKind
 
 /// <summary>
 /// A fillable form field (ADR-0024), placed in the text flow like a shape and also allowed in table
-/// cells. Only the PDF writer writes it so far (an AcroForm widget); DOCX and ODT report it.
+/// cells and text boxes (ADR-0051). PDF writes an AcroForm widget, DOCX a content control, ODT a form
+/// control and HTML the matching <c>input</c>, <c>select</c> or <c>textarea</c>.
 /// </summary>
 public sealed class FormField : Block
 {

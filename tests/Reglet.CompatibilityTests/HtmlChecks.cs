@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Reglet;
 
@@ -16,6 +17,7 @@ internal static class HtmlChecks
             ReadsStylesheets();
             ReadsMarginsAndTableLayout();
             WritesXhtml();
+            ReadsAndWritesFormFields();
             ReadsPageFields();
             WritesAndRoundTrips();
             ConvertsToOtherFormats();
@@ -176,6 +178,69 @@ internal static class HtmlChecks
             "many class rules and a long class attribute");
         Quick("<style>*{" + string.Join(";", Enumerable.Range(0, 100_000).Select(index => $"x{index}:1")) + "}</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)),
             "many declarations on many elements", tooLarge: true);
+    }
+
+    private static void ReadsAndWritesFormFields()
+    {
+        // ADR-0051: form controls are form fields; a field in a paragraph ends it, as DOCX and ODT place a field.
+        var result = Read("""
+            <p>Name: <input name="name" value="Ada" maxlength="20" required title="Your name" style="width:60mm;font-size:9pt"> rest</p>
+            <p><input type="checkbox" name="news" checked> <input type="radio" name="size" value="s"><input type="radio" name="size" value="l" checked></p>
+            <select name="country"><option>DE</option><optgroup label="x"><option selected>CH</option></optgroup></select>
+            <textarea name="note" readonly>Line 1
+            Line 2</textarea>
+            <table><tr><td>City</td><td><input name="a.b"></td></tr></table>
+            <input type="submit" value="Send"><select name="empty"></select><input>
+            """);
+        var blocks = Blocks(result);
+        Require(blocks[0] is Paragraph first && Text(first).TrimEnd() == "Name:" && blocks[2] is Paragraph rest && Text(rest).Trim() == "rest", "a field ends the paragraph: " + string.Join("|", blocks.Select(block => block.GetType().Name)));
+        var name = (FormField)blocks[1];
+        Require(name.Kind == FormFieldKind.Text && name.Name == "name" && name.Value == "Ada" && name.MaxLength == 20 && name.Required && name.ToolTip == "Your name"
+            && Math.Abs(name.Width.Points - 60 * 72 / 25.4) < 0.01 && name.FontSize?.Points == 9, "text field");
+        var fields = result.Document.Sections[0].Blocks.OfType<FormField>().ToList();
+        var news = fields.Single(field => field.Name == "news");
+        Require(news.Kind == FormFieldKind.CheckBox && news.Checked, "check box");
+        var sizes = fields.Where(field => field.Name == "size").ToList();
+        Require(sizes is [{ Kind: FormFieldKind.RadioButton, ExportValue: "s", Checked: false }, { ExportValue: "l", Checked: true }], "radio group");
+        var country = fields.Single(field => field.Name == "country");
+        Require(country.Options is ["DE", "CH"] && country.Value == "CH", "drop-down with an option group");
+        var note = fields.Single(field => field.Name == "note");
+        Require(note.Multiline && note.ReadOnly && note.Value!.StartsWith("Line 1", StringComparison.Ordinal), "text area: " + note.Value);
+        var cell = ((TableBlock)blocks.First(block => block is TableBlock)).Rows[0].Cells[1].Blocks.OfType<FormField>().Single();
+        Require(cell.Name == "a_b", "a field in a cell, its name without a period: " + cell.Name);
+        Require(fields.Any(field => field.Name == "Field1"), "a nameless field is numbered");
+        Require(result.Warnings.Any(warning => warning.Message.Contains("type=\"submit\"", StringComparison.Ordinal))
+            && result.Warnings.Any(warning => warning.Message.Contains("without options", StringComparison.Ordinal)), "buttons and empty lists are reported");
+
+        // Written as controls and read back the same; the PDF writes them as AcroForm fields without reports.
+        using var html = new MemoryStream();
+        var written = new HtmlDocumentWriter().WriteAsync(result.Document, html).GetAwaiter().GetResult();
+        var again = Read(Encoding.UTF8.GetString(html.ToArray())).Document.Sections[0].Blocks.OfType<FormField>().ToList();
+        static string Describe(FormField field) => $"{field.Kind} {field.Name} {field.Value} {field.Checked} {field.ExportValue} {field.Multiline} {field.MaxLength} {field.ReadOnly} {field.Required} {field.ToolTip} {field.Width.Points:0.##} {field.FontSize?.Points} {string.Join(",", field.Options ?? [])}";
+        Require(written.Warnings.Count == 0 && again.Select(Describe).SequenceEqual(fields.Select(Describe)),
+            "round trip: " + string.Join(" / ", again.Select(Describe)) + " <> " + string.Join(" / ", fields.Select(Describe)));
+        using var pdf = new MemoryStream();
+        var pdfReports = DocumentWriter.WriteAsync(result.Document, pdf, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        Require(pdfReports.Warnings.Count == 0 && Encoding.Latin1.GetString(pdf.ToArray()).Contains("/AcroForm", StringComparison.Ordinal), "fields in the PDF: " + string.Join("; ", pdfReports.Warnings.Select(report => report.Message)));
+
+        // A box of a positioned area that holds only a field is the field's frame: the field takes its size and place.
+        var area = Read("<div style=\"position:relative;width:100mm;height:20mm\"><p style=\"position:absolute;left:0mm;top:0mm;width:20mm;height:6mm\">City:</p>"
+            + "<div style=\"position:absolute;left:22mm;top:2mm;width:50mm;height:6mm\"><input name=\"city\" value=\"Hamburg\"></div></div>").Document;
+        var boxed = ((PositionedArea)area.Sections[0].Blocks[0]).Items[1].Content!.OfType<FormField>().Single();
+        Require(Math.Abs(boxed.Width.Points - 50 * 72 / 25.4) < 0.01 && Math.Abs(boxed.Height.Points - 6 * 72 / 25.4) < 0.01, "the field takes the box's size");
+        using var areaPdf = new MemoryStream();
+        DocumentWriter.WriteAsync(area, areaPdf, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        var rect = System.Text.RegularExpressions.Regex.Match(Encoding.Latin1.GetString(areaPdf.ToArray()), @"/Rect\s*\[([^\]]*)\]").Groups[1].Value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        var areaTop = PageSize.A4.Height.Points - 72;
+        Require(rect.Length == 4 && Math.Abs(rect[0] - (72 + 22 * 72 / 25.4)) < 0.1 && Math.Abs(rect[3] - (areaTop - 2 * 72 / 25.4)) < 0.1
+            && Math.Abs(rect[2] - rect[0] - 50 * 72 / 25.4) < 0.1, "the widget at the box: " + string.Join(" ", rect));
+        // ODT writes it as a control of the group (LibreOffice drops a control in a text box of a group) and reads it back.
+        using var areaOdt = new MemoryStream();
+        DocumentWriter.WriteAsync(area, areaOdt, DocumentFormat.Odt).GetAwaiter().GetResult();
+        var odtBack = DocumentReader.Read(new MemoryStream(areaOdt.ToArray()), DocumentFormat.Odt).Document.Sections[0].Blocks
+            .SelectMany(block => block is PositionedArea placed ? placed.Items.SelectMany(item => item.Content ?? []) : [block]).OfType<FormField>().ToList();
+        Require(odtBack is [{ Name: "city", Value: "Hamburg" }], "ODT round trip of a field in an area: " + odtBack.Count);
     }
 
     private static void WritesXhtml()

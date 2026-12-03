@@ -179,6 +179,18 @@ internal static class OdtForms
         writer.WriteEndElement();
     }
 
+    /// <summary>A control as a member of a group (a positioned area, ADR-0051), placed by its offset in the group.</summary>
+    internal static void WriteGroupMember(XmlWriter writer, string id, double x, double y, double width, double height)
+    {
+        writer.WriteStartElement("draw", "control", OdtNamespaces.Draw);
+        writer.WriteAttributeString("svg", "width", OdtNamespaces.Svg, Centimeters(width));
+        writer.WriteAttributeString("svg", "height", OdtNamespaces.Svg, Centimeters(height));
+        writer.WriteAttributeString("svg", "x", OdtNamespaces.Svg, Centimeters(x));
+        writer.WriteAttributeString("svg", "y", OdtNamespaces.Svg, Centimeters(y));
+        writer.WriteAttributeString("draw", "control", OdtNamespaces.Draw, id);
+        writer.WriteEndElement();
+    }
+
     private static string Centimeters(double points)
         => (points * 2.54 / 72).ToString("0.###", CultureInfo.InvariantCulture) + "cm";
 

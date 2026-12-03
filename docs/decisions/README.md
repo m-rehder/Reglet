@@ -57,5 +57,6 @@ implemented, the known limits, the open work and what is out of scope are kept i
 | [0048](ADR-0048-positioned-areas.md) | – | Accepted: `PositionedArea`, a block of fixed size whose shapes sit at their offsets; HTML reads and writes it as positioned boxes |
 | [0049](ADR-0049-html-stylesheets.md) | – | Accepted: the HTML reader applies `<style>` rules (type, class, id, descendant and child selectors; print and all media) |
 | [0050](ADR-0050-html-to-xhtml.md) | – | Accepted: `HtmlDocumentReader.ToXhtml` writes HTML (HTML 4 included) as XHTML with the reader's parser |
+| [0051](ADR-0051-html-form-fields.md) | – | Accepted: the HTML reader and writer map form controls to `FormField`; text boxes and positioned areas hold fields |
 
 A new ADR is added to this table; a change of a status goes into the feature matrix, not here.

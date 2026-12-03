@@ -121,6 +121,11 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
                 case PositionedArea area:
                     WriteArea(area);
                     break;
+                case FormField field:
+                    _out.Append("<div>");
+                    WriteField(field);
+                    _out.Append("</div>\n");
+                    break;
                 case PageBreak:
                     _out.Append("<div style=\"page-break-after:always\"></div>\n");
                     break;
@@ -130,6 +135,66 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
                     Report(block.GetType().Name);
                     break;
             }
+        }
+    }
+
+    /// <summary>A form field as the HTML control the reader reads back (ADR-0051), with its size as CSS.</summary>
+    private void WriteField(FormField field)
+    {
+        var tag = field.Kind switch
+        {
+            FormFieldKind.DropDown => "select",
+            FormFieldKind.Text when field.Multiline => "textarea",
+            _ => "input",
+        };
+        _out.Append('<').Append(tag);
+        if (tag == "input")
+        {
+            _out.Append(" type=\"").Append(field.Kind switch { FormFieldKind.CheckBox => "checkbox", FormFieldKind.RadioButton => "radio", _ => "text" }).Append('"');
+        }
+
+        _out.Append(" name=\"").Append(Escape(field.Name)).Append('"');
+        if (field.Kind == FormFieldKind.RadioButton && field.ExportValue is { } export)
+        {
+            _out.Append(" value=\"").Append(Escape(export)).Append('"');
+        }
+        else if (tag == "input" && field.Kind == FormFieldKind.Text && field.Value is { } value)
+        {
+            _out.Append(" value=\"").Append(Escape(value)).Append('"');
+        }
+
+        if (field.Checked && field.Kind is FormFieldKind.CheckBox or FormFieldKind.RadioButton)
+        {
+            _out.Append(" checked");
+        }
+
+        if (field.MaxLength is { } maxLength)
+        {
+            _out.Append(" maxlength=\"").Append(maxLength.ToString(CultureInfo.InvariantCulture)).Append('"');
+        }
+
+        _out.Append(field.ReadOnly ? (tag == "input" && field.Kind != FormFieldKind.Text || tag == "select" ? " disabled" : " readonly") : string.Empty);
+        _out.Append(field.Required ? " required" : string.Empty);
+        if (field.ToolTip is { } toolTip)
+        {
+            _out.Append(" title=\"").Append(Escape(toolTip)).Append('"');
+        }
+
+        var css = $"width:{Pt(field.Width)};height:{Pt(field.Height)}" + (field.FontSize is { } size ? $";font-size:{Pt(size)}" : string.Empty);
+        _out.Append(" style=\"").Append(css).Append("\">");
+        switch (tag)
+        {
+            case "textarea":
+                _out.Append(Escape(field.Value ?? string.Empty)).Append("</textarea>");
+                break;
+            case "select":
+                foreach (var option in field.Options!)
+                {
+                    _out.Append("<option").Append(option == field.Value ? " selected" : string.Empty).Append('>').Append(Escape(option)).Append("</option>");
+                }
+
+                _out.Append("</select>");
+                break;
         }
     }
 

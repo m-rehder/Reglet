@@ -1171,6 +1171,14 @@ internal static class OdtContentWriter
 
         foreach (var placed in OdtDiagrams.Shapes(diagram))
         {
+            // A box that holds only a field is the control itself (ADR-0051): LibreOffice drops a control inside a text
+            // box of a group, but takes a draw:control as a member of the group.
+            if (placed.Shape is { Kind: ShapeKind.TextBox, Content: [FormField field] } && state.Forms.TryGetValue(field, out var controlId))
+            {
+                OdtForms.WriteGroupMember(writer, controlId, placed.X.Points, placed.Y.Points, placed.Shape.Width.Points, placed.Shape.Height.Points);
+                continue;
+            }
+
             WriteShapeElement(writer, placed.Shape, textStyles, paragraphStyles, images, xmlBehavior, state, numbering, fields, placed, diagram.IsFigure);
         }
 

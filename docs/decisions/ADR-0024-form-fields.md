@@ -39,7 +39,9 @@
    the first), a radio button without export value and a repeated radio value are reported and the field
    is skipped. A value with characters the font cannot show is drawn empty and reported. Until 2b and
    2c exist DOCX and ODT report a form field as not written.
-6. **Out of scope here:** OLE objects (preserve, never render), VBA and macros, JavaScript and actions,
+6. **Later (ADR-0051, 2026-12-03):** fields in HTML (read and written) and in text boxes, so a positioned area places a
+   field at a fixed place.
+7. **Out of scope here:** OLE objects (preserve, never render), VBA and macros, JavaScript and actions,
    submit buttons, signature fields as a model type (`PdfWriteOptions.Signature` stays), push buttons,
    list boxes, fields inside headers and footers (a repeated name is reported).
 
