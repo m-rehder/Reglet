@@ -22,6 +22,9 @@ Reglet reads it well (with its style sheet since ADR-0049).
   parser does not keep their content), and tags and attributes whose names XML cannot take, such as Word's `o:p` (their
   content stays). `xmlns` is dropped, so the elements stay in no namespace, as templates are written.
 
+- **Bytes in their character set** (2026-12-03): `ToXhtml(byte[])` reads them as the reader does (byte order mark,
+  else the `charset` of a meta tag, else UTF-8) and makes the meta tags name UTF-8, the encoding the text is saved in.
+
 ## Consequences
 
 - An HTML 4 document converts in one call and reads the same before and after (tested).

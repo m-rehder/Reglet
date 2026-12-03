@@ -273,6 +273,11 @@ internal static class HtmlChecks
         Require(cdataEnd.Contains("]]&gt;", StringComparison.Ordinal) && cdataEnd.Contains("div > p", StringComparison.Ordinal), "]]> in a style sheet: " + cdataEnd);
         System.Xml.Linq.XDocument.Parse(cdataEnd);
 
+        // Bytes in their character set: Windows-1252 read as the meta tag says, the XHTML names UTF-8.
+        var latin = HtmlDocumentReader.ToXhtml(Encoding.Latin1.GetBytes("<html><head><meta http-equiv=\"content-type\" content=\"text/html; charset=windows-1252\"><meta charset=\"ISO-8859-1\"></head><body><p>Grüße</p></body></html>"));
+        Require(latin.Contains("Grüße", StringComparison.Ordinal) && latin.Contains("content=\"text/html; charset=utf-8\"", StringComparison.Ordinal)
+            && latin.Contains("<meta charset=\"utf-8\" />", StringComparison.Ordinal), "a Windows-1252 file as XHTML in UTF-8: " + latin);
+
         // One root: a fragment and text after </html> go into the body.
         var fragment = System.Xml.Linq.XDocument.Parse(HtmlDocumentReader.ToXhtml("<p>a<p>b")).Root!;
         Require(fragment.Name.LocalName == "html" && fragment.Element("body")!.Elements("p").Count() == 2, "a fragment is wrapped: " + fragment);

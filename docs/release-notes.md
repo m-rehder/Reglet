@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### HTML
+
+- `HtmlDocumentReader.ToXhtml(byte[])` reads HTML bytes in the character set their meta tag names (Windows-1252,
+  ISO-8859-1, UTF-16) and writes XHTML whose meta tags name UTF-8.
+
 ### Form fields
 
 - HTML form controls are form fields (ADR-0051): the reader maps `input` (text types, checkbox, radio), `select` and

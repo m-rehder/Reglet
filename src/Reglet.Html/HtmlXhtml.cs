@@ -9,9 +9,14 @@ namespace Reglet;
 /// </summary>
 internal static class HtmlXhtml
 {
-    internal static string Write(string html)
+    internal static string Write(string html, bool utf8 = false)
     {
         var root = HtmlParser.Parse(html);
+        if (utf8)
+        {
+            MarkUtf8(root);
+        }
+
         var output = new StringBuilder("<!DOCTYPE html>\n");
         // XML has one root: what stands beside the html element (text after </html>, a fragment) goes into the body, as
         // a browser puts it there.
@@ -80,6 +85,35 @@ internal static class HtmlXhtml
         if (valid)
         {
             output.Append("</").Append(name).Append('>');
+        }
+    }
+
+    /// <summary>The meta tags name UTF-8 (<c>charset</c>, or the <c>charset</c> in a content type), as the text is saved.</summary>
+    private static void MarkUtf8(HtmlNode root)
+    {
+        var stack = new Stack<HtmlNode>([root]);
+        while (stack.TryPop(out var node))
+        {
+            foreach (var child in node.Children)
+            {
+                stack.Push(child);
+            }
+
+            if (node.Name != "meta")
+            {
+                continue;
+            }
+
+            if (node.Attribute("charset") is not null)
+            {
+                node.Attributes["charset"] = "utf-8";
+            }
+
+            if (node.Attribute("content") is { } content && content.Contains("charset", StringComparison.OrdinalIgnoreCase))
+            {
+                node.Attributes["content"] = System.Text.RegularExpressions.Regex.Replace(content, @"charset\s*=\s*[^;\s""']+", "charset=utf-8",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
         }
     }
 

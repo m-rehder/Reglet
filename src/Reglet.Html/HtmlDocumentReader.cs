@@ -36,6 +36,19 @@ public sealed class HtmlDocumentReader : IDocumentReader
         ArgumentNullException.ThrowIfNull(html);
         return HtmlXhtml.Write(html);
     }
+
+    /// <summary>
+    /// Writes HTML bytes as XHTML (see <see cref="ToXhtml(string)"/>), read in their character set as the reader reads
+    /// them: a byte order mark, else the <c>charset</c> of a meta tag (Windows-1252, ISO-8859-1, UTF-16), else UTF-8. The
+    /// XHTML is text, so its meta tags name UTF-8, the encoding it is saved in.
+    /// </summary>
+    /// <param name="html">The HTML file's bytes.</param>
+    /// <exception cref="DocumentValidationException">The HTML has too many elements.</exception>
+    public static string ToXhtml(byte[] html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        return HtmlXhtml.Write(HtmlEncoding.Decode(html, _ => { }), utf8: true);
+    }
 }
 
 /// <summary>Finds the character set of an HTML byte stream: a byte order mark, then a meta tag in the first 1,024 bytes.</summary>
