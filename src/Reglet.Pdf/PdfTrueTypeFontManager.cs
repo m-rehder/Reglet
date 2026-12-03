@@ -95,19 +95,28 @@ internal sealed class PdfTrueTypeFontManager
         _finished = true;
         foreach (var embedded in _order)
         {
-            var font = embedded.Font;
-            var subset = embedded.Face.AllowsSubsetting
-                ? TrueTypeSubsetter.TrySubset(font, embedded.UsedGlyphs)
-                : null;
-
-            // ISO 32000-1, 9.6.4: the name of a subset starts with a six-letter tag.
-            var name = subset is null ? font.PostScriptName : SubsetTag(embedded.UsedGlyphs) + "+" + font.PostScriptName;
-            WriteFontFile(embedded.FontFileObject, subset ?? embedded.Face.Data);
-            WriteDescriptor(embedded.DescriptorObject, font, name, embedded.FontFileObject);
-            WriteCidFont(embedded.CidFontObject, font, name, embedded.DescriptorObject, subset is null ? null : embedded.UsedGlyphs);
-            WriteToUnicode(embedded.ToUnicodeObject, ToUnicodeMappings(embedded));
-            WriteType0(embedded.Type0Object, name, embedded.CidFontObject, embedded.ToUnicodeObject);
+            Write(_file, embedded);
         }
+    }
+
+    /// <summary>
+    /// Writes the objects of one embedded font (its numbers reserved before) to a new file or to an incremental update
+    /// (ADR-0052, values of filled form fields): reduced to the drawn glyphs where the license allows it.
+    /// </summary>
+    internal static void Write(IPdfObjectSink file, PdfEmbeddedFont embedded)
+    {
+        var font = embedded.Font;
+        var subset = embedded.Face.AllowsSubsetting
+            ? TrueTypeSubsetter.TrySubset(font, embedded.UsedGlyphs)
+            : null;
+
+        // ISO 32000-1, 9.6.4: the name of a subset starts with a six-letter tag.
+        var name = subset is null ? font.PostScriptName : SubsetTag(embedded.UsedGlyphs) + "+" + font.PostScriptName;
+        WriteFontFile(file, embedded.FontFileObject, subset ?? embedded.Face.Data);
+        WriteDescriptor(file, embedded.DescriptorObject, font, name, embedded.FontFileObject);
+        WriteCidFont(file, embedded.CidFontObject, font, name, embedded.DescriptorObject, subset is null ? null : embedded.UsedGlyphs);
+        WriteToUnicode(file, embedded.ToUnicodeObject, ToUnicodeMappings(embedded));
+        WriteType0(file, embedded.Type0Object, name, embedded.CidFontObject, embedded.ToUnicodeObject);
     }
 
     /// <summary>The recorded glyph texts; glyphs without a recorded text use the font's cmap.</summary>
@@ -155,17 +164,17 @@ internal sealed class PdfTrueTypeFontManager
         });
     }
 
-    private void WriteFontFile(int objectNumber, byte[] fontData)
+    private static void WriteFontFile(IPdfObjectSink file, int objectNumber, byte[] fontData)
     {
         var compressed = PdfStreamCompressor.Compress(fontData);
-        _file.WriteStreamObject(objectNumber, compressed, $"/Filter /FlateDecode /Length1 {fontData.Length}");
+        file.WriteStreamObject(objectNumber, compressed, $"/Filter /FlateDecode /Length1 {fontData.Length}");
     }
 
-    private void WriteDescriptor(int objectNumber, TrueTypeFont font, string name, int fontFileObject)
+    private static void WriteDescriptor(IPdfObjectSink file, int objectNumber, TrueTypeFont font, string name, int fontFileObject)
     {
         var scale = 1000.0 / font.UnitsPerEm;
 
-        _file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(descriptor =>
+        file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(descriptor =>
         {
             descriptor.WriteName("Type");
             descriptor.WriteName("FontDescriptor");
@@ -196,10 +205,10 @@ internal sealed class PdfTrueTypeFontManager
         }));
     }
 
-    private void WriteCidFont(int objectNumber, TrueTypeFont font, string name, int descriptorObject, IReadOnlySet<ushort>? usedGlyphs)
+    private static void WriteCidFont(IPdfObjectSink file, int objectNumber, TrueTypeFont font, string name, int descriptorObject, IReadOnlySet<ushort>? usedGlyphs)
     {
 
-        _file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(cidFont =>
+        file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(cidFont =>
         {
             cidFont.WriteName("Type");
             cidFont.WriteName("Font");
@@ -225,13 +234,13 @@ internal sealed class PdfTrueTypeFontManager
         }));
     }
 
-    private void WriteToUnicode(int objectNumber, IReadOnlyList<(ushort GlyphId, string Text)> mappings)
-        => _file.WriteStreamObject(objectNumber, PdfToUnicodeCmap.Build(mappings));
+    private static void WriteToUnicode(IPdfObjectSink file, int objectNumber, IReadOnlyList<(ushort GlyphId, string Text)> mappings)
+        => file.WriteStreamObject(objectNumber, PdfToUnicodeCmap.Build(mappings));
 
-    private void WriteType0(int objectNumber, string name, int cidFontObject, int toUnicodeObject)
+    private static void WriteType0(IPdfObjectSink file, int objectNumber, string name, int cidFontObject, int toUnicodeObject)
     {
 
-        _file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(type0 =>
+        file.WriteObject(objectNumber, tokens => tokens.WriteDictionary(type0 =>
         {
             type0.WriteName("Type");
             type0.WriteName("Font");

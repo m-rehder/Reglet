@@ -8,7 +8,7 @@ namespace Reglet;
 /// section that lists only them and a trailer whose <c>/Prev</c> points to the previous section.
 /// The original bytes are never changed, so a signature over the first revision stays valid.
 /// </summary>
-internal sealed class PdfIncrementalUpdate
+internal sealed class PdfIncrementalUpdate : IPdfObjectSink
 {
     private readonly PdfFile _file;
     private readonly byte[] _existing;

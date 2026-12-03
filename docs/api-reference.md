@@ -2295,7 +2295,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 `static class PdfForm` — Reads, fills and flattens the AcroForm fields of an existing PDF (ADR-0052). Filling and flattening append an incremental update, so the original bytes, and a signature over them, stay as they are.
 
-- `static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values)` — Fills fields by their fully qualified names and writes the form with the values and their appearances.
+- `static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values, PdfFormFillOptions? options = null)` — Fills fields by their fully qualified names and writes the form with the values and their appearances.
 - `static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null)` — Draws fields into the page content and removes them from the form, so the values cannot be changed any more.
 - `static PdfFormReadResult Read(Stream source, PdfReadOptions? options = null)` — Lists the fields of the form.
 
@@ -2325,6 +2325,14 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `ListBox = 4` — A list box (`/FT /Ch`).
 - `PushButton = 5` — A push button; it has no value.
 - `Signature = 6` — A signature field; it is not filled here.
+
+#### PdfFormFillOptions
+
+`sealed record PdfFormFillOptions` — How `PdfForm.Fill` draws the values (ADR-0052).
+
+- `new PdfFormFillOptions()`
+- `FontCollection? Fonts { get; init; }` — Fonts to embed for values Helvetica cannot show (Greek, Cyrillic, Chinese…): the first font of the collection (its default, then its families, then its fallbacks) that has every character of a value draws it, embedded as a subset. Null: such values are reported and not filled.
+- `string? FontFamily { get; init; }` — A family of `PdfFormFillOptions.Fonts` that draws every value, also those Helvetica could show (for one look across the form); null to draw values Helvetica can show in Helvetica.
 
 #### PdfFormOption
 

@@ -20,6 +20,7 @@ internal static class PdfFormChecks
             OdtBandsReport();
             ReadsFillsAndFlattensOwnForm();
             ReadsForeignFieldTree();
+            FillsWithEmbeddedFont();
             Console.WriteLine("Form fields: all checks passed.");
             return 0;
         }
@@ -112,6 +113,37 @@ internal static class PdfFormChecks
         var (twice, _) = Flatten(partly, ["country"]);
         var twiceText = DocumentReader.ReadPdfPages(new MemoryStream(twice))[0];
         Require(twiceText.Contains("Ada Lovelace", StringComparison.Ordinal) && twiceText.Contains("CH", StringComparison.Ordinal), "two flattening steps on one page: " + twiceText);
+    }
+
+    private static void FillsWithEmbeddedFont()
+    {
+        // ADR-0052: a value Helvetica cannot show is drawn in an embedded font of the options (a subset with ToUnicode).
+        var original = Pdf(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new FormField(FormFieldKind.Text, "name"), new FormField(FormFieldKind.Text, "city"),
+        })));
+        var greek = FontFace.Load(PdfAChecks.Font("GreekSans", ('Ω', 1), ('μ', 2), ('ε', 3), (' ', 4)));
+        var options = new PdfFormFillOptions { Fonts = FontCollection.Empty.Add(greek) };
+        using var filled = new MemoryStream();
+        var result = PdfForm.Fill(new MemoryStream(original), filled, new Dictionary<string, string> { ["name"] = "Ωμε με", ["city"] = "Bern" }, options);
+        Require(result.Warnings.Count == 0, "filled with the embedded font: " + string.Join(" | ", result.Warnings.Select(warning => warning.Message)));
+        var appended = Encoding.Latin1.GetString(filled.ToArray().AsSpan(original.Length));
+        Require(appended.Contains("/Type0", StringComparison.Ordinal) && appended.Contains("/FontFile2", StringComparison.Ordinal) && appended.Contains("(Bern) Tj", StringComparison.Ordinal),
+            "the Greek value embeds the font, the Latin one stays Helvetica");
+        Require(PdfForm.Read(new MemoryStream(filled.ToArray())).Fields.Single(field => field.Name == "name").Value == "Ωμε με", "the value");
+        using var flat = new MemoryStream();
+        PdfForm.Flatten(new MemoryStream(filled.ToArray()), flat);
+        var text = DocumentReader.ReadPdfPages(new MemoryStream(flat.ToArray()))[0];
+        Require(text.Contains("Ωμε με", StringComparison.Ordinal) && text.Contains("Bern", StringComparison.Ordinal), "the page text through ToUnicode: " + text);
+
+        // One family for every value: a value it cannot show is reported; without fonts the Greek value is not filled.
+        using var forced = new MemoryStream();
+        var only = PdfForm.Fill(new MemoryStream(original), forced, new Dictionary<string, string> { ["name"] = "Ωμ", ["city"] = "Bern" },
+            options with { FontFamily = "GreekSans" });
+        Require(only.Warnings.Count == 1 && only.Warnings[0].Message.Contains("\"city\"", StringComparison.Ordinal), "Bern has no glyphs in the family: "
+            + string.Join(" | ", only.Warnings.Select(warning => warning.Message)));
+        using var plain = new MemoryStream();
+        Require(PdfForm.Fill(new MemoryStream(original), plain, new Dictionary<string, string> { ["name"] = "Ωμ" }).Warnings.Count == 1, "without fonts it is reported");
     }
 
     private static void ReadsForeignFieldTree()

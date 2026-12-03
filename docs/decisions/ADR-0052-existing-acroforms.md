@@ -29,10 +29,16 @@ from data and, for archiving or sending, turn the filled fields into plain page 
   page's existing content in `q`…`Q` so its graphics state cannot shift the drawing, and removes the widgets from the
   pages and the fields from `/AcroForm` (the whole `/AcroForm` when no field is left). Hidden widgets are removed without
   drawing. Without names every field is flattened. Also written as an incremental update.
+- **Values outside WinAnsi** (2026-12-03): `PdfFormFillOptions.Fonts` names fonts to embed. A value Helvetica cannot
+  show is drawn in the first embeddable font of the collection (its default, its families) that has all its characters,
+  embedded as a subset (Type0/CIDFontType2, Identity-H, ToUnicode, as the PDF writer embeds; one font object per face
+  and update) and shaped (ligatures, kerning, right-to-left order). `FontFamily` draws every value in one family; a
+  value it cannot show is drawn as without it and reported. A font whose license forbids embedding is reported and
+  skipped. Without fonts such a value is reported and not filled, as before.
 - **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
   fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
-  not run, so computed fields keep their old value), a value with characters WinAnsi cannot show (the field keeps its old
-  value and appearance), a name that matches no field, a value that is no option, a signature or push button given a
+  not run, so computed fields keep their old value), a value no font can show (WinAnsi, nor a font of the options; the field
+  keeps its old value and appearance), a name that matches no field, a value that is no option, a signature or push button given a
   value, a rotated widget (`/MK /R`, appearance drawn unrotated), a widget that is a direct object (cannot be revised
   in an update; skipped).
 - **Not done:** encrypted files (an update needs the file key; `DocumentValidationException`), comb fields drawn as

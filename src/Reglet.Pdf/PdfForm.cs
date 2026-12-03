@@ -59,6 +59,23 @@ public sealed record PdfFormField(
 /// <param name="Warnings">What a program filling the form should know.</param>
 public sealed record PdfFormReadResult(IReadOnlyList<PdfFormField> Fields, IReadOnlyList<ReadWarning> Warnings);
 
+/// <summary>How <see cref="PdfForm.Fill"/> draws the values (ADR-0052).</summary>
+public sealed record PdfFormFillOptions
+{
+    /// <summary>
+    /// Fonts to embed for values Helvetica cannot show (Greek, Cyrillic, Chinese…): the first font of the collection
+    /// (its default, then its families, then its fallbacks) that has every character of a value draws it, embedded as a
+    /// subset. Null: such values are reported and not filled.
+    /// </summary>
+    public FontCollection? Fonts { get; init; }
+
+    /// <summary>
+    /// A family of <see cref="Fonts"/> that draws every value, also those Helvetica could show (for one look across the
+    /// form); null to draw values Helvetica can show in Helvetica.
+    /// </summary>
+    public string? FontFamily { get; init; }
+}
+
 /// <summary>
 /// Reads, fills and flattens the AcroForm fields of an existing PDF (ADR-0052). Filling and flattening append an
 /// incremental update, so the original bytes, and a signature over them, stay as they are.
@@ -87,15 +104,16 @@ public static class PdfForm
     /// The values by field name: the text of a text field, an option (text or export value) of a choice field,
     /// <c>true</c>/<c>false</c> (or an on state) of a check box, the export value of a radio button.
     /// </param>
+    /// <param name="options">Fonts to embed for values outside WinAnsi; null for Helvetica only.</param>
     /// <returns>What could not be filled.</returns>
     /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form or is encrypted.</exception>
-    public static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values)
+    public static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values, PdfFormFillOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(values);
         var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
-        var (result, warnings) = PdfFormEditor.Fill(bytes, values);
+        var (result, warnings) = PdfFormEditor.Fill(bytes, values, options ?? new PdfFormFillOptions());
         destination.Write(result);
         return new WriteResult(warnings.Select(message => new WriteWarning(message)));
     }

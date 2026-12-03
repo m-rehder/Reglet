@@ -254,6 +254,12 @@ internal sealed class PdfFormEditor
     /// <summary>The bounding boxes of the appearances this update writes (they are not in the file yet).</summary>
     private readonly Dictionary<int, double[]> _ownForms = [];
 
+    private PdfFormFillOptions _options = new();
+
+    /// <summary>The fonts embedded for values outside WinAnsi, written with their used glyphs at the end.</summary>
+    private readonly Dictionary<FontFace, PdfEmbeddedFont> _embedded = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<FontFace> _restricted = new(ReferenceEqualityComparer.Instance);
+
     private PdfFormEditor(byte[] bytes, List<string> warnings)
     {
         _file = PdfFile.Load(bytes);
@@ -272,10 +278,15 @@ internal sealed class PdfFormEditor
         _update = new PdfIncrementalUpdate(_file, bytes);
     }
 
-    internal static (byte[] Result, List<string> Warnings) Fill(byte[] bytes, IReadOnlyDictionary<string, string> values)
+    internal static (byte[] Result, List<string> Warnings) Fill(byte[] bytes, IReadOnlyDictionary<string, string> values, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings);
+        var editor = new PdfFormEditor(bytes, warnings) { _options = options };
+        if (options.FontFamily is { } family && (options.Fonts is null || !options.Fonts.Contains(family)))
+        {
+            warnings.Add($"PDF: the font family \"{family}\" is not in the fonts of the options; values are drawn without it.");
+        }
+
         var fields = editor._tree.Fields.GroupBy(field => field.Name, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         foreach (var (name, value) in values)
         {
@@ -345,9 +356,10 @@ internal sealed class PdfFormEditor
             return;
         }
 
-        if (!PdfWinAnsi.CanEncode(shown))
+        var face = FaceFor(shown, field.Name);
+        if (face is null && !PdfWinAnsi.CanEncode(shown))
         {
-            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters the form font (Helvetica, WinAnsi) cannot show; it is not filled.");
+            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters Helvetica (WinAnsi) cannot show and no font of the options has them all; it is not filled.");
             return;
         }
 
@@ -359,7 +371,7 @@ internal sealed class PdfFormEditor
         Change(field.Number!.Value, "V", new PdfString(PdfTextString.Encode(value)));
         foreach (var widget in field.Widgets)
         {
-            var appearance = WriteTextAppearance(field, widget, shown);
+            var appearance = WriteTextAppearance(field, widget, shown, face);
             Change(widget.Number!.Value, "AP", new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfReference(appearance) }));
         }
     }
@@ -429,7 +441,114 @@ internal sealed class PdfFormEditor
     /// A normal appearance for a text or choice value: Helvetica in the size and colour of <c>/DA</c> (a size of 0 fits
     /// the height), aligned by <c>/Q</c>, one line in the middle or several lines from the top, clipped to the box.
     /// </summary>
-    private int WriteTextAppearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget, string text)
+    /// <summary>
+    /// The font that draws a value: the family of the options when one is set, else none (Helvetica) for a value WinAnsi
+    /// can show, else the first embeddable font of the options that has all its characters.
+    /// </summary>
+    private FontFace? FaceFor(string text, string field)
+    {
+        if (_options.Fonts is not { } fonts)
+        {
+            return null;
+        }
+
+        if (_options.FontFamily is { } family && fonts.Contains(family))
+        {
+            if (Covering(fonts.GetFaces(family), text) is { } chosen)
+            {
+                return chosen;
+            }
+
+            _warnings.Add($"PDF: the font family \"{family}\" lacks characters of the value of the field \"{field}\"; it is drawn in another font.");
+        }
+
+        if (PdfWinAnsi.CanEncode(text))
+        {
+            return null;
+        }
+
+        var candidates = new List<FontFace>();
+        if (fonts.Match(null, bold: false, italic: false) is { } match)
+        {
+            candidates.Add(match.Face);
+        }
+
+        candidates.AddRange(fonts.Families.SelectMany(fonts.GetFaces));
+        return Covering(candidates, text);
+    }
+
+    /// <summary>The first embeddable face that has every character of the text (line breaks aside).</summary>
+    private FontFace? Covering(IEnumerable<FontFace> candidates, string text)
+    {
+        foreach (var face in candidates.Distinct(ReferenceEqualityComparer.Instance).Cast<FontFace>())
+        {
+            if (face.Embedding == FontEmbeddingPermission.Restricted)
+            {
+                if (_restricted.Add(face))
+                {
+                    _warnings.Add($"PDF: the font '{face.PostScriptName}' does not permit embedding according to its license (OS/2 fsType) and is not used.");
+                }
+
+                continue;
+            }
+
+            if (text.EnumerateRunes().All(rune => rune.Value is '\n' or '\r' || face.Font.GetGlyphId(rune.Value) != 0))
+            {
+                return face;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The embedded font for a face; its objects are reserved now and written with the used glyphs at the end.</summary>
+    private PdfEmbeddedFont Embedded(FontFace face)
+    {
+        if (_embedded.TryGetValue(face, out var embedded))
+        {
+            return embedded;
+        }
+
+        var font = face.Font;
+        var layout = OpenTypeLayout.TryCreate(font);
+        embedded = new PdfEmbeddedFont
+        {
+            Face = face,
+            Font = font,
+            Layout = layout,
+            Shaper = new TextShaper(font, layout, kerning: true, ligatures: true),
+            Type0Object = _update.Reserve(),
+            CidFontObject = _update.Reserve(),
+            DescriptorObject = _update.Reserve(),
+            FontFileObject = _update.Reserve(),
+            ToUnicodeObject = _update.Reserve(),
+            ResourceName = "RgltF" + _embedded.Count.ToString(CultureInfo.InvariantCulture),
+        };
+        _embedded[face] = embedded;
+        return embedded;
+    }
+
+    /// <summary>The glyphs of a line in an embedded font: shaped (ligatures, kerning, right-to-left order), else by the cmap.</summary>
+    private static IReadOnlyList<ShapedGlyph> Shape(PdfEmbeddedFont embedded, string line)
+    {
+        if (embedded.Shaper?.Shape(line) is { } shaped)
+        {
+            return shaped;
+        }
+
+        var scale = 1000.0 / embedded.Font.UnitsPerEm;
+        var glyphs = new List<ShapedGlyph>();
+        var cluster = 0;
+        foreach (var rune in line.EnumerateRunes())
+        {
+            var glyph = embedded.Font.GetGlyphId(rune.Value);
+            glyphs.Add(new ShapedGlyph(glyph, embedded.Font.GetAdvanceWidth(glyph) * scale, 0, 0, 0, cluster++));
+        }
+
+        return glyphs;
+    }
+
+    private int WriteTextAppearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget, string text, FontFace? face = null)
     {
         var (width, height) = RectSize(widget.Dictionary);
         if (_file.Number(_file.Dictionary(widget.Dictionary.Get("MK"))?.Get("R")) is { } rotation && rotation % 360 != 0)
@@ -459,19 +578,33 @@ internal sealed class PdfFormEditor
 
         var inset = 1 + border;
         content.Append("/Tx BMC\nq\n");
-        content.Append(Invariant($"{inset:0.###} {inset:0.###} {Math.Max(0, width - 2 * inset):0.###} {Math.Max(0, height - 2 * inset):0.###} re W n\nBT\n/{FontResource} {size:0.###} Tf\n{color}\n"));
-        var lines = field.Multiline ? Wrap(text, width - 2 * (inset + 1), size) : [text.Replace('\n', ' ').Replace('\r', ' ')];
+        var embedded = face is null ? null : Embedded(face);
+        var resource = embedded?.ResourceName ?? FontResource;
+        Func<string, double> measure = embedded is null ? line => TextWidth(line, size)
+            : line => Shape(embedded, line).Sum(glyph => glyph.Advance + glyph.Kern) * size / 1000;
+        content.Append(Invariant($"{inset:0.###} {inset:0.###} {Math.Max(0, width - 2 * inset):0.###} {Math.Max(0, height - 2 * inset):0.###} re W n\nBT\n/{resource} {size:0.###} Tf\n{color}\n"));
+        var lines = field.Multiline ? Wrap(text, width - 2 * (inset + 1), measure) : [text.Replace('\n', ' ').Replace('\r', ' ')];
         var y = field.Multiline ? height - inset - 1 - size * 0.905 : (height - size) / 2 + size * 0.22;
         foreach (var line in lines)
         {
-            var lineWidth = TextWidth(line, size);
+            var lineWidth = measure(line);
             var x = field.Alignment switch
             {
                 1 => (width - lineWidth) / 2,
                 2 => width - inset - 1 - lineWidth,
                 _ => inset + 1,
             };
-            content.Append(Invariant($"1 0 0 1 {x:0.###} {y:0.###} Tm\n")).Append(Literal(line)).Append(" Tj\n");
+            content.Append(Invariant($"1 0 0 1 {x:0.###} {y:0.###} Tm\n"));
+            if (embedded is null)
+            {
+                content.Append(Literal(line)).Append(" Tj\n");
+            }
+            else
+            {
+                var glyphs = Shape(embedded, line);
+                embedded.RecordShaped(line, glyphs);
+                content.Append(Encoding.ASCII.GetString(new PdfContentWriter().ShowShapedGlyphs(glyphs).ToArray()));
+            }
             y -= size * 1.15;
         }
 
@@ -479,7 +612,7 @@ internal sealed class PdfFormEditor
         var form = _update.Reserve();
         _ownForms[form] = [0, 0, width, height];
         _update.WriteStreamObject(form, Encoding.Latin1.GetBytes(content.ToString()),
-            Invariant($"/Type /XObject /Subtype /Form /BBox [0 0 {width:0.###} {height:0.###}] /Resources << /Font << /{FontResource} {Font()} 0 R >> >>"));
+            Invariant($"/Type /XObject /Subtype /Form /BBox [0 0 {width:0.###} {height:0.###}] /Resources << /Font << /{resource} {(embedded is null ? Font() : embedded.Type0Object)} 0 R >> >>"));
         return form;
     }
 
@@ -551,7 +684,7 @@ internal sealed class PdfFormEditor
     private static double TextWidth(string text, double size) => text.Sum(character => Helvetica.GetWidth(character)) * size / 1000;
 
     /// <summary>Lines of at most <paramref name="width"/>: the paragraphs of the text broken at spaces (a long word stays whole).</summary>
-    private static List<string> Wrap(string text, double width, double size)
+    private static List<string> Wrap(string text, double width, Func<string, double> measure)
     {
         var lines = new List<string>();
         foreach (var paragraph in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
@@ -560,7 +693,7 @@ internal sealed class PdfFormEditor
             foreach (var word in paragraph.Split(' '))
             {
                 var candidate = line.Length == 0 ? word : line + " " + word;
-                if (line.Length > 0 && TextWidth(candidate, size) > width)
+                if (line.Length > 0 && measure(candidate) > width)
                 {
                     lines.Add(line);
                     line = word;
@@ -883,6 +1016,11 @@ internal sealed class PdfFormEditor
 
     private byte[] Complete()
     {
+        foreach (var embedded in _embedded.Values)
+        {
+            PdfTrueTypeFontManager.Write(_update, embedded);
+        }
+
         foreach (var (number, changes) in _changes)
         {
             var original = _file.Dictionary(_file.GetObject(number))

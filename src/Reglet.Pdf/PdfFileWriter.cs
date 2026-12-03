@@ -6,7 +6,7 @@ namespace Reglet;
 /// writes a PDF 1.7: header, indirect objects, streams and the classic
 /// cross-reference table. Records all byte offsets of the objects.
 /// </summary>
-internal sealed class PdfFileWriter
+internal sealed class PdfFileWriter : IPdfObjectSink
 {
     private static readonly byte[] BinaryComment = [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A];
 

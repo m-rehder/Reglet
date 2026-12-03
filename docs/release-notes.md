@@ -11,7 +11,8 @@
 - Existing PDF forms (ADR-0052): `PdfForm.Read` lists the AcroForm fields (fully qualified names, kinds, values,
   options, flags, page), `PdfForm.Fill` sets values by name as an incremental update with new appearances (an existing
   signature stays valid), `PdfForm.Flatten` draws the fields into the pages and removes them. XFA forms, JavaScript
-  calculations, characters outside WinAnsi, unknown names and values that are no option are reported.
+  calculations, unknown names and values that are no option are reported. Values Helvetica cannot show (Greek,
+  Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`.
 
 ## 1.12.1
 
