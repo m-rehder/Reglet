@@ -304,10 +304,10 @@ internal sealed class PdfFormEditor
         return (editor.Complete(), warnings);
     }
 
-    internal static (byte[] Result, List<string> Warnings) Flatten(byte[] bytes, HashSet<string>? names)
+    internal static (byte[] Result, List<string> Warnings) Flatten(byte[] bytes, HashSet<string>? names, PdfFormFillOptions options)
     {
         var warnings = new List<string>();
-        var editor = new PdfFormEditor(bytes, warnings);
+        var editor = new PdfFormEditor(bytes, warnings) { _options = options };
         var chosen = editor._tree.Fields.Where(field => names is null || names.Contains(field.Name)).ToList();
         foreach (var name in names?.Where(name => editor._tree.Fields.All(field => field.Name != name)) ?? [])
         {
@@ -335,8 +335,14 @@ internal sealed class PdfFormEditor
                 return;
         }
 
+        if (field.Kind == PdfFormFieldKind.ListBox)
+        {
+            FillList(field, value);
+            return;
+        }
+
         var shown = value;
-        if (field.Kind is PdfFormFieldKind.ComboBox or PdfFormFieldKind.ListBox)
+        if (field.Kind is PdfFormFieldKind.ComboBox)
         {
             var options = field.ChoiceOptions(_file);
             var match = options.FirstOrDefault(option => option.ExportValue == value) ?? options.FirstOrDefault(option => option.Text == value);
@@ -369,10 +375,75 @@ internal sealed class PdfFormEditor
         }
 
         Change(field.Number!.Value, "V", new PdfString(PdfTextString.Encode(value)));
+        if ((field.Flags & (1 << 25)) != 0)
+        {
+            // A rich text field: its rich value would show the old text in viewers that read it; the plain value wins.
+            Change(field.Number!.Value, "RV", null);
+        }
+
         foreach (var widget in field.Widgets)
         {
             var appearance = WriteTextAppearance(field, widget, shown, face);
             Change(widget.Number!.Value, "AP", new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfReference(appearance) }));
+        }
+    }
+
+    /// <summary>
+    /// A list box: one entry, or with the multiple-selection flag several separated by line breaks; the value is the
+    /// export value (an array for several), <c>/I</c> the indexes, and the appearance shows all entries with the chosen
+    /// ones highlighted.
+    /// </summary>
+    private void FillList(PdfAcroFormTree.Field field, string value)
+    {
+        var options = field.ChoiceOptions(_file);
+        var multiple = (field.Flags & (1 << 21)) != 0;
+        var wanted = value.Split('\n').Select(entry => entry.Trim('\r')).Where(entry => entry.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (wanted.Count > 1 && !multiple)
+        {
+            _warnings.Add($"PDF: the list box \"{field.Name}\" takes one entry; it is not filled.");
+            return;
+        }
+
+        var chosen = new List<int>();
+        foreach (var entry in wanted)
+        {
+            var index = options.FindIndex(option => option.ExportValue == entry);
+            index = index >= 0 ? index : options.FindIndex(option => option.Text == entry);
+            if (index < 0)
+            {
+                _warnings.Add($"PDF: \"{entry}\" is not an option of the field \"{field.Name}\"; it is not filled.");
+                return;
+            }
+
+            chosen.Add(index);
+        }
+
+        chosen.Sort();
+        var texts = string.Join("\n", options.Select(option => option.Text));
+        var face = FaceFor(texts, field.Name);
+        if (face is null && !PdfWinAnsi.CanEncode(texts))
+        {
+            _warnings.Add($"PDF: the entries of the list box \"{field.Name}\" have characters Helvetica (WinAnsi) cannot show and no font of the options has them all; it is not filled.");
+            return;
+        }
+
+        if (!Revisable(field))
+        {
+            return;
+        }
+
+        PdfValue Text(int index) => new PdfString(PdfTextString.Encode(options[index].ExportValue));
+        Change(field.Number!.Value, "V", chosen.Count switch
+        {
+            0 => null,
+            1 => Text(chosen[0]),
+            _ => new PdfArray([.. chosen.Select(Text)]),
+        });
+        Change(field.Number!.Value, "I", chosen.Count == 0 ? null : new PdfArray([.. chosen.Select(index => (PdfValue)new PdfInteger(index))]));
+        var selected = chosen.Select(index => options[index].Text).ToHashSet(StringComparer.Ordinal);
+        foreach (var widget in field.Widgets)
+        {
+            Change(widget.Number!.Value, "AP", new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfReference(WriteTextAppearance(field, widget, string.Empty, face, selected)) }));
         }
     }
 
@@ -548,7 +619,12 @@ internal sealed class PdfFormEditor
         return glyphs;
     }
 
-    private int WriteTextAppearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget, string text, FontFace? face = null)
+    /// <param name="field">The field.</param>
+    /// <param name="widget">The widget whose rectangle and look the appearance takes.</param>
+    /// <param name="text">The value as shown.</param>
+    /// <param name="face">The embedded font that draws it; null for Helvetica.</param>
+    /// <param name="selected">The chosen entries of a list box, which is drawn with all its entries; null for other fields.</param>
+    private int WriteTextAppearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget, string text, FontFace? face = null, IReadOnlySet<string>? selected = null)
     {
         var (width, height) = RectSize(widget.Dictionary);
         if (_file.Number(_file.Dictionary(widget.Dictionary.Get("MK"))?.Get("R")) is { } rotation && rotation % 360 != 0)
@@ -577,35 +653,71 @@ internal sealed class PdfFormEditor
         }
 
         var inset = 1 + border;
-        content.Append("/Tx BMC\nq\n");
         var embedded = face is null ? null : Embedded(face);
+        var line = size * 1.15;
+
+        // A list box shows its entries from the top, the chosen ones on a highlight (as viewers draw it).
+        var entries = field.Kind == PdfFormFieldKind.ListBox ? field.ChoiceOptions(_file).Select(option => option.Text).ToList() : null;
+        if (entries is not null && selected is not null)
+        {
+            for (var row = 0; row < entries.Count; row++)
+            {
+                if (selected.Contains(entries[row]))
+                {
+                    var top = height - inset - row * line;
+                    content.Append(Invariant($"q 0.6 0.75 0.85 rg {inset:0.###} {top - line:0.###} {Math.Max(0, width - 2 * inset):0.###} {line:0.###} re f Q\n"));
+                }
+            }
+        }
+
+        content.Append("/Tx BMC\nq\n");
         var resource = embedded?.ResourceName ?? FontResource;
         Func<string, double> measure = embedded is null ? line => TextWidth(line, size)
             : line => Shape(embedded, line).Sum(glyph => glyph.Advance + glyph.Kern) * size / 1000;
         content.Append(Invariant($"{inset:0.###} {inset:0.###} {Math.Max(0, width - 2 * inset):0.###} {Math.Max(0, height - 2 * inset):0.###} re W n\nBT\n/{resource} {size:0.###} Tf\n{color}\n"));
-        var lines = field.Multiline ? Wrap(text, width - 2 * (inset + 1), measure) : [text.Replace('\n', ' ').Replace('\r', ' ')];
-        var y = field.Multiline ? height - inset - 1 - size * 0.905 : (height - size) / 2 + size * 0.22;
-        foreach (var line in lines)
+        void Show(string piece, double x, double y)
         {
-            var lineWidth = measure(line);
-            var x = field.Alignment switch
-            {
-                1 => (width - lineWidth) / 2,
-                2 => width - inset - 1 - lineWidth,
-                _ => inset + 1,
-            };
             content.Append(Invariant($"1 0 0 1 {x:0.###} {y:0.###} Tm\n"));
             if (embedded is null)
             {
-                content.Append(Literal(line)).Append(" Tj\n");
+                content.Append(Literal(piece)).Append(" Tj\n");
+                return;
             }
-            else
+
+            var glyphs = Shape(embedded, piece);
+            embedded.RecordShaped(piece, glyphs);
+            content.Append(Encoding.ASCII.GetString(new PdfContentWriter().ShowShapedGlyphs(glyphs).ToArray()));
+        }
+
+        var single = (text.Replace('\n', ' ').Replace('\r', ' '));
+        var middle = (height - size) / 2 + size * 0.22;
+        if ((field.Flags & (1 << 24)) != 0 && field.MaxLength is > 0 and var cells && !field.Multiline && entries is null)
+        {
+            // A comb field: each character in the middle of its own cell of the width divided by the maximum length.
+            var cell = Math.Max(0, width - 2 * inset) / cells;
+            var index = 0;
+            foreach (var rune in single.EnumerateRunes())
             {
-                var glyphs = Shape(embedded, line);
-                embedded.RecordShaped(line, glyphs);
-                content.Append(Encoding.ASCII.GetString(new PdfContentWriter().ShowShapedGlyphs(glyphs).ToArray()));
+                var piece = rune.ToString();
+                Show(piece, inset + index++ * cell + (cell - measure(piece)) / 2, middle);
             }
-            y -= size * 1.15;
+        }
+        else
+        {
+            var lines = entries ?? (field.Multiline ? Wrap(text, width - 2 * (inset + 1), measure) : [single]);
+            var y = entries is not null || field.Multiline ? height - inset - 1 - size * 0.905 : middle;
+            foreach (var piece in lines)
+            {
+                var lineWidth = measure(piece);
+                var x = field.Alignment switch
+                {
+                    1 => (width - lineWidth) / 2,
+                    2 => width - inset - 1 - lineWidth,
+                    _ => inset + 1,
+                };
+                Show(piece, x, y);
+                y -= line;
+            }
         }
 
         content.Append("ET\nQ\nEMC\n");
@@ -884,6 +996,25 @@ internal sealed class PdfFormEditor
 
         var normal = _file.Dictionary(widget.Dictionary.Get("AP"))?.Get("N");
         var needAppearances = _file.Resolve(_tree.AcroForm!.Get("NeedAppearances")) is PdfBoolean { Value: true };
+        if (field.Kind == PdfFormFieldKind.ListBox && (normal is null || needAppearances))
+        {
+            // A list box draws all its entries with the chosen ones (its value, one or an array) highlighted.
+            var values = _file.Resolve(field.Value) switch
+            {
+                PdfString one => [PdfTextString.Decode(one.Bytes)],
+                PdfArray many => many.Items.Select(_file.Resolve).OfType<PdfString>().Select(item => PdfTextString.Decode(item.Bytes)).ToList(),
+                _ => new List<string>(),
+            };
+            var options = field.ChoiceOptions(_file);
+            var selected = options.Where(option => values.Contains(option.ExportValue)).Select(option => option.Text).ToHashSet(StringComparer.Ordinal);
+            var texts = string.Join("\n", options.Select(option => option.Text));
+            var listFace = FaceFor(texts, field.Name);
+            if (listFace is not null || PdfWinAnsi.CanEncode(texts))
+            {
+                return new PdfReference(WriteTextAppearance(field, widget, string.Empty, listFace, selected));
+            }
+        }
+
         if (field.Kind is PdfFormFieldKind.Text or PdfFormFieldKind.ComboBox or PdfFormFieldKind.ListBox
             && (normal is null || needAppearances) && _file.Resolve(field.Value) is PdfString value)
         {
@@ -893,12 +1024,13 @@ internal sealed class PdfFormEditor
                 text = option.Text;
             }
 
-            if (PdfWinAnsi.CanEncode(text))
+            var face = FaceFor(text, field.Name);
+            if (face is not null || PdfWinAnsi.CanEncode(text))
             {
-                return new PdfReference(WriteTextAppearance(field, widget, text));
+                return new PdfReference(WriteTextAppearance(field, widget, text, face));
             }
 
-            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters Helvetica cannot show; its own appearance is drawn.");
+            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters Helvetica cannot show and no font of the options has them all; its own appearance is drawn.");
         }
 
         if (normal is PdfReference stream && _file.GetStream(stream) is not null)

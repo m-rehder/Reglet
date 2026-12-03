@@ -20,7 +20,8 @@
   options, flags, page), `PdfForm.Fill` sets values by name as an incremental update with new appearances (an existing
   signature stays valid), `PdfForm.Flatten` draws the fields into the pages and removes them. XFA forms, JavaScript
   calculations, unknown names and values that are no option are reported. Values Helvetica cannot show (Greek,
-  Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`.
+  Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`. Comb fields draw a character per cell, rich text
+  fields take the plain value, list boxes show all entries and take several with multiple selection.
 
 ## 1.12.1
 

@@ -35,14 +35,19 @@ from data and, for archiving or sending, turn the filled fields into plain page 
   and update) and shaped (ligatures, kerning, right-to-left order). `FontFamily` draws every value in one family; a
   value it cannot show is drawn as without it and reported. A font whose license forbids embedding is reported and
   skipped. Without fonts such a value is reported and not filled, as before.
+- **More field kinds** (2026-12-03): a comb field (`/Ff` bit 25 with `/MaxLen`) draws each character in the middle of
+  its cell; a rich text field (bit 26) gets the plain value and loses `/RV`, which viewers would otherwise show; a list
+  box draws all its entries with the chosen ones on a highlight, and with multiple selection (bit 22) takes several
+  entries separated by line breaks (`/V` an array of export values, `/I` their indexes). `Flatten` takes the same font
+  options for the values of fields whose appearance the form leaves to the viewer.
 - **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
   fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
   not run, so computed fields keep their old value), a value no font can show (WinAnsi, nor a font of the options; the field
   keeps its old value and appearance), a name that matches no field, a value that is no option, a signature or push button given a
   value, a rotated widget (`/MK /R`, appearance drawn unrotated), a widget that is a direct object (cannot be revised
   in an update; skipped).
-- **Not done:** encrypted files (an update needs the file key; `DocumentValidationException`), comb fields drawn as
-  combs, rich text values (`/RV`), filling list boxes with several selections, the Swift port in the same step.
+- **Not done:** encrypted files (an update needs the file key; `DocumentValidationException`), rich text formatting
+  (a filled rich text field shows plain text).
 
 ## Consequences
 

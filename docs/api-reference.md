@@ -2296,7 +2296,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 `static class PdfForm` — Reads, fills and flattens the AcroForm fields of an existing PDF (ADR-0052). Filling and flattening append an incremental update, so the original bytes, and a signature over them, stay as they are.
 
 - `static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values, PdfFormFillOptions? options = null)` — Fills fields by their fully qualified names and writes the form with the values and their appearances.
-- `static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null)` — Draws fields into the page content and removes them from the form, so the values cannot be changed any more.
+- `static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null, PdfFormFillOptions? options = null)` — Draws fields into the page content and removes them from the form, so the values cannot be changed any more.
 - `static PdfFormReadResult Read(Stream source, PdfReadOptions? options = null)` — Lists the fields of the form.
 
 #### PdfFormField

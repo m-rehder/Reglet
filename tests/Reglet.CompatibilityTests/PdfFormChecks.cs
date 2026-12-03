@@ -21,6 +21,7 @@ internal static class PdfFormChecks
             ReadsFillsAndFlattensOwnForm();
             ReadsForeignFieldTree();
             FillsWithEmbeddedFont();
+            FillsCombsRichTextAndLists();
             Console.WriteLine("Form fields: all checks passed.");
             return 0;
         }
@@ -144,6 +145,64 @@ internal static class PdfFormChecks
             + string.Join(" | ", only.Warnings.Select(warning => warning.Message)));
         using var plain = new MemoryStream();
         Require(PdfForm.Fill(new MemoryStream(original), plain, new Dictionary<string, string> { ["name"] = "Ωμ" }).Warnings.Count == 1, "without fonts it is reported");
+    }
+
+    private static byte[] Handmade(params string[] objects)
+    {
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new List<int>();
+        for (var index = 0; index < objects.Length; index++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append(index + 1).Append(" 0 obj\n").Append(objects[index]).Append("\nendobj\n");
+        }
+
+        var xref = pdf.Length;
+        pdf.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            pdf.Append(offset.ToString("D10", System.Globalization.CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+        }
+
+        pdf.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+        return Encoding.Latin1.GetBytes(pdf.ToString());
+    }
+
+    private static void FillsCombsRichTextAndLists()
+    {
+        // ADR-0052: a comb field draws a character per cell, a rich text field drops its stale rich value, a list box
+        // with multiple selection takes several entries (an array value, /I) and shows all entries with the chosen ones.
+        var form = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] /DA (/Helv 10 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R 6 0 R] >>",
+            "<< /T (zip) /FT /Tx /Ff 16777216 /MaxLen 5 /Subtype /Widget /Rect [10 250 110 270] >>",
+            "<< /T (rich) /FT /Tx /Ff 33554432 /V (old) /RV (<body>old</body>) /Subtype /Widget /Rect [10 220 150 240] >>",
+            "<< /T (colors) /FT /Ch /Ff 2097152 /Opt [(Red) (Green) (Blue)] /Subtype /Widget /Rect [10 150 150 210] >>");
+        var (filled, result) = Fill(form, new() { ["zip"] = "12345", ["rich"] = "new", ["colors"] = "Red\nBlue" });
+        var appended = Encoding.Latin1.GetString(filled.AsSpan(form.Length));
+        var read = PdfForm.Read(new MemoryStream(filled)).Fields.ToDictionary(field => field.Name, field => field.Value);
+        Require(result.Warnings.Count == 0 && read["zip"] == "12345" && read["rich"] == "new" && read["colors"] == "Red, Blue",
+            "filled: " + string.Join(" | ", read.Select(pair => $"{pair.Key}={pair.Value}")) + " " + string.Join(" | ", result.Warnings.Select(warning => warning.Message)));
+        Require(appended.Contains("(1) Tj", StringComparison.Ordinal) && appended.Contains("(5) Tj", StringComparison.Ordinal), "a comb draws each character");
+        Require(!appended.Contains("/RV", StringComparison.Ordinal) && appended.Contains("/I [0 2 ]", StringComparison.Ordinal)
+            && appended.Contains("(Green) Tj", StringComparison.Ordinal) && appended.Contains("0.6 0.75 0.85 rg", StringComparison.Ordinal), "no rich value; the list with its indexes and highlight: " + appended);
+        var (_, single) = Fill(Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>",
+            "<< /T (one) /FT /Ch /Opt [(A) (B)] /Subtype /Widget /Rect [10 150 150 210] >>"), new() { ["one"] = "A\nB" });
+        Require(single.Warnings.Count == 1 && single.Warnings[0].Message.Contains("takes one entry", StringComparison.Ordinal), "a list without multiple selection takes one entry");
+
+        // Flatten draws a value the form leaves to the viewer in a font of the options.
+        var greek = FontFace.Load(PdfAChecks.Font("GreekSans", ('Ω', 1), ('μ', 2)));
+        var viewer = Handmade(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true >> >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>",
+            "<< /T (name) /FT /Tx /V <FEFF03A903BC> /Subtype /Widget /Rect [10 250 150 270] >>");
+        using var flat = new MemoryStream();
+        var flatResult = PdfForm.Flatten(new MemoryStream(viewer), flat, options: new PdfFormFillOptions { Fonts = FontCollection.Empty.Add(greek) });
+        Require(flatResult.Warnings.Count == 0 && DocumentReader.ReadPdfPages(new MemoryStream(flat.ToArray()))[0].Contains("Ωμ", StringComparison.Ordinal),
+            "flattened in the font of the options: " + string.Join(" | ", flatResult.Warnings.Select(warning => warning.Message)));
     }
 
     private static void ReadsForeignFieldTree()

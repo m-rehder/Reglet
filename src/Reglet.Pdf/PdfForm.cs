@@ -124,14 +124,18 @@ public static class PdfForm
     /// <param name="source">The PDF form.</param>
     /// <param name="destination">Receives the flattened PDF (the original followed by an update).</param>
     /// <param name="names">The fully qualified names of the fields to flatten; null for every field.</param>
+    /// <param name="options">
+    /// Fonts for the values of fields that have no appearance of their own (the form leaves them to the viewer) and
+    /// are drawn here; null for Helvetica only.
+    /// </param>
     /// <returns>What could not be flattened.</returns>
     /// <exception cref="DocumentValidationException">The file is not a readable PDF, has no form or is encrypted.</exception>
-    public static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null)
+    public static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null, PdfFormFillOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         var bytes = ReaderGuard.ReadAllBounded(source, "PDF");
-        var (result, warnings) = PdfFormEditor.Flatten(bytes, names?.ToHashSet(StringComparer.Ordinal));
+        var (result, warnings) = PdfFormEditor.Flatten(bytes, names?.ToHashSet(StringComparer.Ordinal), options ?? new PdfFormFillOptions());
         destination.Write(result);
         return new WriteResult(warnings.Select(message => new WriteWarning(message)));
     }
