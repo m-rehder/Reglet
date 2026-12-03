@@ -108,6 +108,10 @@ internal static class PdfFormChecks
         // Only some fields: the others stay fillable.
         var (partly, _) = Flatten(filled, ["name"]);
         Require(PdfForm.Read(new MemoryStream(partly)).Fields.Select(field => field.Name).Order().SequenceEqual(["country", "news", "note", "size"]), "the other fields stay");
+        // Review: a page flattened in two steps keeps both values (the second step took the first one's form name).
+        var (twice, _) = Flatten(partly, ["country"]);
+        var twiceText = DocumentReader.ReadPdfPages(new MemoryStream(twice))[0];
+        Require(twiceText.Contains("Ada Lovelace", StringComparison.Ordinal) && twiceText.Contains("CH", StringComparison.Ordinal), "two flattening steps on one page: " + twiceText);
     }
 
     private static void ReadsForeignFieldTree()
@@ -162,6 +166,13 @@ internal static class PdfFormChecks
 
         var (flat, _) = Flatten(filled);
         Require(PdfForm.Read(new MemoryStream(flat)).Fields.Count == 0 && DocumentReader.ReadPdfPages(new MemoryStream(flat))[0].Contains("Grace", StringComparison.Ordinal), "flattened, the form is gone");
+
+        // Review: one kid flattened leaves its sibling in the parent; both flattened, the parent goes too.
+        var (one, _) = Flatten(filled, ["person.name"]);
+        Require(PdfForm.Read(new MemoryStream(one)).Fields.Select(field => field.Name).SequenceEqual(["person.city", "choice"]), "a flattened kid leaves the tree: "
+            + string.Join(", ", PdfForm.Read(new MemoryStream(one)).Fields.Select(field => field.Name)));
+        var (both, _) = Flatten(one, ["person.city"]);
+        Require(PdfForm.Read(new MemoryStream(both)).Fields.Select(field => field.Name).SequenceEqual(["choice"]), "a parent without kids leaves the tree");
     }
 
     private static PortableDocument Document(params Block[] blocks) => new(new DocumentMetadata(), new Section(blocks));

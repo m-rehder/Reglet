@@ -111,6 +111,9 @@ internal sealed class PdfAcroFormTree
     private readonly HashSet<int> _visited = [];
     private readonly Dictionary<int, int> _pages = [];
 
+    /// <summary>The parent object of each node of the field tree that is an object of its own (null at the top).</summary>
+    internal Dictionary<int, int?> Parents { get; } = [];
+
     private PdfAcroFormTree(PdfFile file) => _file = file;
 
     internal List<Field> Fields { get; } = [];
@@ -146,7 +149,7 @@ internal sealed class PdfAcroFormTree
         var fields = file.Array(tree.AcroForm.Get("Fields"))?.Items ?? [];
         for (var top = 0; top < fields.Count; top++)
         {
-            tree.Visit(fields[top], null, new Inherited(null, 0, null, null, null, 0, null), 0, top, warnings);
+            tree.Visit(fields[top], null, null, new Inherited(null, 0, null, null, null, 0, null), 0, top, warnings);
         }
 
         if (tree.AcroForm.Get("XFA") is not null)
@@ -167,12 +170,17 @@ internal sealed class PdfAcroFormTree
 
     private sealed record Inherited(string? Type, long Flags, PdfValue? Value, PdfArray? Options, string? Appearance, int Alignment, long? MaxLength);
 
-    private void Visit(PdfValue value, string? parent, Inherited inherited, int depth, int top, List<string> warnings)
+    private void Visit(PdfValue value, string? parent, int? parentNumber, Inherited inherited, int depth, int top, List<string> warnings)
     {
         int? number = value is PdfReference reference ? reference.ObjectNumber : null;
         if (depth > MaxDepth || number is { } seen && !_visited.Add(seen) || _file.Dictionary(value) is not { } dictionary)
         {
             return;
+        }
+
+        if (number is { } own)
+        {
+            Parents[own] = parentNumber;
         }
 
         inherited = new Inherited(
@@ -190,7 +198,7 @@ internal sealed class PdfAcroFormTree
         {
             foreach (var kid in kids)
             {
-                Visit(kid, name, inherited, depth + 1, top, warnings);
+                Visit(kid, name, number, inherited, depth + 1, top, warnings);
             }
 
             return;
@@ -610,14 +618,14 @@ internal sealed class PdfFormEditor
 
     private void FlattenFields(List<PdfAcroFormTree.Field> fields)
     {
-        var widgets = new Dictionary<int, PdfAcroFormTree.Field>();
+        var widgets = new Dictionary<int, (PdfAcroFormTree.Field Field, PdfAcroFormTree.Widget Widget)>();
         foreach (var field in fields)
         {
             foreach (var widget in field.Widgets)
             {
                 if (widget.Number is { } number)
                 {
-                    widgets[number] = field;
+                    widgets[number] = (field, widget);
                 }
                 else
                 {
@@ -626,46 +634,96 @@ internal sealed class PdfFormEditor
             }
         }
 
-        var flattened = new HashSet<PdfAcroFormTree.Field>();
         foreach (var (page, inherited) in _tree.Pages)
         {
             var annotations = _tree.Annotations(page);
-            var ours = annotations.OfType<PdfReference>().Where(reference => widgets.ContainsKey(reference.ObjectNumber)).ToList();
+            var ours = annotations.OfType<PdfReference>().Where(reference => widgets.ContainsKey(reference.ObjectNumber)).Select(reference => reference.ObjectNumber).ToHashSet();
             if (ours.Count == 0)
             {
                 continue;
             }
 
+            // The names of the drawn forms are new on the page: a page flattened before already has some.
+            var taken = _file.Dictionary(_file.Dictionary(_file.Dictionary(_file.GetObject(page))?.Get("Resources") ?? inherited.Get("Resources"))?.Get("XObject"))
+                ?.Entries.Keys.ToHashSet(StringComparer.Ordinal) ?? [];
+            var next = 0;
             var drawing = new StringBuilder("Q\n");
             var forms = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
-            foreach (var reference in ours)
+            foreach (var number in annotations.OfType<PdfReference>().Select(reference => reference.ObjectNumber).Where(ours.Contains))
             {
-                var field = widgets[reference.ObjectNumber];
-                flattened.Add(field);
-                var widget = field.Widgets.First(candidate => candidate.Number == reference.ObjectNumber);
+                var (field, widget) = widgets[number];
                 if (Appearance(field, widget) is { } form)
                 {
-                    var name = "RgltFlat" + forms.Count.ToString(CultureInfo.InvariantCulture);
+                    string name;
+                    do
+                    {
+                        name = "RgltFlat" + (next++).ToString(CultureInfo.InvariantCulture);
+                    }
+                    while (taken.Contains(name));
+
                     forms[name] = form;
                     drawing.Append("q\n").Append(Placement(form, widget)).Append(" cm\n/").Append(name).Append(" Do\nQ\n");
                 }
             }
 
-            RewritePage(page, inherited, annotations.Where(annotation => !ours.Contains(annotation)).ToList(), drawing.ToString(), forms);
+            RewritePage(page, inherited, annotations.Where(annotation => !(annotation is PdfReference reference && ours.Contains(reference.ObjectNumber))).ToList(), drawing.ToString(), forms);
         }
 
-        // Fields without a widget on a page go too; the form keeps the top-level fields that still have fields left.
+        RemoveFromTree(fields);
+    }
+
+    /// <summary>
+    /// Removes the flattened fields from the field tree: from the kids of their parents, and a parent left without kids
+    /// from its own parent in turn, up to <c>/Fields</c>; the whole form goes when no field is left.
+    /// </summary>
+    private void RemoveFromTree(List<PdfAcroFormTree.Field> fields)
+    {
+        var removed = new HashSet<int>();
         foreach (var field in fields)
         {
-            flattened.Add(field);
+            if (field.Number is { } number)
+            {
+                removed.Add(number);
+            }
+            else
+            {
+                _warnings.Add($"PDF: the field \"{field.Name}\" is not an object of its own; it stays in the form without its widgets.");
+            }
         }
 
-        var kept = _tree.Fields.Where(field => !flattened.Contains(field)).Select(field => field.Top).ToHashSet();
-        var tops = _file.Array(_tree.AcroForm!.Get("Fields"))?.Items ?? [];
-        var root = (PdfReference)_file.Trailer.Get("Root")!;
-        if (kept.Count == 0)
+        var kids = new Dictionary<int, List<PdfValue>>();
+        var queue = new Queue<int>(removed);
+        while (queue.TryDequeue(out var node))
         {
-            Change(root.ObjectNumber, "AcroForm", null);
+            if (!_tree.Parents.TryGetValue(node, out var parentNumber) || parentNumber is not { } parent || removed.Contains(parent))
+            {
+                continue;
+            }
+
+            if (!kids.TryGetValue(parent, out var left))
+            {
+                left = [.. _file.Array(_file.Dictionary(_file.GetObject(parent))?.Get("Kids"))?.Items ?? []];
+                kids[parent] = left;
+            }
+
+            left.RemoveAll(kid => kid is PdfReference reference && removed.Contains(reference.ObjectNumber));
+            if (left.Count == 0)
+            {
+                removed.Add(parent);
+                kids.Remove(parent);
+                queue.Enqueue(parent);
+            }
+        }
+
+        foreach (var (parent, left) in kids.Where(entry => !removed.Contains(entry.Key)))
+        {
+            Change(parent, "Kids", new PdfArray(left));
+        }
+
+        var tops = (_file.Array(_tree.AcroForm!.Get("Fields"))?.Items ?? []).Where(top => !(top is PdfReference reference && removed.Contains(reference.ObjectNumber))).ToList();
+        if (tops.Count == 0)
+        {
+            Change(((PdfReference)_file.Trailer.Get("Root")!).ObjectNumber, "AcroForm", null);
             if (_tree.AcroForm.Get("XFA") is not null)
             {
                 _warnings.Add("PDF: the XFA form is removed with the AcroForm.");
@@ -674,7 +732,7 @@ internal sealed class PdfFormEditor
             return;
         }
 
-        ChangeForm("Fields", new PdfArray([.. tops.Where((_, index) => kept.Contains(index))]));
+        ChangeForm("Fields", new PdfArray(tops));
         DropXfa();
     }
 
