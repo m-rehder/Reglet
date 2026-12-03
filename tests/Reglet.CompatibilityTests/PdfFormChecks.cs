@@ -427,32 +427,50 @@ internal static class PdfFormChecks
         using var source = new MemoryStream();
         DocumentWriter.WriteAsync(
             Document(new FormField(FormFieldKind.Text, "note") { Multiline = true, Value = "a\nb" }), source, DocumentFormat.Odt).GetAwaiter().GetResult();
-        using var patched = new MemoryStream();
-        using (var input = new System.IO.Compression.ZipArchive(new MemoryStream(source.ToArray())))
-        using (var output = new System.IO.Compression.ZipArchive(patched, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        string Content(byte[] odt)
         {
-            foreach (var entry in input.Entries)
-            {
-                using var reader = new StreamReader(entry.Open());
-                var data = reader.ReadToEnd();
-                if (entry.FullName == "content.xml")
-                {
-                    var start = data.IndexOf("<form:textarea", StringComparison.Ordinal);
-                    var end = data.IndexOf("</form:textarea>", StringComparison.Ordinal) + "</form:textarea>".Length;
-                    var element = data[start..end];
-                    var attributes = element[.."<form:textarea".Length] + element["<form:textarea".Length..element.IndexOf('>', StringComparison.Ordinal)];
-                    data = data[..start] + attributes.Replace("<form:textarea", "<form:text", StringComparison.Ordinal) + " form:current-value=\"a&#10;b\"/>" + data[end..];
-                }
-
-                var created = output.CreateEntry(entry.FullName);
-                using var writer = new StreamWriter(created.Open());
-                writer.Write(data);
-            }
+            using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(odt));
+            using var reader = new StreamReader(archive.GetEntry("content.xml")!.Open());
+            return reader.ReadToEnd();
         }
 
-        patched.Position = 0;
-        var field = DocumentReader.Read(patched, DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<FormField>().Single();
-        Require(field.Multiline && field.Value == "a\nb", "A form:text with a line break in the value is a multi-line field.");
+        // LibreOffice reads a text area as one line (and exports it to PDF so) unless the control says MultiLine.
+        Require(Content(source.ToArray()).Contains("form:property-name=\"MultiLine\"", StringComparison.Ordinal), "a text area carries MultiLine for LibreOffice");
+
+        // LibreOffice saves it as form:text: with line breaks in the value, or with the MultiLine property.
+        FormField Patched(string replacement)
+        {
+            using var patched = new MemoryStream();
+            using (var input = new System.IO.Compression.ZipArchive(new MemoryStream(source.ToArray())))
+            using (var output = new System.IO.Compression.ZipArchive(patched, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var entry in input.Entries)
+                {
+                    using var reader = new StreamReader(entry.Open());
+                    var data = reader.ReadToEnd();
+                    if (entry.FullName == "content.xml")
+                    {
+                        var start = data.IndexOf("<form:textarea", StringComparison.Ordinal);
+                        var end = data.IndexOf("</form:textarea>", StringComparison.Ordinal) + "</form:textarea>".Length;
+                        var element = data[start..end];
+                        var attributes = "<form:text" + element["<form:textarea".Length..element.IndexOf('>', StringComparison.Ordinal)];
+                        data = data[..start] + attributes + replacement + data[end..];
+                    }
+
+                    var created = output.CreateEntry(entry.FullName);
+                    using var writer = new StreamWriter(created.Open());
+                    writer.Write(data);
+                }
+            }
+
+            patched.Position = 0;
+            return DocumentReader.Read(patched, DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<FormField>().Single();
+        }
+
+        var broken = Patched(" form:current-value=\"a&#10;b\"/>");
+        Require(broken.Multiline && broken.Value == "a\nb", "A form:text with a line break in the value is a multi-line field.");
+        var marked = Patched(" form:current-value=\"ab\"><form:properties><form:property form:property-name=\"MultiLine\" office:value-type=\"boolean\" office:boolean-value=\"true\"/></form:properties></form:text>");
+        Require(marked.Multiline && marked.Value == "ab", "A form:text with the MultiLine property is a multi-line field.");
     }
 
     private static void OdtBandsReport()

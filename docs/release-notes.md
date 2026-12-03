@@ -9,6 +9,9 @@
 
 ### Form fields
 
+- ODT: a multi-line text field carries the MultiLine property, so LibreOffice shows it on several lines and exports
+  it to PDF as multi-line (it read `form:textarea` alone as one line); LibreOffice's own form (`form:text` with the
+  property) is read as multi-line.
 - HTML form controls are form fields (ADR-0051): the reader maps `input` (text types, checkbox, radio), `select` and
   `textarea` to `FormField` with name, value, state, options, limits, tool tip, size and font size, and the writer
   writes them back. A text box may hold fields; a box of a positioned area that holds only a field is its frame, so the

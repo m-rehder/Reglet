@@ -120,6 +120,15 @@ internal static class OdtForms
 
                 if (field.Multiline)
                 {
+                    // LibreOffice reads form:textarea as a single-line field unless the control says MultiLine, and then
+                    // exports it to PDF without the multi-line flag (checked 2026-12-03).
+                    writer.WriteStartElement("form", "properties", FormNamespace);
+                    writer.WriteStartElement("form", "property", FormNamespace);
+                    writer.WriteAttributeString("form", "property-name", FormNamespace, "MultiLine");
+                    writer.WriteAttributeString("office", "value-type", OdtNamespaces.Office, "boolean");
+                    writer.WriteAttributeString("office", "boolean-value", OdtNamespaces.Office, "true");
+                    writer.WriteEndElement();
+                    writer.WriteEndElement();
                     foreach (var line in Clean(field.Value ?? string.Empty).Split('\n'))
                     {
                         writer.WriteElementString("text", "p", OdtNamespaces.Text, line.TrimEnd('\r'));
@@ -246,8 +255,10 @@ internal static class OdtForms
                     {
                         Value = string.IsNullOrEmpty(value) ? null : value,
 
-                        // LibreOffice saves a multi-line text as form:text with line breaks in the value.
-                        Multiline = value?.Contains('\n') == true,
+                        // LibreOffice saves a multi-line text as form:text with the MultiLine property (or line breaks in the value).
+                        Multiline = value?.Contains('\n') == true || control.Elements(Form + "properties").Elements(Form + "property")
+                            .Any(property => (string?)property.Attribute(Form + "property-name") == "MultiLine"
+                                && (string?)property.Attribute(XName.Get("boolean-value", OdtNamespaces.Office)) == "true"),
                         MaxLength = maxLength,
                         ReadOnly = readOnly,
                         ToolTip = toolTip,
