@@ -115,7 +115,8 @@ internal static class HtmlXhtml
             {
                 case '&': output.Append("&amp;"); break;
                 case '<': output.Append("&lt;"); break;
-                case '>' when !raw: output.Append("&gt;"); break;
+                // In a style sheet > stays raw (the child combinator), but "]]>" may not stand in XML text.
+                case '>' when !raw || (i >= 2 && text[i - 1] == ']' && text[i - 2] == ']'): output.Append("&gt;"); break;
                 case '"' when attribute: output.Append("&quot;"); break;
                 case '\t' or '\n' or '\r' when attribute: output.Append("&#").Append((int)c).Append(';'); break;
                 default:

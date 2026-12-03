@@ -186,6 +186,11 @@ internal static class HtmlChecks
         Require(root.Descendants("td").Count() == 2 && root.Descendants("td").Last().Attribute("colspan")?.Value == "2", "implied cell ends");
         Require(paragraphs[1].Value.StartsWith("A < B", StringComparison.Ordinal), "a lone < is text");
 
+        // "]]>" may not stand in XML text: its > is escaped in a style sheet too, the child combinator stays raw.
+        var cdataEnd = HtmlDocumentReader.ToXhtml("<style>a[title=\"]]>\"]{color:red} div > p{}</style><p>x</p>");
+        Require(cdataEnd.Contains("]]&gt;", StringComparison.Ordinal) && cdataEnd.Contains("div > p", StringComparison.Ordinal), "]]> in a style sheet: " + cdataEnd);
+        System.Xml.Linq.XDocument.Parse(cdataEnd);
+
         // One root: a fragment and text after </html> go into the body.
         var fragment = System.Xml.Linq.XDocument.Parse(HtmlDocumentReader.ToXhtml("<p>a<p>b")).Root!;
         Require(fragment.Name.LocalName == "html" && fragment.Element("body")!.Elements("p").Count() == 2, "a fragment is wrapped: " + fragment);
