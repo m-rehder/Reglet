@@ -16,6 +16,9 @@ internal sealed class HtmlNode
 
     internal HtmlNode? Parent { get; init; }
 
+    /// <summary>The element's place in document order, set while the stylesheet is applied.</summary>
+    internal int Index { get; set; }
+
     internal bool IsText => Name is null;
 
     internal string? Attribute(string name) => Attributes.TryGetValue(name, out var value) ? value : null;
@@ -32,7 +35,7 @@ internal sealed class HtmlNode
             {
                 builder.Append(node.Text);
             }
-            else
+            else if (node == this || node.Name != "style") // a stylesheet is no text of its parent
             {
                 for (var i = node.Children.Count - 1; i >= 0; i--)
                 {
@@ -263,6 +266,10 @@ internal static class HtmlParser
                 if (tag is "title" or "textarea")
                 {
                     element.Children.Add(new HtmlNode { Text = DecodeReferences(html[i..contentEnd]), Parent = element });
+                }
+                else if (tag == "style")
+                {
+                    element.Children.Add(new HtmlNode { Text = html[i..contentEnd], Parent = element });
                 }
 
                 var after = closeTag < 0 ? -1 : html.IndexOf('>', closeTag);

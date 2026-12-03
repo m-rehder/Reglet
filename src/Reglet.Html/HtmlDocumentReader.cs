@@ -18,6 +18,7 @@ public sealed class HtmlDocumentReader : IDocumentReader
         var warnings = new List<ReadWarning>();
         var html = HtmlEncoding.Decode(bytes, message => HtmlConverter.Warn(warnings, message));
         var root = HtmlParser.Parse(html);
+        HtmlStylesheet.Apply(root, message => HtmlConverter.Warn(warnings, message), cancellationToken);
         var converter = new HtmlConverter(warnings, cancellationToken);
         return converter.Convert(root);
     }

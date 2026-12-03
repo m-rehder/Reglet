@@ -4351,6 +4351,7 @@ internal sealed class PdfBlockRenderer
         var minimum = new double[columns];
         var maximum = new double[columns];
         var covered = new int[columns];
+        var spanned = new List<(int Column, int Span, double Maximum)>();
         foreach (var row in table.Rows)
         {
             var column = 0;
@@ -4372,18 +4373,29 @@ internal sealed class PdfBlockRenderer
                     covered[column + offset] = cell.RowSpan - 1;
                 }
 
-                // shortcut: cells spanning several columns, images and nested tables do not size the columns; measure them when a table needs it.
+                if (span > 1 && !withMaximum)
+                {
+                    column += span;
+                    continue;
+                }
+
+                // shortcut: images and nested tables do not size the columns; measure them when a table needs it.
+                var padding = 2 * TableLayout.CellPadding(table, cell).Horizontal.Points;
+                var atoms = ExtractAtoms([.. cell.Blocks.Where(block => block is Paragraph or Heading)], cell)
+                    .Where(atom => atom.Bookmark is null && atom.Comment is null).ToList();
+                var longestWord = atoms.Where(atom => !atom.IsTab && !atom.IsHardBreak)
+                    .SelectMany(SplitAtSpaces).Select(MeasureAtom).DefaultIfEmpty(0).Max();
+                var longestLine = withMaximum ? WrapAtoms(atoms, double.MaxValue).Select(LineWidth).DefaultIfEmpty(0).Max() : 0;
+                // 0.01 pt of slack: a column exactly as wide as its longest word lost it to rounding and split it ("Pos" | ".").
+                var cellMaximum = Math.Max(longestWord, longestLine) + padding + 0.01;
                 if (span == 1)
                 {
-                    var padding = 2 * TableLayout.CellPadding(table, cell).Horizontal.Points;
-                    var atoms = ExtractAtoms([.. cell.Blocks.Where(block => block is Paragraph or Heading)], cell)
-                        .Where(atom => atom.Bookmark is null && atom.Comment is null).ToList();
-                    var longestWord = atoms.Where(atom => !atom.IsTab && !atom.IsHardBreak)
-                        .SelectMany(SplitAtSpaces).Select(MeasureAtom).DefaultIfEmpty(0).Max();
-                    var longestLine = withMaximum ? WrapAtoms(atoms, double.MaxValue).Select(LineWidth).DefaultIfEmpty(0).Max() : 0;
-                    // 0.01 pt of slack: a column exactly as wide as its longest word lost it to rounding and split it ("Pos" | ".").
                     minimum[column] = Math.Max(minimum[column], longestWord + padding + 0.01);
-                    maximum[column] = Math.Max(maximum[column], Math.Max(longestWord, longestLine) + padding + 0.01);
+                    maximum[column] = Math.Max(maximum[column], cellMaximum);
+                }
+                else
+                {
+                    spanned.Add((column, span, cellMaximum));
                 }
 
                 column += span;
@@ -4398,7 +4410,37 @@ internal sealed class PdfBlockRenderer
             }
         }
 
+        // What a cell over several columns would like beyond them (its unbroken text) is shared by those columns, after the
+        // single-column cells (narrow spans first, so a wide one sees the columns they widened).
+        // shortcut: its longest word does not widen the minimums, so a word longer than the columns breaks inside (as
+        // before); a long unbroken value would otherwise squeeze every other column to a letter. Share the minimum too
+        // with a cap at the table's width when a table needs it.
+        foreach (var (first, span, cellMaximum) in spanned.OrderBy(cell => cell.Span))
+        {
+            Widen(maximum, first, span, cellMaximum);
+        }
+
         return (minimum, maximum);
+    }
+
+    /// <summary>Widens the columns <paramref name="first"/> to first + span − 1 to <paramref name="needed"/> together, in proportion to their widths (evenly when they have none).</summary>
+    private static void Widen(double[] widths, int first, int span, double needed)
+    {
+        var have = 0.0;
+        for (var column = first; column < first + span; column++)
+        {
+            have += widths[column];
+        }
+
+        if (needed <= have)
+        {
+            return;
+        }
+
+        for (var column = first; column < first + span; column++)
+        {
+            widths[column] += (needed - have) * (have > 0 ? widths[column] / have : 1.0 / span);
+        }
     }
 
     private List<TextAtom> ExtractAtoms(IReadOnlyList<Block> blocks, TableCell cell, TableStyleArea? area = null)

@@ -13,6 +13,7 @@ internal static class HtmlChecks
             IsSafe();
             WriterKeepsCssClosed();
             ReadsTables();
+            ReadsStylesheets();
             ReadsPageFields();
             WritesAndRoundTrips();
             ConvertsToOtherFormats();
@@ -103,6 +104,61 @@ internal static class HtmlChecks
 
     private static byte[] Png() => Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
 
+    private static void ReadsStylesheets()
+    {
+        // ADR-0049: rules of <style> by type, class, id, compound and descendant; specificity, then order; the style attribute wins.
+        const string html = """
+            <html><head><style type="text/css">
+            /* comment */
+            html { font-size: 10px }
+            @media screen { td { font-size: 30px } }
+            @media print { td.label { font-weight: bold } }
+            h1 { margin: 0; font-size: 1.7em }
+            .wide { width: 60% }
+            table.head td.wide { color: #ff0000 }
+            #x { font-style: italic }
+            td { color: #0000ff }
+            p:hover, p { text-align: right }
+            div > p { text-decoration: underline }
+            @page { margin: 1cm }
+            </style></head><body>
+            <h1>Title</h1>
+            <table class="head"><tr><td class="label wide">Label<td id="x" style="color:#00ff00">Value</table>
+            <div><p>child</p><section><p>grandchild</p></section></div>
+            </body></html>
+            """;
+        var result = Read(html);
+        var blocks = Blocks(result);
+        var title = (TextRun)((Heading)blocks[0]).Inlines[0];
+        Require(title.FontSize?.Points == 12.75, "h1 1.7em of html 10px: " + title.FontSize);
+        var table = (TableBlock)blocks[1];
+        Require(table.ColumnWidthPercents is [60, 40], "a class gives the width: " + string.Join(",", table.ColumnWidthPercents ?? []));
+        var label = (TextRun)((Paragraph)table.Rows[0].Cells[0].Blocks[0]).Inlines[0];
+        Require(label.Bold == true && label.FontSize?.Points == 7.5, "td.label in @media print is bold, @media screen is left out: " + label.Bold + " " + label.FontSize);
+        Require(label.Color == new Color(255, 0, 0), "the more specific rule wins over the later one: " + label.Color);
+        var value = (TextRun)((Paragraph)table.Rows[0].Cells[1].Blocks[0]).Inlines[0];
+        Require(value.Italic == true && value.Color == new Color(0, 255, 0), "an id matches; the style attribute wins: " + value.Color);
+        var child = (Paragraph)blocks[2];
+        var grandchild = (Paragraph)blocks[3];
+        Require(child.Style.Alignment == TextAlignment.Right, "a selector list with an unsupported selector keeps the others");
+        Require(((TextRun)child.Inlines[0]).Underline == true && ((TextRun)grandchild.Inlines[0]).Underline != true, "> matches a child, not a grandchild");
+        Require(result.Warnings.Any(warning => warning.Message.Contains("pseudo-classes", StringComparison.Ordinal)), "an unsupported selector is reported");
+        var pre = (Paragraph)Blocks(Read("<pre>a<style>p{color:red}</style>b</pre>"))[0];
+        Require(Text(pre) == "ab", "a stylesheet in pre is not its text: " + Text(pre));
+
+        // A stray ";" between rules does not swallow the next one; a <style media="screen"> is left out.
+        var stray = (Paragraph)Blocks(Read("<style>p{color:#ff0000}; p{font-weight:bold}</style><style media=\"screen\">p{font-style:italic}</style><p>x"))[0];
+        Require(((TextRun)stray.Inlines[0]).Bold == true && ((TextRun)stray.Inlines[0]).Italic != true, "stray semicolon, screen-only style element");
+
+        // Review: each ancestor search is remembered, so a long descendant selector on a deep tree that never matches is quick.
+        var deep = "<style>z * * * * * * * * * * * {color:#ff0000}</style>" + string.Concat(Enumerable.Repeat("<div>", 250)) + "x";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Read(deep);
+        Require(watch.Elapsed < TimeSpan.FromSeconds(2), "a long selector on a deep tree: " + watch.Elapsed);
+        var huge = Read("<style>" + string.Concat(Enumerable.Repeat("p{color:#ff0000}", 20_000)) + "</style>" + string.Concat(Enumerable.Repeat("<p>x</p>", 2_000)));
+        Require(huge.Warnings.Any(warning => warning.Message.Contains("too large", StringComparison.Ordinal)), "rules times elements past the limit leave the stylesheet out");
+    }
+
     private static void ReadsTables()
     {
         var blocks = Blocks(Read("<table border=1><tr><th>A<th>B<tr><td colspan=2>x</table>"));
@@ -134,6 +190,23 @@ internal static class HtmlChecks
         pdf.Position = 0;
         var text = DocumentReader.ReadPdfPages(pdf)[0];
         Require(text.StartsWith("Pos. B", StringComparison.Ordinal), "an AutoFit column keeps its longest word: " + text);
+
+        // Cells over two columns size them too (all text of this table is in such cells; the columns were as narrow as
+        // their padding and broke every word into letters); the empty width:0% columns stay narrow, as in a browser.
+        using var spans = new MemoryStream();
+        DocumentWriter.WriteAsync(Read("<table><tr><th colspan=2>Art<th style=\"width: 0%\"><th colspan=2>Referenznummer<th style=\"width: 0%\">"
+            + "<tr><td colspan=2>9ZZZ<td><td colspan=2>REFERENCE_NUMBER_1<td></table>").Document, spans, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        spans.Position = 0;
+        var spanText = DocumentReader.ReadPdfPages(spans)[0];
+        Require(spanText.Contains("Referenznummer", StringComparison.Ordinal) && spanText.Contains("REFERENCE_NUMBER_1", StringComparison.Ordinal),
+            "cells over several columns size them: " + spanText);
+        // A long unbroken value over several columns breaks inside; the label beside it keeps its word whole.
+        using var longValue = new MemoryStream();
+        DocumentWriter.WriteAsync(Read("<table><tr><td>Warenbezeichnung<td colspan=3>" + new string('A', 600) + "<tr><td>a<td>b<td>c<td>d</table>").Document,
+            longValue, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        longValue.Position = 0;
+        var longText = DocumentReader.ReadPdfPages(longValue)[0];
+        Require(longText.StartsWith("Warenbezeichnung", StringComparison.Ordinal), "a long value over several columns does not squeeze the label: " + longText[..Math.Min(80, longText.Length)]);
         Require(((TableBlock)Blocks(tooWide)[0]).ColumnWidthPercents is null && tooWide.Warnings.Count == 1, "widths over 100 % are ignored and reported");
     }
 

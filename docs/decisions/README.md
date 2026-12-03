@@ -54,5 +54,7 @@ implemented, the known limits, the open work and what is out of scope are kept i
 | [0045](ADR-0045-mcp-server.md) | – | Accepted: an MCP server (`reglet-mcp`, apps/Reglet.Mcp) with nine tools, files only inside roots |
 | [0046](ADR-0046-workbook-widths-indent-evaluation.md) | – | Accepted: column widths as Excel shows them, indented General cells aligned left, `WorksheetCell.Evaluate` for tests |
 | [0047](ADR-0047-ods-workbooks.md) | – | Accepted: workbooks as ODS in a new package Reglet.Ods, formulas translated to OpenFormula, number formats to ODF data styles |
+| [0048](ADR-0048-positioned-areas.md) | – | Accepted: `PositionedArea`, a block of fixed size whose shapes sit at their offsets; HTML reads and writes it as positioned boxes |
+| [0049](ADR-0049-html-stylesheets.md) | – | Accepted: the HTML reader applies `<style>` rules (type, class, id, descendant and child selectors; print and all media) |
 
 A new ADR is added to this table; a change of a status goes into the feature matrix, not here.

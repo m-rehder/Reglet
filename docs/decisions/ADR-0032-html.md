@@ -51,7 +51,7 @@
 ## Consequences
 
 - HTML→PDF/DOCX/ODT is a two-line call; the quality is that of the subset above, **not** a browser: no CSS layout, no
-  floats, no `display`, no external style sheets, no classes.
+  floats, no `display`, no external style sheets (rules of `<style>` and classes are read since ADR-0049).
 - Reading HTML written by a word processor ("Save as web page") gives text, headings, lists, tables and images but not the page
   layout.
 - The writer's output is meant to be read and edited as simple HTML, not as a faithful rendering.
