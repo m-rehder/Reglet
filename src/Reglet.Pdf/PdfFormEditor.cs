@@ -1,0 +1,845 @@
+using System.Globalization;
+using System.Text;
+
+namespace Reglet;
+
+/// <summary>The terminal fields of <c>/AcroForm /Fields</c> with their inherited entries and widgets (ADR-0052).</summary>
+internal sealed class PdfAcroFormTree
+{
+    private const int MaxDepth = 32;
+
+    internal sealed class Widget(int? number, PdfDictionary dictionary)
+    {
+        internal int? Number { get; } = number;
+
+        internal PdfDictionary Dictionary { get; } = dictionary;
+    }
+
+    internal sealed class Field
+    {
+        internal required string Name { get; init; }
+
+        internal required int? Number { get; init; }
+
+        internal required PdfDictionary Dictionary { get; init; }
+
+        internal required int Top { get; init; }
+
+        internal string? Type { get; init; }
+
+        internal long Flags { get; init; }
+
+        internal PdfValue? Value { get; init; }
+
+        internal PdfArray? Options { get; init; }
+
+        internal string? Appearance { get; init; }
+
+        internal int Alignment { get; init; }
+
+        internal long? MaxLength { get; init; }
+
+        internal List<Widget> Widgets { get; } = [];
+
+        internal PdfFormFieldKind Kind => Type switch
+        {
+            "Btn" when (Flags & (1 << 16)) != 0 => PdfFormFieldKind.PushButton,
+            "Btn" when (Flags & (1 << 15)) != 0 => PdfFormFieldKind.RadioButton,
+            "Btn" => PdfFormFieldKind.CheckBox,
+            "Ch" when (Flags & (1 << 17)) != 0 => PdfFormFieldKind.ComboBox,
+            "Ch" => PdfFormFieldKind.ListBox,
+            "Sig" => PdfFormFieldKind.Signature,
+            _ => PdfFormFieldKind.Text,
+        };
+
+        internal bool Multiline => Type == "Tx" && (Flags & (1 << 12)) != 0;
+
+        internal bool Editable => Type == "Ch" && (Flags & (1 << 18)) != 0;
+
+        /// <summary>The entries of a choice field: a string, or an array of export value and text.</summary>
+        internal List<PdfFormOption> ChoiceOptions(PdfFile file)
+        {
+            var result = new List<PdfFormOption>();
+            foreach (var item in file.Array(Options)?.Items ?? [])
+            {
+                if (file.Resolve(item) is PdfString text)
+                {
+                    var decoded = PdfTextString.Decode(text.Bytes);
+                    result.Add(new PdfFormOption(decoded, decoded));
+                }
+                else if (file.Array(item) is { Items.Count: >= 2 } pair && file.Resolve(pair.Items[0]) is PdfString export
+                    && file.Resolve(pair.Items[1]) is PdfString shown)
+                {
+                    result.Add(new PdfFormOption(PdfTextString.Decode(shown.Bytes), PdfTextString.Decode(export.Bytes)));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>The on state of a widget: the name of its normal appearance other than <c>Off</c>.</summary>
+        internal static string? OnState(PdfFile file, Widget widget)
+            => file.Dictionary(file.Dictionary(widget.Dictionary.Get("AP"))?.Get("N")) is { } normal
+                ? normal.Entries.Keys.FirstOrDefault(key => key != "Off")
+                : null;
+
+        internal PdfFormField Describe(PdfFile file, PdfAcroFormTree tree)
+        {
+            var kind = Kind;
+            string? value = file.Resolve(Value) switch
+            {
+                PdfString text => PdfTextString.Decode(text.Bytes),
+                PdfName name => name.Name,
+                PdfArray array => string.Join(", ", array.Items.Select(file.Resolve).OfType<PdfString>().Select(text => PdfTextString.Decode(text.Bytes))),
+                _ => null,
+            };
+            var options = kind switch
+            {
+                PdfFormFieldKind.ComboBox or PdfFormFieldKind.ListBox => ChoiceOptions(file),
+                PdfFormFieldKind.CheckBox or PdfFormFieldKind.RadioButton => [.. Widgets.Select(widget => OnState(file, widget)).OfType<string>()
+                    .Distinct(StringComparer.Ordinal).Select(state => new PdfFormOption(state, state))],
+                _ => [],
+            };
+            var page = Widgets.Select(widget => widget.Number is { } number && tree._pages.TryGetValue(number, out var index) ? index : (int?)null)
+                .FirstOrDefault(index => index is not null);
+            return new PdfFormField(Name, kind, value, options, (Flags & 1) != 0, (Flags & 2) != 0, Multiline,
+                Type == "Tx" && MaxLength is { } max ? (int)Math.Min(max, int.MaxValue) : null, page);
+        }
+    }
+
+    private readonly PdfFile _file;
+    private readonly HashSet<int> _visited = [];
+    private readonly Dictionary<int, int> _pages = [];
+
+    private PdfAcroFormTree(PdfFile file) => _file = file;
+
+    internal List<Field> Fields { get; } = [];
+
+    /// <summary>The catalog's AcroForm dictionary, null without a form.</summary>
+    internal PdfDictionary? AcroForm { get; private set; }
+
+    /// <summary>The widget object numbers by 1-based page index; the page objects in order.</summary>
+    internal List<(int Page, PdfDictionary Inherited)> Pages { get; private set; } = [];
+
+    internal static PdfAcroFormTree Load(PdfFile file, List<string> warnings)
+    {
+        var tree = new PdfAcroFormTree(file);
+        tree.Pages = PdfPageOperations.CollectPages(file);
+        for (var index = 0; index < tree.Pages.Count; index++)
+        {
+            foreach (var annotation in tree.Annotations(tree.Pages[index].Page))
+            {
+                if (annotation is PdfReference reference)
+                {
+                    tree._pages.TryAdd(reference.ObjectNumber, index + 1);
+                }
+            }
+        }
+
+        var catalog = file.Dictionary(file.Trailer.Get("Root"));
+        tree.AcroForm = file.Dictionary(catalog?.Get("AcroForm"));
+        if (tree.AcroForm is null)
+        {
+            return tree;
+        }
+
+        var fields = file.Array(tree.AcroForm.Get("Fields"))?.Items ?? [];
+        for (var top = 0; top < fields.Count; top++)
+        {
+            tree.Visit(fields[top], null, new Inherited(null, 0, null, null, null, 0, null), 0, top, warnings);
+        }
+
+        if (tree.AcroForm.Get("XFA") is not null)
+        {
+            warnings.Add("PDF: the form also has an XFA form; viewers that know XFA show its data, not the AcroForm fields.");
+        }
+
+        if (tree.AcroForm.Get("CO") is not null || tree.Fields.Any(field => file.Dictionary(field.Dictionary.Get("AA"))?.Get("C") is not null))
+        {
+            warnings.Add("PDF: the form calculates fields with JavaScript; Reglet does not run it, so computed fields keep their value.");
+        }
+
+        return tree;
+    }
+
+    /// <summary>The annotations of a page object.</summary>
+    internal IReadOnlyList<PdfValue> Annotations(int page) => _file.Array(_file.Dictionary(_file.GetObject(page))?.Get("Annots"))?.Items ?? [];
+
+    private sealed record Inherited(string? Type, long Flags, PdfValue? Value, PdfArray? Options, string? Appearance, int Alignment, long? MaxLength);
+
+    private void Visit(PdfValue value, string? parent, Inherited inherited, int depth, int top, List<string> warnings)
+    {
+        int? number = value is PdfReference reference ? reference.ObjectNumber : null;
+        if (depth > MaxDepth || number is { } seen && !_visited.Add(seen) || _file.Dictionary(value) is not { } dictionary)
+        {
+            return;
+        }
+
+        inherited = new Inherited(
+            _file.Name(dictionary.Get("FT")) ?? inherited.Type,
+            _file.Integer(dictionary.Get("Ff")) ?? inherited.Flags,
+            dictionary.Get("V") ?? inherited.Value,
+            _file.Array(dictionary.Get("Opt")) ?? inherited.Options,
+            _file.Resolve(dictionary.Get("DA")) is PdfString appearance ? Encoding.Latin1.GetString(appearance.Bytes) : inherited.Appearance,
+            (int)(_file.Integer(dictionary.Get("Q")) ?? inherited.Alignment),
+            _file.Integer(dictionary.Get("MaxLen")) ?? inherited.MaxLength);
+        var partial = _file.Resolve(dictionary.Get("T")) is PdfString title ? PdfTextString.Decode(title.Bytes) : null;
+        var name = partial is null ? parent ?? string.Empty : parent is null ? partial : parent + "." + partial;
+        var kids = _file.Array(dictionary.Get("Kids"))?.Items ?? [];
+        if (kids.Any(kid => _file.Dictionary(kid)?.Get("T") is not null))
+        {
+            foreach (var kid in kids)
+            {
+                Visit(kid, name, inherited, depth + 1, top, warnings);
+            }
+
+            return;
+        }
+
+        var field = new Field
+        {
+            Name = name,
+            Number = number,
+            Dictionary = dictionary,
+            Top = top,
+            Type = inherited.Type,
+            Flags = inherited.Flags,
+            Value = inherited.Value,
+            Options = inherited.Options,
+            Appearance = inherited.Appearance,
+            Alignment = inherited.Alignment,
+            MaxLength = inherited.MaxLength,
+        };
+        if (kids.Count == 0)
+        {
+            field.Widgets.Add(new Widget(number, dictionary));
+        }
+        else
+        {
+            foreach (var kid in kids)
+            {
+                if (_file.Dictionary(kid) is { } widget)
+                {
+                    field.Widgets.Add(new Widget(kid is PdfReference widgetReference ? widgetReference.ObjectNumber : null, widget));
+                }
+            }
+        }
+
+        Fields.Add(field);
+    }
+}
+
+/// <summary>Fills and flattens the fields of an existing PDF as an incremental update (ADR-0052).</summary>
+internal sealed class PdfFormEditor
+{
+    private const string FontResource = "Helv";
+    private static readonly PdfStandardFontMetrics Helvetica = new("Helvetica");
+
+    private readonly PdfFile _file;
+    private readonly PdfIncrementalUpdate _update;
+    private readonly List<string> _warnings;
+    private readonly PdfAcroFormTree _tree;
+    private readonly Dictionary<int, Dictionary<string, PdfValue?>> _changes = [];
+    private int? _font;
+    private Dictionary<string, PdfValue>? _inlineForm;
+
+    /// <summary>The bounding boxes of the appearances this update writes (they are not in the file yet).</summary>
+    private readonly Dictionary<int, double[]> _ownForms = [];
+
+    private PdfFormEditor(byte[] bytes, List<string> warnings)
+    {
+        _file = PdfFile.Load(bytes);
+        if (_file.IsEncrypted)
+        {
+            throw new DocumentValidationException("PDF: an encrypted form cannot be filled or flattened (the update would need the file key).");
+        }
+
+        _warnings = warnings;
+        _tree = PdfAcroFormTree.Load(_file, warnings);
+        if (_tree.AcroForm is null)
+        {
+            throw new DocumentValidationException("PDF: the file has no form (no /AcroForm in the catalog).");
+        }
+
+        _update = new PdfIncrementalUpdate(_file, bytes);
+    }
+
+    internal static (byte[] Result, List<string> Warnings) Fill(byte[] bytes, IReadOnlyDictionary<string, string> values)
+    {
+        var warnings = new List<string>();
+        var editor = new PdfFormEditor(bytes, warnings);
+        var fields = editor._tree.Fields.GroupBy(field => field.Name, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        foreach (var (name, value) in values)
+        {
+            if (!fields.TryGetValue(name, out var field))
+            {
+                warnings.Add($"PDF: no field is named \"{name}\"; its value is not filled.");
+                continue;
+            }
+
+            ArgumentNullException.ThrowIfNull(value, nameof(values));
+            editor.FillField(field, value);
+        }
+
+        editor.DropXfa();
+        return (editor.Complete(), warnings);
+    }
+
+    internal static (byte[] Result, List<string> Warnings) Flatten(byte[] bytes, HashSet<string>? names)
+    {
+        var warnings = new List<string>();
+        var editor = new PdfFormEditor(bytes, warnings);
+        var chosen = editor._tree.Fields.Where(field => names is null || names.Contains(field.Name)).ToList();
+        foreach (var name in names?.Where(name => editor._tree.Fields.All(field => field.Name != name)) ?? [])
+        {
+            warnings.Add($"PDF: no field is named \"{name}\"; nothing is flattened for it.");
+        }
+
+        editor.FlattenFields(chosen);
+        return (editor.Complete(), warnings);
+    }
+
+    // --- Filling ---------------------------------------------------------------------------------------------------
+
+    private void FillField(PdfAcroFormTree.Field field, string value)
+    {
+        switch (field.Kind)
+        {
+            case PdfFormFieldKind.PushButton or PdfFormFieldKind.Signature:
+                _warnings.Add($"PDF: the field \"{field.Name}\" is a {(field.Kind == PdfFormFieldKind.Signature ? "signature" : "push button")}; it takes no value.");
+                return;
+            case PdfFormFieldKind.CheckBox:
+                FillCheckBox(field, value);
+                return;
+            case PdfFormFieldKind.RadioButton:
+                FillRadio(field, value);
+                return;
+        }
+
+        var shown = value;
+        if (field.Kind is PdfFormFieldKind.ComboBox or PdfFormFieldKind.ListBox)
+        {
+            var options = field.ChoiceOptions(_file);
+            var match = options.FirstOrDefault(option => option.ExportValue == value) ?? options.FirstOrDefault(option => option.Text == value);
+            if (match is null && !field.Editable)
+            {
+                _warnings.Add($"PDF: \"{value}\" is not an option of the field \"{field.Name}\"; it is not filled.");
+                return;
+            }
+
+            value = match?.ExportValue ?? value;
+            shown = match?.Text ?? value;
+        }
+
+        if (field.Kind == PdfFormFieldKind.Text && field.MaxLength is { } max && value.Length > max)
+        {
+            _warnings.Add($"PDF: the value of the field \"{field.Name}\" is longer than its {max} characters; it is not filled.");
+            return;
+        }
+
+        if (!PdfWinAnsi.CanEncode(shown))
+        {
+            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters the form font (Helvetica, WinAnsi) cannot show; it is not filled.");
+            return;
+        }
+
+        if (!Revisable(field))
+        {
+            return;
+        }
+
+        Change(field.Number!.Value, "V", new PdfString(PdfTextString.Encode(value)));
+        foreach (var widget in field.Widgets)
+        {
+            var appearance = WriteTextAppearance(field, widget, shown);
+            Change(widget.Number!.Value, "AP", new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfReference(appearance) }));
+        }
+    }
+
+    private void FillCheckBox(PdfAcroFormTree.Field field, string value)
+    {
+        var states = field.Widgets.Select(widget => PdfAcroFormTree.Field.OnState(_file, widget)).OfType<string>().ToList();
+        var on = value.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on" or "x" ? states.FirstOrDefault()
+            : states.FirstOrDefault(state => state == value);
+        if (on is null && value.Trim().ToLowerInvariant() is not ("false" or "0" or "no" or "off" or ""))
+        {
+            _warnings.Add($"PDF: \"{value}\" is no state of the check box \"{field.Name}\" (true, false or {string.Join(", ", states)}); it is not filled.");
+            return;
+        }
+
+        SetButtons(field, on);
+    }
+
+    private void FillRadio(PdfAcroFormTree.Field field, string value)
+    {
+        // With /Opt the states are numbers and the options their export values.
+        var options = field.ChoiceOptions(_file);
+        var states = field.Widgets.Select(widget => PdfAcroFormTree.Field.OnState(_file, widget)).ToList();
+        string? on = states.FirstOrDefault(state => state == value);
+        if (on is null && options.FindIndex(option => option.ExportValue == value) is var index and >= 0 && index < states.Count)
+        {
+            on = states[index];
+        }
+
+        if (on is null && value.Trim().Length > 0 && !value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            _warnings.Add($"PDF: \"{value}\" is no button of the radio group \"{field.Name}\" ({string.Join(", ", states.OfType<string>())}); it is not filled.");
+            return;
+        }
+
+        SetButtons(field, on);
+    }
+
+    /// <summary>Sets the field's value to a state and each widget to that state when it has it, else to Off.</summary>
+    private void SetButtons(PdfAcroFormTree.Field field, string? on)
+    {
+        if (!Revisable(field))
+        {
+            return;
+        }
+
+        Change(field.Number!.Value, "V", new PdfName(on ?? "Off"));
+        foreach (var widget in field.Widgets)
+        {
+            Change(widget.Number!.Value, "AS", new PdfName(on is not null && PdfAcroFormTree.Field.OnState(_file, widget) == on ? on : "Off"));
+        }
+    }
+
+    /// <summary>Whether the field and its widgets are objects of their own, which an update can revise.</summary>
+    private bool Revisable(PdfAcroFormTree.Field field)
+    {
+        if (field.Number is not null && field.Widgets.All(widget => widget.Number is not null))
+        {
+            return true;
+        }
+
+        _warnings.Add($"PDF: the field \"{field.Name}\" or one of its widgets is not an object of its own and cannot be revised; it is not filled.");
+        return false;
+    }
+
+    /// <summary>
+    /// A normal appearance for a text or choice value: Helvetica in the size and colour of <c>/DA</c> (a size of 0 fits
+    /// the height), aligned by <c>/Q</c>, one line in the middle or several lines from the top, clipped to the box.
+    /// </summary>
+    private int WriteTextAppearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget, string text)
+    {
+        var (width, height) = RectSize(widget.Dictionary);
+        if (_file.Number(_file.Dictionary(widget.Dictionary.Get("MK"))?.Get("R")) is { } rotation && rotation % 360 != 0)
+        {
+            _warnings.Add($"PDF: a widget of the field \"{field.Name}\" is rotated; its value is drawn unrotated.");
+        }
+
+        var (size, color) = ParseAppearance(field.Appearance);
+        if (size <= 0)
+        {
+            size = field.Multiline ? 10 : Math.Clamp((height - 4) / 1.15, 4, 12);
+        }
+
+        // Background and border as the widget asks for them (/MK BG and BC, /BS W), as a viewer draws a field.
+        var look = _file.Dictionary(widget.Dictionary.Get("MK"));
+        var border = Color(look?.Get("BC"), stroke: true) is { } stroke ? Math.Max(0, _file.Number(_file.Dictionary(widget.Dictionary.Get("BS"))?.Get("W")) ?? 1) : 0;
+        var content = new StringBuilder();
+        if (Color(look?.Get("BG"), stroke: false) is { } fill)
+        {
+            content.Append(Invariant($"q {fill} 0 0 {width:0.###} {height:0.###} re f Q\n"));
+        }
+
+        if (border > 0)
+        {
+            content.Append(Invariant($"q {Color(look!.Get("BC"), stroke: true)} {border:0.###} w {border / 2:0.###} {border / 2:0.###} {Math.Max(0, width - border):0.###} {Math.Max(0, height - border):0.###} re S Q\n"));
+        }
+
+        var inset = 1 + border;
+        content.Append("/Tx BMC\nq\n");
+        content.Append(Invariant($"{inset:0.###} {inset:0.###} {Math.Max(0, width - 2 * inset):0.###} {Math.Max(0, height - 2 * inset):0.###} re W n\nBT\n/{FontResource} {size:0.###} Tf\n{color}\n"));
+        var lines = field.Multiline ? Wrap(text, width - 2 * (inset + 1), size) : [text.Replace('\n', ' ').Replace('\r', ' ')];
+        var y = field.Multiline ? height - inset - 1 - size * 0.905 : (height - size) / 2 + size * 0.22;
+        foreach (var line in lines)
+        {
+            var lineWidth = TextWidth(line, size);
+            var x = field.Alignment switch
+            {
+                1 => (width - lineWidth) / 2,
+                2 => width - inset - 1 - lineWidth,
+                _ => inset + 1,
+            };
+            content.Append(Invariant($"1 0 0 1 {x:0.###} {y:0.###} Tm\n")).Append(Literal(line)).Append(" Tj\n");
+            y -= size * 1.15;
+        }
+
+        content.Append("ET\nQ\nEMC\n");
+        var form = _update.Reserve();
+        _ownForms[form] = [0, 0, width, height];
+        _update.WriteStreamObject(form, Encoding.Latin1.GetBytes(content.ToString()),
+            Invariant($"/Type /XObject /Subtype /Form /BBox [0 0 {width:0.###} {height:0.###}] /Resources << /Font << /{FontResource} {Font()} 0 R >> >>"));
+        return form;
+    }
+
+    /// <summary>A colour of /MK (1 gray, 3 RGB or 4 CMYK numbers) as a fill or stroke operator; null for none (an empty array).</summary>
+    private string? Color(PdfValue? value, bool stroke)
+    {
+        var numbers = _file.Array(value)?.Items.Select(item => _file.Number(item) ?? 0).ToArray() ?? [];
+        var text = string.Join(" ", numbers.Select(number => Math.Clamp(number, 0, 1).ToString("0.###", CultureInfo.InvariantCulture)));
+        return numbers.Length switch
+        {
+            1 => text + (stroke ? " G" : " g"),
+            3 => text + (stroke ? " RG" : " rg"),
+            4 => text + (stroke ? " K" : " k"),
+            _ => null,
+        };
+    }
+
+    private int Font()
+    {
+        if (_font is { } font)
+        {
+            return font;
+        }
+
+        _font = _update.Reserve();
+        _update.WriteObject(_font.Value, tokens => tokens.WriteDictionary(dictionary =>
+        {
+            dictionary.WriteName("Type");
+            dictionary.WriteName("Font");
+            dictionary.WriteName("Subtype");
+            dictionary.WriteName("Type1");
+            dictionary.WriteName("BaseFont");
+            dictionary.WriteName("Helvetica");
+            dictionary.WriteName("Encoding");
+            dictionary.WriteName("WinAnsiEncoding");
+        }));
+        return _font.Value;
+    }
+
+    /// <summary>The font size and the colour operator of a default appearance such as <c>/Helv 0 Tf 0 g</c>.</summary>
+    internal static (double Size, string Color) ParseAppearance(string? appearance)
+    {
+        var tokens = (appearance ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var size = 0.0;
+        var color = "0 g";
+        for (var index = 0; index < tokens.Length; index++)
+        {
+            double Number(int at) => at >= 0 && double.TryParse(tokens[at], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) ? number : double.NaN;
+            switch (tokens[index])
+            {
+                case "Tf" when !double.IsNaN(Number(index - 1)):
+                    size = Math.Clamp(Number(index - 1), 0, 300);
+                    break;
+                case "g" when !double.IsNaN(Number(index - 1)):
+                    color = Invariant($"{Number(index - 1):0.###} g");
+                    break;
+                case "rg" when index >= 3 && !new[] { 1, 2, 3 }.Any(back => double.IsNaN(Number(index - back))):
+                    color = Invariant($"{Number(index - 3):0.###} {Number(index - 2):0.###} {Number(index - 1):0.###} rg");
+                    break;
+                case "k" when index >= 4 && !new[] { 1, 2, 3, 4 }.Any(back => double.IsNaN(Number(index - back))):
+                    color = Invariant($"{Number(index - 4):0.###} {Number(index - 3):0.###} {Number(index - 2):0.###} {Number(index - 1):0.###} k");
+                    break;
+            }
+        }
+
+        return (size, color);
+    }
+
+    private static double TextWidth(string text, double size) => text.Sum(character => Helvetica.GetWidth(character)) * size / 1000;
+
+    /// <summary>Lines of at most <paramref name="width"/>: the paragraphs of the text broken at spaces (a long word stays whole).</summary>
+    private static List<string> Wrap(string text, double width, double size)
+    {
+        var lines = new List<string>();
+        foreach (var paragraph in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = string.Empty;
+            foreach (var word in paragraph.Split(' '))
+            {
+                var candidate = line.Length == 0 ? word : line + " " + word;
+                if (line.Length > 0 && TextWidth(candidate, size) > width)
+                {
+                    lines.Add(line);
+                    line = word;
+                }
+                else
+                {
+                    line = candidate;
+                }
+            }
+
+            lines.Add(line);
+        }
+
+        return lines;
+    }
+
+    private static string Literal(string text)
+    {
+        var builder = new StringBuilder("(");
+        foreach (var value in PdfWinAnsi.Encode(text))
+        {
+            if (value is (byte)'(' or (byte)')' or (byte)'\\')
+            {
+                builder.Append('\\').Append((char)value);
+            }
+            else if (value is < 32 or > 126)
+            {
+                builder.Append('\\').Append(Convert.ToString(value, 8).PadLeft(3, '0'));
+            }
+            else
+            {
+                builder.Append((char)value);
+            }
+        }
+
+        return builder.Append(')').ToString();
+    }
+
+    private (double Width, double Height) RectSize(PdfDictionary widget)
+    {
+        var rect = Rect(widget);
+        return (Math.Max(1, rect[2] - rect[0]), Math.Max(1, rect[3] - rect[1]));
+    }
+
+    /// <summary>The widget's rectangle, normalised so the first corner is the lower left one.</summary>
+    private double[] Rect(PdfDictionary widget)
+    {
+        var values = _file.Array(widget.Get("Rect"))?.Items.Select(item => _file.Number(item) ?? 0).ToArray() ?? [];
+        return values.Length == 4
+            ? [Math.Min(values[0], values[2]), Math.Min(values[1], values[3]), Math.Max(values[0], values[2]), Math.Max(values[1], values[3])]
+            : [0, 0, 0, 0];
+    }
+
+    // --- Flattening ------------------------------------------------------------------------------------------------
+
+    private void FlattenFields(List<PdfAcroFormTree.Field> fields)
+    {
+        var widgets = new Dictionary<int, PdfAcroFormTree.Field>();
+        foreach (var field in fields)
+        {
+            foreach (var widget in field.Widgets)
+            {
+                if (widget.Number is { } number)
+                {
+                    widgets[number] = field;
+                }
+                else
+                {
+                    _warnings.Add($"PDF: a widget of the field \"{field.Name}\" is not an object of its own; it stays a field.");
+                }
+            }
+        }
+
+        var flattened = new HashSet<PdfAcroFormTree.Field>();
+        foreach (var (page, inherited) in _tree.Pages)
+        {
+            var annotations = _tree.Annotations(page);
+            var ours = annotations.OfType<PdfReference>().Where(reference => widgets.ContainsKey(reference.ObjectNumber)).ToList();
+            if (ours.Count == 0)
+            {
+                continue;
+            }
+
+            var drawing = new StringBuilder("Q\n");
+            var forms = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
+            foreach (var reference in ours)
+            {
+                var field = widgets[reference.ObjectNumber];
+                flattened.Add(field);
+                var widget = field.Widgets.First(candidate => candidate.Number == reference.ObjectNumber);
+                if (Appearance(field, widget) is { } form)
+                {
+                    var name = "RgltFlat" + forms.Count.ToString(CultureInfo.InvariantCulture);
+                    forms[name] = form;
+                    drawing.Append("q\n").Append(Placement(form, widget)).Append(" cm\n/").Append(name).Append(" Do\nQ\n");
+                }
+            }
+
+            RewritePage(page, inherited, annotations.Where(annotation => !ours.Contains(annotation)).ToList(), drawing.ToString(), forms);
+        }
+
+        // Fields without a widget on a page go too; the form keeps the top-level fields that still have fields left.
+        foreach (var field in fields)
+        {
+            flattened.Add(field);
+        }
+
+        var kept = _tree.Fields.Where(field => !flattened.Contains(field)).Select(field => field.Top).ToHashSet();
+        var tops = _file.Array(_tree.AcroForm!.Get("Fields"))?.Items ?? [];
+        var root = (PdfReference)_file.Trailer.Get("Root")!;
+        if (kept.Count == 0)
+        {
+            Change(root.ObjectNumber, "AcroForm", null);
+            if (_tree.AcroForm.Get("XFA") is not null)
+            {
+                _warnings.Add("PDF: the XFA form is removed with the AcroForm.");
+            }
+
+            return;
+        }
+
+        ChangeForm("Fields", new PdfArray([.. tops.Where((_, index) => kept.Contains(index))]));
+        DropXfa();
+    }
+
+    /// <summary>
+    /// The normal appearance to draw: the stream of the widget's state for a button, the stream for any other field;
+    /// a text or choice field without one (or in a form that asks viewers to make them) gets one from its value. Null
+    /// for a hidden widget or one without an appearance.
+    /// </summary>
+    private PdfReference? Appearance(PdfAcroFormTree.Field field, PdfAcroFormTree.Widget widget)
+    {
+        var flags = _file.Integer(widget.Dictionary.Get("F")) ?? 0;
+        if ((flags & (2 | 32)) != 0)
+        {
+            return null; // hidden or not shown
+        }
+
+        var normal = _file.Dictionary(widget.Dictionary.Get("AP"))?.Get("N");
+        var needAppearances = _file.Resolve(_tree.AcroForm!.Get("NeedAppearances")) is PdfBoolean { Value: true };
+        if (field.Kind is PdfFormFieldKind.Text or PdfFormFieldKind.ComboBox or PdfFormFieldKind.ListBox
+            && (normal is null || needAppearances) && _file.Resolve(field.Value) is PdfString value)
+        {
+            var text = PdfTextString.Decode(value.Bytes);
+            if (field.ChoiceOptions(_file).FirstOrDefault(option => option.ExportValue == text) is { } option)
+            {
+                text = option.Text;
+            }
+
+            if (PdfWinAnsi.CanEncode(text))
+            {
+                return new PdfReference(WriteTextAppearance(field, widget, text));
+            }
+
+            _warnings.Add($"PDF: the value of the field \"{field.Name}\" has characters Helvetica cannot show; its own appearance is drawn.");
+        }
+
+        if (normal is PdfReference stream && _file.GetStream(stream) is not null)
+        {
+            return stream;
+        }
+
+        if (_file.Dictionary(normal) is { } states)
+        {
+            var state = _file.Name(widget.Dictionary.Get("AS")) ?? "Off";
+            return states.Get(state) is PdfReference chosen && _file.GetStream(chosen) is not null ? chosen : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The matrix that places a form XObject in the widget's rectangle (ISO 32000-1, 12.5.5): its bounding box,
+    /// transformed by its own matrix, is scaled and moved onto the rectangle.
+    /// </summary>
+    private string Placement(PdfReference form, PdfAcroFormTree.Widget widget)
+    {
+        var dictionary = _ownForms.ContainsKey(form.ObjectNumber) ? null : _file.GetStream(form)!.Dictionary;
+        var box = _ownForms.TryGetValue(form.ObjectNumber, out var own) ? own
+            : _file.Array(dictionary!.Get("BBox"))?.Items.Select(item => _file.Number(item) ?? 0).ToArray() is { Length: 4 } b ? b : [0, 0, 1, 1];
+        var matrix = _file.Array(dictionary?.Get("Matrix"))?.Items.Select(item => _file.Number(item) ?? 0).ToArray() is { Length: 6 } m ? m : [1, 0, 0, 1, 0, 0];
+        var corners = new[] { (box[0], box[1]), (box[2], box[1]), (box[0], box[3]), (box[2], box[3]) }
+            .Select(point => (X: matrix[0] * point.Item1 + matrix[2] * point.Item2 + matrix[4], Y: matrix[1] * point.Item1 + matrix[3] * point.Item2 + matrix[5])).ToList();
+        var (left, bottom, right, top) = (corners.Min(point => point.X), corners.Min(point => point.Y), corners.Max(point => point.X), corners.Max(point => point.Y));
+        var rect = Rect(widget.Dictionary);
+        var scaleX = right - left > 1e-9 ? (rect[2] - rect[0]) / (right - left) : 1;
+        var scaleY = top - bottom > 1e-9 ? (rect[3] - rect[1]) / (top - bottom) : 1;
+        return Invariant($"{scaleX:0.######} 0 0 {scaleY:0.######} {rect[0] - left * scaleX:0.###} {rect[1] - bottom * scaleY:0.###}");
+    }
+
+    /// <summary>
+    /// A new revision of a page: its content wrapped in q…Q with the drawing after it, the forms among its XObjects
+    /// (its resources written into the page, also when inherited), the widgets left out of its annotations.
+    /// </summary>
+    private void RewritePage(int page, PdfDictionary inherited, List<PdfValue> annotations, string drawing, Dictionary<string, PdfValue> forms)
+    {
+        var dictionary = _file.Dictionary(_file.GetObject(page))!;
+        var open = _update.Reserve();
+        _update.WriteStreamObject(open, "q\n"u8);
+        var close = _update.Reserve();
+        _update.WriteStreamObject(close, Encoding.ASCII.GetBytes(drawing));
+        var contents = new List<PdfValue> { new PdfReference(open) };
+        switch (dictionary.Get("Contents"))
+        {
+            case PdfReference single when _file.GetStream(single) is not null:
+                contents.Add(single);
+                break;
+            case var other when _file.Array(other) is { } array:
+                contents.AddRange(array.Items);
+                break;
+        }
+
+        contents.Add(new PdfReference(close));
+        var resources = _file.Dictionary(dictionary.Get("Resources") ?? inherited.Get("Resources"));
+        var entries = new Dictionary<string, PdfValue>(resources?.Entries ?? new Dictionary<string, PdfValue>(), StringComparer.Ordinal);
+        var xobjects = new Dictionary<string, PdfValue>(_file.Dictionary(entries.GetValueOrDefault("XObject"))?.Entries ?? new Dictionary<string, PdfValue>(), StringComparer.Ordinal);
+        foreach (var (name, form) in forms)
+        {
+            xobjects[name] = form;
+        }
+
+        entries["XObject"] = new PdfDictionary(xobjects);
+        Change(page, "Contents", new PdfArray(contents));
+        Change(page, "Resources", new PdfDictionary(entries));
+        Change(page, "Annots", annotations.Count == 0 ? null : new PdfArray(annotations));
+    }
+
+    // --- The update ------------------------------------------------------------------------------------------------
+
+    /// <summary>The XFA form would win over the filled fields in viewers that know it: it is removed and reported.</summary>
+    private void DropXfa()
+    {
+        if (_tree.AcroForm!.Get("XFA") is not null)
+        {
+            ChangeForm("XFA", null);
+            _warnings.Add("PDF: the XFA form is removed, so viewers show the AcroForm fields.");
+        }
+    }
+
+    /// <summary>A change of the AcroForm: in its own object, or in the catalog when it stands there directly.</summary>
+    private void ChangeForm(string key, PdfValue? value)
+    {
+        var catalog = _file.Dictionary(_file.Trailer.Get("Root"))!;
+        if (catalog.Get("AcroForm") is PdfReference form)
+        {
+            Change(form.ObjectNumber, key, value);
+            return;
+        }
+
+        // A form in the catalog itself: its entries collect the changes and the catalog gets the whole form anew.
+        _inlineForm ??= new Dictionary<string, PdfValue>(_tree.AcroForm!.Entries, StringComparer.Ordinal);
+        Apply(_inlineForm, key, value);
+        Change(((PdfReference)_file.Trailer.Get("Root")!).ObjectNumber, "AcroForm", new PdfDictionary(new Dictionary<string, PdfValue>(_inlineForm)));
+    }
+
+    private static void Apply(Dictionary<string, PdfValue> entries, string key, PdfValue? value)
+    {
+        if (value is null)
+        {
+            entries.Remove(key);
+        }
+        else
+        {
+            entries[key] = value;
+        }
+    }
+
+    private void Change(int number, string key, PdfValue? value)
+        => (_changes.TryGetValue(number, out var changes) ? changes : _changes[number] = [])[key] = value;
+
+    private byte[] Complete()
+    {
+        foreach (var (number, changes) in _changes)
+        {
+            var original = _file.Dictionary(_file.GetObject(number))
+                ?? throw new DocumentValidationException($"PDF: object {number} is not a dictionary.");
+            var entries = new Dictionary<string, PdfValue>(original.Entries, StringComparer.Ordinal);
+            foreach (var (key, value) in changes)
+            {
+                Apply(entries, key, value);
+            }
+
+            _update.WriteObject(number, tokens => PdfPageOperations.WriteValue(tokens, new PdfDictionary(entries)));
+        }
+
+        return _update.Complete();
+    }
+
+    private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

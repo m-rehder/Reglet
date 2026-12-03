@@ -785,11 +785,11 @@ placed by their offsets; written on the diagram path.
 - [x] DOCX content controls (`w:sdt`: text, multi-line, drop-down, check box; radio button as check box with a tag, reported; read back as `FormField`, round trip stable; LibreOffice shows the values, Word opens the file and shows the text, 2026-11-17, by hand; the click behaviour in Word is not checked). Not stored: size; reported: `Required`, `MaxLength`. Not modelled: date control (stays text), controls outside a paragraph
 - [x] ODT form controls (`form:text`, `form:textarea`, `form:checkbox`, `form:listbox`, `form:radio` with a `draw:control` per field; real radio groups; LibreOffice loads, saves and reloads all of them and the .NET reader reads LibreOffice's own file, 2026-11-17; not written: `form:control-implementation` (LibreOffice then drops the control), fields in headers and footers, `Required`, `FontSize`; the multi-line text area shows a dark background in a headless LibreOffice PDF export, window not checked)
 - [x] HTML (ADR-0051, 2026-12-03): form controls read as fields and written back as controls; fields in text boxes and positioned areas (a box with only a field is its frame; ODT writes it as a `draw:control` of the group, checked in LibreOffice); round trip through HTML and ODT
-- [ ] Planned, own ADR (2026-11-30, not started): existing AcroForms in third-party PDFs
-  - [ ] Read: field tree (`/Fields`, `/Kids`, inherited `/FT`, `/Ff`, `/V`, `/Opt`, `/DA`) into names, kinds, values and options
-  - [ ] Fill: set values by fully qualified name, regenerate the appearance streams, write as an incremental update so an existing signature stays valid
-  - [ ] Flatten: draw the appearances into the page content and remove widgets and `/AcroForm` (all fields or selected ones)
-  - [ ] Report instead of silent loss: XFA forms, JavaScript or calculation order, characters the font from `/DA` cannot show
+- [x] Existing AcroForms in third-party PDFs (ADR-0052, 2026-12-03; checked on a form LibreOffice exported, by hand in the macOS renderer)
+  - [x] Read (`PdfForm.Read`): field tree (`/Fields`, `/Kids`, inherited `/FT`, `/Ff`, `/V`, `/Opt`, `/DA`, `/Q`, `/MaxLen`) into fully qualified names, kinds, values, options, flags and page
+  - [x] Fill (`PdfForm.Fill`): values by fully qualified name; new appearances for text and choice fields (Helvetica in WinAnsi, size and colour of `/DA`, `/Q`, wrapped multi-line text, background and border of `/MK`), `/V` and `/AS` for check boxes and radio groups (also by `/Opt`); an incremental update, so an existing signature stays valid
+  - [x] Flatten (`PdfForm.Flatten`): appearances drawn into the page content (placed as ISO 32000 places them), widgets and fields removed, the whole `/AcroForm` when none is left; all fields or selected ones
+  - [x] Report instead of silent loss: XFA forms (the `/XFA` entry is removed), JavaScript calculations, characters WinAnsi cannot show, unknown names, values that are no option, rotated widgets, direct widget objects. Not done: encrypted files, comb fields, rich text, several selections of a list box
   - [ ] Swift port
 - [x] Swift port (2026-11-17; DOCX, ODT, PDF; cross-parity `forms`)
 

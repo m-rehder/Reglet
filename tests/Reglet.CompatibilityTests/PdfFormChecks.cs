@@ -18,6 +18,8 @@ internal static class PdfFormChecks
             RoundTripsOdt();
             ReadsLibreOfficeMultiline();
             OdtBandsReport();
+            ReadsFillsAndFlattensOwnForm();
+            ReadsForeignFieldTree();
             Console.WriteLine("Form fields: all checks passed.");
             return 0;
         }
@@ -37,6 +39,130 @@ internal static class PdfFormChecks
     }
 
     private static Paragraph Text(string text) => new(new Inline[] { new TextRun(text) });
+
+    private static byte[] Pdf(PortableDocument document)
+    {
+        using var output = new MemoryStream();
+        DocumentWriter.WriteAsync(document, output, DocumentFormat.Pdf).GetAwaiter().GetResult();
+        return output.ToArray();
+    }
+
+    private static (byte[] Bytes, WriteResult Result) Fill(byte[] pdf, Dictionary<string, string> values)
+    {
+        using var output = new MemoryStream();
+        var result = PdfForm.Fill(new MemoryStream(pdf), output, values);
+        return (output.ToArray(), result);
+    }
+
+    private static (byte[] Bytes, WriteResult Result) Flatten(byte[] pdf, IEnumerable<string>? names = null)
+    {
+        using var output = new MemoryStream();
+        var result = PdfForm.Flatten(new MemoryStream(pdf), output, names);
+        return (output.ToArray(), result);
+    }
+
+    private static void ReadsFillsAndFlattensOwnForm()
+    {
+        // ADR-0052 on a form Reglet writes: every kind is read, filled as an update and flattened into the page.
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            Text("Form"),
+            new FormField(FormFieldKind.Text, "name") { Value = "x", MaxLength = 30 },
+            new FormField(FormFieldKind.CheckBox, "news"),
+            new FormField(FormFieldKind.RadioButton, "size") { ExportValue = "s" },
+            new FormField(FormFieldKind.RadioButton, "size") { ExportValue = "l", Checked = true },
+            new FormField(FormFieldKind.DropDown, "country", options: ["DE", "CH"]) { Value = "DE" },
+            new FormField(FormFieldKind.Text, "note", height: Length.FromPoints(60)) { Multiline = true, ReadOnly = true },
+        }));
+        var original = Pdf(document);
+        var read = PdfForm.Read(new MemoryStream(original));
+        var fields = read.Fields.ToDictionary(field => field.Name);
+        Require(fields.Count == 5 && fields["name"] is { Kind: PdfFormFieldKind.Text, Value: "x", MaxLength: 30, Page: 1 }
+            && fields["news"] is { Kind: PdfFormFieldKind.CheckBox, Value: "Off" or null } && fields["size"] is { Kind: PdfFormFieldKind.RadioButton, Value: "l" }
+            && fields["size"].Options.Select(option => option.ExportValue).SequenceEqual(["s", "l"])
+            && fields["country"] is { Kind: PdfFormFieldKind.ComboBox, Value: "DE" } && fields["country"].Options.Select(option => option.Text).SequenceEqual(["DE", "CH"])
+            && fields["note"] is { Multiline: true, ReadOnly: true },
+            "read: " + string.Join(" | ", read.Fields.Select(field => $"{field.Name} {field.Kind} {field.Value} {field.MaxLength} {field.Page}")));
+
+        var (filled, result) = Fill(original, new()
+        {
+            ["name"] = "Ada Lovelace", ["news"] = "true", ["size"] = "s", ["country"] = "CH", ["note"] = "First line\nSecond line",
+            ["missing"] = "x", ["size2"] = "x",
+        });
+        Require(filled.AsSpan(0, original.Length).SequenceEqual(original), "an update: the original bytes stay as they are");
+        Require(result.Warnings.Count(warning => warning.Message.Contains("no field is named", StringComparison.Ordinal)) == 2, "unknown names are reported");
+        var again = PdfForm.Read(new MemoryStream(filled)).Fields.ToDictionary(field => field.Name);
+        Require(again["name"].Value == "Ada Lovelace" && again["news"].Value == again["news"].Options[0].ExportValue && again["size"].Value == "s"
+            && again["country"].Value == "CH" && again["note"].Value == "First line\nSecond line",
+            "filled: " + string.Join(" | ", again.Values.Select(field => $"{field.Name}={field.Value}")));
+        var (_, wrong) = Fill(original, new() { ["country"] = "FR", ["size"] = "m", ["news"] = "maybe", ["name"] = new string('a', 31), ["note"] = "Ω" });
+        Require(wrong.Warnings.Count == 5, "a value that is no option, no button, no state, too long or not in WinAnsi: " + string.Join(" | ", wrong.Warnings.Select(warning => warning.Message)));
+
+        // Flattened: the values are page content, the form is gone.
+        var (flat, flatResult) = Flatten(filled);
+        Require(flatResult.Warnings.Count == 0 && PdfForm.Read(new MemoryStream(flat)).Fields.Count == 0, "no field is left: " + string.Join(" | ", flatResult.Warnings.Select(warning => warning.Message)));
+        var text = DocumentReader.ReadPdfPages(new MemoryStream(flat))[0];
+        Require(text.Contains("Ada Lovelace", StringComparison.Ordinal) && text.Contains("CH", StringComparison.Ordinal) && text.Contains("Second line", StringComparison.Ordinal),
+            "the values are on the page: " + text);
+
+        // Only some fields: the others stay fillable.
+        var (partly, _) = Flatten(filled, ["name"]);
+        Require(PdfForm.Read(new MemoryStream(partly)).Fields.Select(field => field.Name).Order().SequenceEqual(["country", "news", "note", "size"]), "the other fields stay");
+    }
+
+    private static void ReadsForeignFieldTree()
+    {
+        // A form as other programs write it: a parent with kids (names joined by periods), entries inherited from the
+        // parent, a radio group with /Opt, the AcroForm in the catalog itself with an XFA entry and a calculation order.
+        var objects = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 7 0 R] /DA (/Helv 0 Tf 0 0 1 rg) /XFA 9 0 R /CO [5 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R 6 0 R 8 0 R 10 0 R] /Resources << >> >>",
+            "<< /T (person) /FT /Tx /Kids [5 0 R 6 0 R] >>",
+            "<< /T (name) /Type /Annot /Subtype /Widget /Rect [10 250 150 270] /P 3 0 R /Parent 4 0 R /Q 1 >>",
+            "<< /T (city) /Type /Annot /Subtype /Widget /Rect [10 220 150 240] /P 3 0 R /Parent 4 0 R /V (Bern) >>",
+            "<< /T (choice) /FT /Btn /Ff 49152 /Opt [(yes) (no)] /V /1 /Kids [8 0 R 10 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /Rect [10 180 22 192] /Parent 7 0 R /AS /Off /AP << /N << /0 11 0 R /Off 11 0 R >> >> >>",
+            "<< /Length 0 >>\nstream\n\nendstream",
+            "<< /Type /Annot /Subtype /Widget /Rect [30 180 42 192] /Parent 7 0 R /AS /1 /AP << /N << /1 11 0 R /Off 11 0 R >> >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 12 12] /Length 0 >>\nstream\n\nendstream",
+        };
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new List<int>();
+        for (var index = 0; index < objects.Length; index++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append(index + 1).Append(" 0 obj\n").Append(objects[index]).Append("\nendobj\n");
+        }
+
+        var xref = pdf.Length;
+        pdf.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            pdf.Append(offset.ToString("D10", System.Globalization.CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+        }
+
+        pdf.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+        var bytes = Encoding.Latin1.GetBytes(pdf.ToString());
+        var read = PdfForm.Read(new MemoryStream(bytes));
+        Require(read.Fields.Select(field => $"{field.Name}:{field.Kind}:{field.Value}").SequenceEqual(["person.name:Text:", "person.city:Text:Bern", "choice:RadioButton:1"]),
+            "the tree: " + string.Join(" | ", read.Fields.Select(field => $"{field.Name}:{field.Kind}:{field.Value}")));
+        Require(read.Warnings.Any(warning => warning.Message.Contains("XFA", StringComparison.Ordinal)) && read.Warnings.Any(warning => warning.Message.Contains("JavaScript", StringComparison.Ordinal)),
+            "XFA and calculations are reported");
+
+        var (filled, result) = Fill(bytes, new() { ["person.name"] = "Grace", ["choice"] = "yes" });
+        var after = PdfForm.Read(new MemoryStream(filled));
+        Require(after.Fields.Select(field => $"{field.Name}:{field.Value}").SequenceEqual(["person.name:Grace", "person.city:Bern", "choice:0"])
+            && !after.Warnings.Any(warning => warning.Message.Contains("XFA", StringComparison.Ordinal))
+            && result.Warnings.Any(warning => warning.Message.Contains("XFA form is removed", StringComparison.Ordinal)),
+            "filled through the inline AcroForm, the radio button by its /Opt value, XFA removed: " + string.Join(" | ", after.Fields.Select(field => $"{field.Name}:{field.Value}")));
+        var appearance = Encoding.Latin1.GetString(filled.AsSpan(bytes.Length));
+        Require(appearance.Contains("0 0 1 rg", StringComparison.Ordinal) && appearance.Contains("(Grace) Tj", StringComparison.Ordinal), "the appearance takes the colour of the inherited /DA: " + appearance);
+
+        var (flat, _) = Flatten(filled);
+        Require(PdfForm.Read(new MemoryStream(flat)).Fields.Count == 0 && DocumentReader.ReadPdfPages(new MemoryStream(flat))[0].Contains("Grace", StringComparison.Ordinal), "flattened, the form is gone");
+    }
 
     private static PortableDocument Document(params Block[] blocks) => new(new DocumentMetadata(), new Section(blocks));
 

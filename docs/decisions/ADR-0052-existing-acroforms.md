@@ -1,0 +1,46 @@
+# ADR-0052: Reading, filling and flattening existing AcroForms
+
+Status: Accepted (2026-12-03); the step ADR-0024 left for later ("writing first, filling later")
+
+## Context
+
+Reglet writes new form fields (ADR-0024, ADR-0051) but could not work with the forms of other PDFs: a tax form, an
+application from an authority, a contract with fields. Programs need to read what fields such a form has, fill them
+from data and, for archiving or sending, turn the filled fields into plain page content.
+
+## Decision
+
+- **`PdfForm.Read(stream)`** lists the terminal fields of `/AcroForm /Fields`: the fully qualified name (the partial
+  names joined by periods), the kind (text, check box, radio button group, combo box, list box, push button,
+  signature), the value, the options (display text and export value of each), read-only, required, multi-line, maximum
+  length and the page of the first widget. Inherited entries (`/FT`, `/Ff`, `/V`, `/Opt`, `/DA`, `/Q`, `/MaxLen`) are
+  taken from the parents; a widget without `/T` belongs to its parent field. The walk stops at 32 levels and at a
+  repeated object.
+- **`PdfForm.Fill(source, destination, values)`** sets values by fully qualified name and writes an **incremental
+  update**: the original bytes stay unchanged, so an existing signature stays valid over its revision. Text and choice
+  fields get a new value (`/V`) and a new normal appearance for each widget (Helvetica in WinAnsi, the size and colour
+  of `/DA`, `0` meaning a size that fits the height, `/Q` alignment, multi-line text wrapped by words), so every viewer
+  shows the value without `NeedAppearances`. A check box takes `true`/`1`/`yes`/`on` or the name of its on state, `false`,
+  `0`, `off` or empty for off; a radio group the export value of one button; both set `/V` and each widget's `/AS` and
+  keep the form's own appearances. A choice value must be one of the options (display text or export value) unless the
+  combo box is editable.
+- **`PdfForm.Flatten(source, destination, names)`** draws the normal appearance of each widget (the `/AS` state of a
+  button) into the page content, placed by the rectangle as ISO 32000 places a form XObject in an annotation, wraps the
+  page's existing content in `q`…`Q` so its graphics state cannot shift the drawing, and removes the widgets from the
+  pages and the fields from `/AcroForm` (the whole `/AcroForm` when no field is left). Hidden widgets are removed without
+  drawing. Without names every field is flattened. Also written as an incremental update.
+- **Reports instead of silent loss:** an XFA form (`/XFA`: viewers that know XFA would show its data, not the filled
+  fields; `Fill` and `Flatten` remove the `/XFA` entry and say so), JavaScript actions and calculation order (`/AA`, `/CO`:
+  not run, so computed fields keep their old value), a value with characters WinAnsi cannot show (the field keeps its old
+  value and appearance), a name that matches no field, a value that is no option, a signature or push button given a
+  value, a rotated widget (`/MK /R`, appearance drawn unrotated), a widget that is a direct object (cannot be revised
+  in an update; skipped).
+- **Not done:** encrypted files (an update needs the file key; `DocumentValidationException`), comb fields drawn as
+  combs, rich text values (`/RV`), filling list boxes with several selections, the Swift port in the same step.
+
+## Consequences
+
+- Forms of other programs can be read, filled and flattened with three calls; a filled form opens in every viewer with
+  its values visible.
+- Each call appends an update, so the file grows; `PdfRewriter.Rewrite` writes it compact again (which ends the
+  validity of signatures, as any rewrite does).

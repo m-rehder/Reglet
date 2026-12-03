@@ -2291,6 +2291,57 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `string? OwnerPassword { get; init; }` — Owner password. If it is null or empty, a random one is used, so that `PdfEncryptionOptions.Permissions` also bind whoever can open the file; nobody can then administrate the document.
 - `PdfPermissions Permissions { get; init; }` — Permissions for readers that honour them. Default: `PdfPermissions.All`.
 
+#### PdfForm
+
+`static class PdfForm` — Reads, fills and flattens the AcroForm fields of an existing PDF (ADR-0052). Filling and flattening append an incremental update, so the original bytes, and a signature over them, stay as they are.
+
+- `static WriteResult Fill(Stream source, Stream destination, IReadOnlyDictionary<string, string> values)` — Fills fields by their fully qualified names and writes the form with the values and their appearances.
+- `static WriteResult Flatten(Stream source, Stream destination, IEnumerable<string>? names = null)` — Draws fields into the page content and removes them from the form, so the values cannot be changed any more.
+- `static PdfFormReadResult Read(Stream source, PdfReadOptions? options = null)` — Lists the fields of the form.
+
+#### PdfFormField
+
+`sealed record PdfFormField` — A field of an existing PDF form (ADR-0052).
+
+- `new PdfFormField(string Name, PdfFormFieldKind Kind, string? Value, IReadOnlyList<PdfFormOption> Options, bool ReadOnly, bool Required, bool Multiline, int? MaxLength, int? Page)` — A field of an existing PDF form (ADR-0052).
+- `string Name { get; init; }` — The fully qualified name: the partial names from the top joined by periods.
+- `PdfFormFieldKind Kind { get; init; }` — The kind.
+- `string? Value { get; init; }` — The value: the text of a text or choice field, the name of the state of a check box (`Off` when off) or of the chosen radio button; null when the field has none. Several selections of a list box are joined by commas.
+- `IReadOnlyList<PdfFormOption> Options { get; init; }` — The entries of a choice field, the on states of a check box or the buttons of a radio group.
+- `bool ReadOnly { get; init; }` — Whether the user may not change the field.
+- `bool Required { get; init; }` — Whether the form requires a value.
+- `bool Multiline { get; init; }` — Whether a text field takes several lines.
+- `int? MaxLength { get; init; }` — The most characters of a text field; null for no limit.
+- `int? Page { get; init; }` — The 1-based page of the field's first widget; null when it has none on a page.
+
+#### PdfFormFieldKind
+
+`enum PdfFormFieldKind` — The kind of a field of an existing PDF form (ADR-0052).
+
+- `Text = 0` — A text field (`/FT /Tx`).
+- `CheckBox = 1` — A check box (`/FT /Btn`).
+- `RadioButton = 2` — A group of radio buttons that share one value (`/FT /Btn` with the radio flag).
+- `ComboBox = 3` — A drop-down list, editable or not (`/FT /Ch` with the combo flag).
+- `ListBox = 4` — A list box (`/FT /Ch`).
+- `PushButton = 5` — A push button; it has no value.
+- `Signature = 6` — A signature field; it is not filled here.
+
+#### PdfFormOption
+
+`sealed record PdfFormOption` — An entry of a choice field or a state of a check box or radio group: what it shows and what it stores.
+
+- `new PdfFormOption(string Text, string ExportValue)` — An entry of a choice field or a state of a check box or radio group: what it shows and what it stores.
+- `string Text { get; init; }` — The text the field shows.
+- `string ExportValue { get; init; }` — The value the field stores (the same as the text when the form gives no other).
+
+#### PdfFormReadResult
+
+`sealed record PdfFormReadResult` — The fields of an existing PDF form and what the reader noticed (an XFA form, scripts).
+
+- `new PdfFormReadResult(IReadOnlyList<PdfFormField> Fields, IReadOnlyList<ReadWarning> Warnings)` — The fields of an existing PDF form and what the reader noticed (an XFA form, scripts).
+- `IReadOnlyList<PdfFormField> Fields { get; init; }` — The terminal fields in the order of the field tree.
+- `IReadOnlyList<ReadWarning> Warnings { get; init; }` — What a program filling the form should know.
+
 #### PdfHtmlOptions
 
 `sealed record PdfHtmlOptions` — Options of the paged HTML (ADR-0039): the pages of the PDF writer as HTML, one element per page, drawn as SVG with real text and the fonts of `PdfWriteOptions.FontCollection` embedded as `@font-face`.
