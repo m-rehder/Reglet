@@ -2,7 +2,7 @@
 
 <h1 align="center">Reglet</h1>
 
-<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF and HTML files in .NET — with no dependencies.</b></p>
+<p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF and HTML files and fill PDF forms in .NET — with no dependencies.</b></p>
 
 Reglet builds documents from one format-neutral model and writes them as **DOCX** (Word), **ODT** (LibreOffice),
 **PDF** and **HTML**. It reads the same formats back, so it also converts between them. Beside documents it writes

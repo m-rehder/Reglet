@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>PDF (ISO 32000) writer and reader for Reglet: fonts, PDF/A, encryption, signatures, forms, merge and split, text extraction and PDF-to-DOCX structure recovery, drawn pages (PdfCanvas) and a page-faithful HTML preview.</Description>
+    <Description>PDF (ISO 32000) writer and reader for Reglet: fonts, PDF/A, encryption, signatures, form fields, existing forms read, filled and flattened, merge and split, text extraction and PDF-to-DOCX structure recovery, drawn pages (PdfCanvas) and a page-faithful HTML preview.</Description>
     <PackageTags>pdf;pdfa;pdf-generation;digital-signature;documents;reglet</PackageTags>
   </PropertyGroup>
 

@@ -2,33 +2,49 @@
 
 ## 1.13.0
 
+### Fill existing PDF forms
+
+Reglet now reads, fills and flattens PDF forms it did not write: tax forms, applications, LibreOffice or Acrobat
+forms (ADR-0052).
+
+```csharp
+var form = PdfForm.Read(File.OpenRead("application.pdf"));
+foreach (var field in form.Fields) Console.WriteLine($"{field.Name} ({field.Kind}) = {field.Value}");
+
+using var output = File.Create("filled.pdf");
+PdfForm.Fill(File.OpenRead("application.pdf"), output,
+    new Dictionary<string, string> { ["Name"] = "Ada Lovelace", ["Country"] = "UK", ["Agree"] = "true" });
+```
+
+- **Read:** every field with its full name, kind, value, options, flags and page.
+- **Fill:** text, check boxes, radio buttons, drop-downs and list boxes (several entries too), comb fields. Reglet
+  draws the appearances itself, so every viewer shows the values. The result is an incremental update: the original
+  bytes stay, and so does a signature over them.
+- **Flatten:** draws the fields into the pages and removes them, all or by name. Signature fields stay.
+- **Any script:** values Helvetica cannot show (Greek, Cyrillic, Chinese, Arabic…) are drawn in an embedded font
+  subset of `PdfFormFillOptions.Fonts`.
+- **Encrypted forms:** opened with `PdfFormFillOptions.Password` (RC4, AES-128, AES-256); the update uses the form's
+  own key, and the form's permissions hold.
+- **Reported, not guessed:** XFA forms, JavaScript calculations, unknown field names and values that are no option.
+
+### Form fields in HTML
+
+- HTML form controls are form fields (ADR-0051): `input` (text, check box, radio), `select` and `textarea` are read
+  as `FormField` and written back, with name, value, options, limits, tool tip and size.
+- A text box may hold form fields; a box of a positioned area that holds only a field places the PDF field exactly
+  there.
+
+### Form fields in PDF and ODT
+
+- PDF/UA: form fields are tagged (a `Form` element in the reading order), also in table cells, text boxes, headers
+  and footers.
+- A field in a header or footer is one field with a widget on every page, instead of a duplicate name from page 2 on.
+- ODT: multi-line text fields carry the property LibreOffice needs to show and export them on several lines.
+
 ### HTML
 
-- `HtmlDocumentReader.ToXhtml(byte[])` reads HTML bytes in the character set their meta tag names (Windows-1252,
-  ISO-8859-1, UTF-16) and writes XHTML whose meta tags name UTF-8.
-
-### Form fields
-
-- PDF: form fields are tagged for PDF/UA (a `Form` element in the reading order that references the widget, also in a
-  table cell or text box and in a header or footer), and a
-  field of a header or footer is one field with a widget on every page instead of a duplicate name from page 2 on.
-- ODT: a multi-line text field carries the MultiLine property, so LibreOffice shows it on several lines and exports
-  it to PDF as multi-line (it read `form:textarea` alone as one line); LibreOffice's own form (`form:text` with the
-  property) is read as multi-line.
-- HTML form controls are form fields (ADR-0051): the reader maps `input` (text types, checkbox, radio), `select` and
-  `textarea` to `FormField` with name, value, state, options, limits, tool tip, size and font size, and the writer
-  writes them back. A text box may hold fields; a box of a positioned area that holds only a field is its frame, so the
-  PDF widget sits exactly at the box (ODT writes it as a control of the group, which LibreOffice shows).
-- Existing PDF forms (ADR-0052): `PdfForm.Read` lists the AcroForm fields (fully qualified names, kinds, values,
-  options, flags, page), `PdfForm.Fill` sets values by name as an incremental update with new appearances (an existing
-  signature stays valid), `PdfForm.Flatten` draws the fields into the pages and removes them. XFA forms, JavaScript
-  calculations, unknown names and values that are no option are reported. Values Helvetica cannot show (Greek,
-  Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`. Comb fields draw a character per cell, rich text
-  fields take the plain value, list boxes show all entries and take several with multiple selection. Encrypted forms are
-  filled and flattened with `PdfFormFillOptions.Password`; the update is encrypted with the form's own key, and the
-  form's permissions hold when it is opened with the user password. `Flatten` keeps signature fields (and so the
-  signature); a field without `/DA` takes the form's; password fields show stars; nothing to fill leaves the file as it
-  is.
+- `HtmlDocumentReader.ToXhtml(byte[])` reads HTML in the character set its meta tag names (Windows-1252,
+  ISO-8859-1, UTF-16) and writes XHTML in UTF-8.
 
 ## 1.12.1
 
