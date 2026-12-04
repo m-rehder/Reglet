@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.13.0
 
 ### HTML
 
@@ -25,7 +25,10 @@
   calculations, unknown names and values that are no option are reported. Values Helvetica cannot show (Greek,
   Cyrillic, Chinese, Arabic…) are drawn in an embedded, shaped font of `PdfFormFillOptions.Fonts`. Comb fields draw a character per cell, rich text
   fields take the plain value, list boxes show all entries and take several with multiple selection. Encrypted forms are
-  filled and flattened with `PdfFormFillOptions.Password`; the update is encrypted with the form's own key.
+  filled and flattened with `PdfFormFillOptions.Password`; the update is encrypted with the form's own key, and the
+  form's permissions hold when it is opened with the user password. `Flatten` keeps signature fields (and so the
+  signature); a field without `/DA` takes the form's; password fields show stars; nothing to fill leaves the file as it
+  is.
 
 ## 1.12.1
 
