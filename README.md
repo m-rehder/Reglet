@@ -142,6 +142,11 @@ build/run-examples.sh
 See [CONTRIBUTING.md](https://github.com/m-rehder/Reglet/blob/main/CONTRIBUTING.md) and [docs/build.md](https://github.com/m-rehder/Reglet/blob/main/docs/build.md); security issues go the way described in
 [SECURITY.md](https://github.com/m-rehder/Reglet/blob/main/SECURITY.md).
 
+## Using Reglet?
+
+Tell us what you build with it in [Who uses Reglet?](https://github.com/m-rehder/Reglet/discussions/1): a line with
+the project and what Reglet does there helps decide what comes next.
+
 ## Support
 
 Reglet is free and stays free. If it saves you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/mrehder).

@@ -59,5 +59,6 @@ implemented, the known limits, the open work and what is out of scope are kept i
 | [0050](ADR-0050-html-to-xhtml.md) | – | Accepted: `HtmlDocumentReader.ToXhtml` writes HTML (HTML 4 included) as XHTML with the reader's parser |
 | [0051](ADR-0051-html-form-fields.md) | – | Accepted: the HTML reader and writer map form controls to `FormField`; text boxes and positioned areas hold fields |
 | [0052](ADR-0052-existing-acroforms.md) | – | Accepted: `PdfForm` reads, fills (as an incremental update with new appearances) and flattens the AcroForms of existing PDFs |
+| [0053](ADR-0053-conversion-engine.md) | – | Proposed: the conversion engine in phases (Markdown/TXT, flat OPC, BMP/GIF/TIFF, RTF, EMF/WMF, rasterizer, XPS, DOC, CSS layout), in this repository under MIT |
 
 A new ADR is added to this table; a change of a status goes into the feature matrix, not here.

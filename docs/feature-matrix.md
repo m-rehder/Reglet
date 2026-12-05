@@ -856,7 +856,7 @@ unsupported, zero-dependency check, its own acceptance gate).
 
 | Area | Content | Depends on | Size |
 | --- | --- | --- | --- |
-| Conversion engine: other formats | Markdown (beyond the subset the MCP server's `create_document` reads), TXT, RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, a layout engine that follows Word, DOCX→image (HTML as a format moved into scope: [HTML](#html)) | comments, a layout engine | XL |
+| Conversion engine: other formats | Markdown (beyond the subset the MCP server's `create_document` reads), TXT, RTF, XPS, DOC, flat OPC, EMF/WMF/TIFF/GIF/BMP, HTML→PDF with CSS layout, a layout engine that follows Word, DOCX→image (HTML as a format moved into scope: [HTML](#html)); phases proposed in [ADR-0053](decisions/ADR-0053-conversion-engine.md) | comments, a layout engine | XL |
 | Printing and platform adapters | print helpers, ASP.NET/Blazor/MAUI/WPF/WinForms packages | – | M/L |
 | Full-fidelity model | every WordprocessingML/ODF/PDF construct modelled (10–50× the codebase); the preserving round trip covers most of the value | preservation complete | not recommended |
 | Swift port of the newest features | the [Swift port](https://github.com/m-rehder/Reglet-Swift) follows each release; the features it does not have yet are marked "[ ] Swift port" in their sections | stable .NET features | M |
