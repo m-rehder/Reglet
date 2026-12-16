@@ -41,7 +41,7 @@ internal static class OdtDiagrams
             switch (block)
             {
                 case IShapeGroup diagram when !map.ContainsKey(diagram):
-                    map[diagram] = DiagramLayout.Scale(diagram.Shapes, Math.Min(1, Math.Max(1, available) / diagram.Width.Points));
+                    map[diagram] = diagram.Wrap != ImageWrap.None ? diagram.Shapes : DiagramLayout.Scale(diagram.Shapes, Math.Min(1, Math.Max(1, available) / diagram.Width.Points));
                     break;
                 case ListBlock list:
                     foreach (var item in list.Items)

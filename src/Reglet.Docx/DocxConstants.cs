@@ -28,6 +28,8 @@ internal static class DocxConstants
 
     public const string MarkupCompatibilityNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     public const string Word2010Namespace = "http://schemas.microsoft.com/office/word/2010/wordml";
+    public const string WordprocessingCanvasNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+
     public const string WordprocessingGroupNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 
     /// <summary>

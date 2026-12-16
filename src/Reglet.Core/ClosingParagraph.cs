@@ -27,7 +27,7 @@ internal static class ClosingParagraph
         return blocks[^1] switch
         {
             Paragraph or Heading => true,
-            ImageBlock or DrawingShape or FormField => true,
+            ImageBlock or DrawingShape or FormField or PositionedArea { Wrap: not ImageWrap.None } => true,
             // Written as field paragraphs, the last one closing the field.
             TableOfContents or TableOfFigures or AlphabeticalIndex => true,
             // Written as a paragraph in the body only; in a band they are left out.

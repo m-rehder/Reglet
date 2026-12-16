@@ -296,4 +296,10 @@ internal interface IShapeGroup
     /// part of the text (a positioned area): its text sits exactly where it is placed and the box takes its own height.
     /// </summary>
     bool IsFigure { get; }
+
+    /// <summary>The wrapping when the box floats; None stands in the text flow.</summary>
+    ImageWrap Wrap => ImageWrap.None;
+
+    /// <summary>The position of a floating box.</summary>
+    FloatPlacement Placement => default;
 }

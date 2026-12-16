@@ -4,19 +4,33 @@
 
 Faults found by reading about 5,000 real files (the test files of Apache POI, the Open XML SDK and LibreOffice).
 
+### Landscape pages
+
+- **Fixed:** landscape pages of DOCX and ODT files were read turned twice: converted to PDF, or written again after a
+  change, they came out in portrait. `Section.PageSize` of a document read is now the upright size, with
+  `Orientation` saying how it lies, as for documents built in code.
+
+### Shape groups
+
+- Groups of shapes and drawing canvases in DOCX (also those of Word 2007 and older, from which only the text boxes are
+  read) are read as a `PositionedArea` with their text, shapes and pictures; they were dropped.
+- **New:** a `PositionedArea` can float: `Wrap`, `OffsetX`, `OffsetY`, the anchors and the alignments of `DrawingShape`.
+  PDF, DOCX and ODT write it so; HTML keeps it in the text flow (reported).
+- The lines of an invisible text box Word does not break are no longer broken and cut off. Lines that rise from left to
+  right keep their direction. Two floating shapes in ODT that differ only in their alignment keep their own places.
+
 ### Reading DOCX
 
 - Table rows and cells inside content controls (`w:sdt`) or custom XML are read; they were dropped, mostly without a
   warning. A template table whose rows all stand in content controls is no longer removed as empty.
 - "Strict Open XML" documents are read (they were refused with "contains no w:body"). A changed document is written
   as an ordinary (transitional) DOCX.
-- Text boxes of Word 2007 and older (VML) are read with their size, position, wrapping and colours. Groups of shapes are
-  still reported.
+- Text boxes of Word 2007 and older (VML) are read with their size, position, wrapping and colours.
 - A vertically merged cell without a cell above it keeps its content, and grid columns no cell reaches no longer stop
   the table from being written to ODT, RTF and PDF.
 - `w:jc` and tab stops with the value `end` are right-aligned.
 - A table whose grid has fewer columns than its rows gets a width for every column; it could not be written to ODT, RTF
-  and PDF. Text in a group of shapes that also holds a picture is reported; it was dropped without a warning.
+  and PDF.
 
 ### DOCX and RTF
 

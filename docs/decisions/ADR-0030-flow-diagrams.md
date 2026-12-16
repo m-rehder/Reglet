@@ -38,6 +38,7 @@
      out as before.
 7. **Reading.** Not in version 1. A group written by the library is reported like any group
    ("a shape group or canvas is not mapped"); an untouched document keeps it through the preserving round trip.
+   (Since ADR-0048, addition of 2026-12-16, the DOCX reader reads the group as a `PositionedArea`.)
    Reading groups back into a `Diagram` is possible later because the shape order and kinds are fixed.
 8. **Limits.** At most 1,000 nodes and 4,000 connectors per diagram, sizes finite and positive, nodes inside the
    diagram area (a node outside is rejected at construction).

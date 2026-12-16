@@ -73,7 +73,18 @@ internal static class OdtShapes
         var outline = shape.Outline is { } line ? Hex(line) + ((int)Math.Round(shape.OutlineWidth.Points * 10)).ToString(CultureInfo.InvariantCulture) : "N";
         var dash = shape.Dash switch { ShapeDash.Dash => "D", ShapeDash.Dot => "T", _ => "S" };
         var kind = shape.Kind == ShapeKind.TextBox ? "B" : "G";
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{(int)shape.Wrap}" + (centered ? "_M" : string.Empty);
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + (centered ? "_M" : string.Empty);
+    }
+
+    /// <summary>The graphic style name of a floating group; it holds only the wrapping and the position.</summary>
+    public static string GroupStyleName(IShapeGroup group) => "PDGroup_" + WrapName(group.Wrap, group.Placement);
+
+    /// <summary>The wrapping and, when it is not the default, what the position counts from and the alignment.</summary>
+    private static string WrapName(ImageWrap wrap, FloatPlacement at)
+    {
+        var name = ((int)wrap).ToString(CultureInfo.InvariantCulture);
+        var place = $"{(int)at.HorizontalRelativeTo}{(int)at.VerticalRelativeTo}{(int?)at.HorizontalAlignment ?? 9}{(int?)at.VerticalAlignment ?? 9}";
+        return wrap == ImageWrap.None || place == "0099" ? name : name + "_" + place;
     }
 
     private static string Hex(Color color) => color.ToString()[1..];
@@ -127,25 +138,43 @@ internal static class OdtShapes
                 }
             }
 
-            if (shape.Wrap != ImageWrap.None)
-            {
-                // As for images (OF-B06): ODF has no top-and-bottom wrap, so no wrap does that.
-                writer.WriteAttributeString("style", "wrap", OdtNamespaces.Style, shape.Wrap switch
-                {
-                    ImageWrap.Square => "parallel",
-                    ImageWrap.Through or ImageWrap.Behind or ImageWrap.InFront => "run-through",
-                    _ => "none",
-                });
-                if (shape.Wrap is ImageWrap.Through or ImageWrap.Behind or ImageWrap.InFront)
-                {
-                    writer.WriteAttributeString("style", "run-through", OdtNamespaces.Style, shape.Wrap == ImageWrap.InFront ? "foreground" : "background");
-                }
+            WriteWrap(writer, shape.Wrap, FloatPlacement.Of(shape));
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
 
-                OdtContentWriter.WriteFramePosition(writer, FloatPlacement.Of(shape));
+        foreach (var group in document.Sections
+            .SelectMany(section => new[] { section.Header, section.Footer, section.FirstHeader, section.FirstFooter, section.EvenHeader, section.EvenFooter }
+                .OfType<HeaderFooter>().SelectMany(band => band.Blocks).Concat(section.Blocks))
+            .SelectMany(block => BlockScan.Enumerate<PositionedArea>([block])).Where(area => area.Wrap != ImageWrap.None && written.Add(GroupStyleName(area))))
+        {
+            writer.WriteStartElement("style", "style", OdtNamespaces.Style);
+            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, GroupStyleName(group));
+            writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "graphic");
+            writer.WriteStartElement("style", "graphic-properties", OdtNamespaces.Style);
+            WriteWrap(writer, group.Wrap, ((IShapeGroup)group).Placement);
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+    }
+
+    private static void WriteWrap(XmlWriter writer, ImageWrap wrap, FloatPlacement placement)
+    {
+        if (wrap != ImageWrap.None)
+        {
+            // As for images (OF-B06): ODF has no top-and-bottom wrap, so no wrap does that.
+            writer.WriteAttributeString("style", "wrap", OdtNamespaces.Style, wrap switch
+            {
+                ImageWrap.Square => "parallel",
+                ImageWrap.Through or ImageWrap.Behind or ImageWrap.InFront => "run-through",
+                _ => "none",
+            });
+            if (wrap is ImageWrap.Through or ImageWrap.Behind or ImageWrap.InFront)
+            {
+                writer.WriteAttributeString("style", "run-through", OdtNamespaces.Style, wrap == ImageWrap.InFront ? "foreground" : "background");
             }
 
-            writer.WriteEndElement();
-            writer.WriteEndElement();
+            OdtContentWriter.WriteFramePosition(writer, placement);
         }
     }
 

@@ -1555,7 +1555,7 @@ internal static class DocxPackageBuilder
             case Equation:
                 context.Handler.Report("DOCX: an equation in a header or footer is not written.");
                 break;
-            case IShapeGroup group when context.BandName is null:
+            case IShapeGroup group when context.BandName is null || group.Wrap != ImageWrap.None:
                 WriteShapeGroup(writer, group, availableWidth, context);
                 break;
             case IShapeGroup group:
@@ -1603,37 +1603,7 @@ internal static class DocxPackageBuilder
         writer.WriteStartElement("w", "r", DocxConstants.WordprocessingML);
         writer.WriteStartElement("w", "drawing", DocxConstants.WordprocessingML);
 
-        var anchored = shape.Wrap != ImageWrap.None;
-        writer.WriteStartElement("wp", anchored ? "anchor" : "inline", DocxConstants.DrawingWordprocessingNamespace);
-        WriteImageDistances(writer);
-        if (anchored)
-        {
-            writer.WriteAttributeString("simplePos", "0");
-            writer.WriteAttributeString("relativeHeight", "251658240");
-            writer.WriteAttributeString("behindDoc", shape.Wrap == ImageWrap.Behind ? "1" : "0");
-            writer.WriteAttributeString("locked", "0");
-            writer.WriteAttributeString("layoutInCell", "1");
-            writer.WriteAttributeString("allowOverlap", "1");
-            writer.WriteStartElement("wp", "simplePos", DocxConstants.DrawingWordprocessingNamespace);
-            writer.WriteAttributeString("x", "0");
-            writer.WriteAttributeString("y", "0");
-            writer.WriteEndElement();
-            WriteImagePositions(writer, FloatPlacement.Of(shape));
-        }
-
-        WriteImageExtent(writer, shape.Width, shape.Height);
-        if (anchored)
-        {
-            writer.WriteStartElement("wp", "effectExtent", DocxConstants.DrawingWordprocessingNamespace);
-            foreach (var side in new[] { "l", "t", "r", "b" })
-            {
-                writer.WriteAttributeString(side, "0");
-            }
-
-            writer.WriteEndElement();
-            WriteImageWrap(writer, shape.Wrap);
-        }
-
+        WriteDrawingStart(writer, shape.Wrap, FloatPlacement.Of(shape), shape.Width, shape.Height);
         writer.WriteStartElement("wp", "docPr", DocxConstants.DrawingWordprocessingNamespace);
         writer.WriteAttributeString("id", drawingId.ToString(CultureInfo.InvariantCulture));
         writer.WriteAttributeString("name", $"Shape {drawingId}");
@@ -1654,6 +1624,41 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
         writer.WriteEndElement();
         writer.WriteEndElement();
+    }
+
+    /// <summary>The start of a <c>wp:inline</c>, or of a <c>wp:anchor</c> with its position and wrapping, up to its <c>wp:docPr</c>.</summary>
+    private static void WriteDrawingStart(XmlWriter writer, ImageWrap wrap, FloatPlacement placement, Length width, Length height)
+    {
+        var anchored = wrap != ImageWrap.None;
+        writer.WriteStartElement("wp", anchored ? "anchor" : "inline", DocxConstants.DrawingWordprocessingNamespace);
+        WriteImageDistances(writer);
+        if (anchored)
+        {
+            writer.WriteAttributeString("simplePos", "0");
+            writer.WriteAttributeString("relativeHeight", "251658240");
+            writer.WriteAttributeString("behindDoc", wrap == ImageWrap.Behind ? "1" : "0");
+            writer.WriteAttributeString("locked", "0");
+            writer.WriteAttributeString("layoutInCell", "1");
+            writer.WriteAttributeString("allowOverlap", "1");
+            writer.WriteStartElement("wp", "simplePos", DocxConstants.DrawingWordprocessingNamespace);
+            writer.WriteAttributeString("x", "0");
+            writer.WriteAttributeString("y", "0");
+            writer.WriteEndElement();
+            WriteImagePositions(writer, placement);
+        }
+
+        WriteImageExtent(writer, width, height);
+        if (anchored)
+        {
+            writer.WriteStartElement("wp", "effectExtent", DocxConstants.DrawingWordprocessingNamespace);
+            foreach (var side in new[] { "l", "t", "r", "b" })
+            {
+                writer.WriteAttributeString(side, "0");
+            }
+
+            writer.WriteEndElement();
+            WriteImageWrap(writer, wrap);
+        }
     }
 
     /// <summary>The <c>wps:wsp</c> of a shape at an offset (EMU) in its parent: the drawing itself or a group.</summary>
@@ -1749,11 +1754,11 @@ internal static class DocxPackageBuilder
     private static void WriteShapeGroup(XmlWriter writer, IShapeGroup diagram, long availableWidth, DocxWriteContext context)
     {
         var drawingId = context.NextDrawingId();
-        var scale = Math.Min(1.0, Math.Max(1, availableWidth) / (double)Twips(diagram.Width));
+        var scale = diagram.Wrap != ImageWrap.None ? 1 : Math.Min(1.0, Math.Max(1, availableWidth) / (double)Twips(diagram.Width));
         var extentX = (long)Math.Round(Emu(diagram.Width) * scale, MidpointRounding.AwayFromZero);
         var extentY = (long)Math.Round(Emu(diagram.Height) * scale, MidpointRounding.AwayFromZero);
         writer.WriteStartElement("w", "p", DocxConstants.WordprocessingML);
-        if (!diagram.IsFigure)
+        if (!diagram.IsFigure && diagram.Wrap == ImageWrap.None)
         {
             writer.WriteStartElement("w", "pPr", DocxConstants.WordprocessingML);
             writer.WriteStartElement("w", "spacing", DocxConstants.WordprocessingML);
@@ -1767,13 +1772,7 @@ internal static class DocxPackageBuilder
 
         writer.WriteStartElement("w", "r", DocxConstants.WordprocessingML);
         writer.WriteStartElement("w", "drawing", DocxConstants.WordprocessingML);
-        writer.WriteStartElement("wp", "inline", DocxConstants.DrawingWordprocessingNamespace);
-        WriteImageDistances(writer);
-        // wp:extent, not a:extent: Word rejects an inline drawing without its own extent.
-        writer.WriteStartElement("wp", "extent", DocxConstants.DrawingWordprocessingNamespace);
-        writer.WriteAttributeString("cx", extentX.ToString(CultureInfo.InvariantCulture));
-        writer.WriteAttributeString("cy", extentY.ToString(CultureInfo.InvariantCulture));
-        writer.WriteEndElement();
+        WriteDrawingStart(writer, diagram.Wrap, diagram.Placement, Length.FromPoints(extentX / 12700.0), Length.FromPoints(extentY / 12700.0));
         writer.WriteStartElement("wp", "docPr", DocxConstants.DrawingWordprocessingNamespace);
         writer.WriteAttributeString("id", drawingId.ToString(CultureInfo.InvariantCulture));
         writer.WriteAttributeString("name", $"{(diagram.IsFigure ? "Diagram" : "Area")} {drawingId}");

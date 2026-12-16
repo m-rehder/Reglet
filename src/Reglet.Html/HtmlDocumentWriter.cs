@@ -414,6 +414,11 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
     /// </summary>
     private void WriteArea(PositionedArea area)
     {
+        if (area.Wrap != ImageWrap.None)
+        {
+            Report("The floating of a positioned area (it stands in the text flow)");
+        }
+
         _out.Append("<div class=\"area\" style=\"position:relative;width:").Append(Pt(area.Width)).Append(";height:").Append(Pt(area.Height)).Append("\">\n");
         foreach (var item in area.Items)
         {

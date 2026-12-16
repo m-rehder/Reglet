@@ -350,6 +350,7 @@ internal sealed class PdfBlockRenderer
                 break;
             case IShapeGroup group:
                 RenderShapeGroup(group, indent);
+                RenderAnchorParagraph(group.Wrap, indent, listLevel, next);
                 break;
             case Equation equation:
                 RenderEquation(equation, indent);
@@ -387,6 +388,15 @@ internal sealed class PdfBlockRenderer
     /// </summary>
     private void RenderShapeGroup(IShapeGroup group, double indent)
     {
+        if (group.Wrap != ImageWrap.None)
+        {
+            RenderFloating(
+                group.Wrap, group.Placement, group.AltText, null, () => null, group.Width.Points, group.Height.Points,
+                (width, height, x, y) => DrawShapeGroup(group, Math.Min(1, width / group.Width.Points), x, y + height),
+                group.IsFigure ? "Figure" : "Div");
+            return;
+        }
+
         var spacing = group.IsFigure ? Math.Min(6, _page.ContentHeight / 10) : 0;
         var scale = Math.Min(1, Math.Min(Math.Max(1, _page.ContentWidth - indent) / group.Width.Points,
             Math.Max(1, _page.ContentHeight - spacing) / group.Height.Points));

@@ -113,6 +113,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         var resources = new DocxResources(zip, ReadRelationships(zip), ExternalRelationships: ReadExternalRelationships(zip))
         {
             HeadingStyles = ReadHeadingStyles(stylesPart),
+            DefaultFontSize = ReadDocumentDefaults(stylesPart).FontSize,
             TableStyles = ReadTableStyles(stylesPart),
             ParagraphDefaults = paragraphDefaults,
             DefaultParagraphStyleId = DefaultStyleId(stylesPart, "paragraph", paragraphLinks),
@@ -187,6 +188,8 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         /// <summary>The paragraph defaults (<c>w:docDefaults/w:pPrDefault</c>), the root of the inheritance.</summary>
         public XElement? ParagraphDefaults { get; init; }
+
+        public Length DefaultFontSize { get; init; } = DocumentDefaults.Default.FontSize;
 
         /// <summary>
         /// The id of the default paragraph style (<c>w:default="1"</c>, usually Normal): a paragraph without
@@ -2368,16 +2371,19 @@ public sealed class DocxDocumentReader : IDocumentReader
         /// <summary>Reads a <c>w:drawing</c>: media part via the blip relationship, extent in EMU.</summary>
         private void ReadDrawing(XElement drawing)
         {
+            if (drawing.Descendants(A + "graphicData").FirstOrDefault()?.Elements()
+                .FirstOrDefault(element => element.Name == Wpg + "wgp" || element.Name == Wpc + "wpc") is { } group)
+            {
+                ReadGroup(drawing, group);
+                return;
+            }
+
             if (drawing.Descendants(A + "graphicData").FirstOrDefault() is { } graphicData
                 && (string?)graphicData.Attribute("uri") == DocxConstants.WordprocessingShapeNamespace)
             {
                 if (graphicData.Element(Wps + "wsp") is { } wsp)
                 {
                     ReadShape(drawing, wsp);
-                }
-                else
-                {
-                    Warn(warnings, "DOCX: a shape group or canvas is not mapped when reading.");
                 }
 
                 return;
@@ -2393,11 +2399,6 @@ public sealed class DocxDocumentReader : IDocumentReader
                 }
 
                 return;
-            }
-
-            if (drawing.Descendants(W + "txbxContent").Any())
-            {
-                Warn(warnings, "DOCX: the text in a shape group or canvas is not mapped when reading.");
             }
 
             var blip = drawing.Descendants(A + "blip").FirstOrDefault();
@@ -2537,7 +2538,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         private ImageWrap ReadWrap(XElement? anchor)
         {
             var wrap = ImageWrap.None;
-            if (anchor is not null)
+            if (anchor is not null && !_inGroup)
             {
                 if (anchor.Element(WP + "wrapSquare") is { } square)
                 {
@@ -2562,7 +2563,161 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
 
         private static readonly XNamespace Wps = DocxConstants.WordprocessingShapeNamespace;
+        private static readonly XNamespace Wpg = DocxConstants.WordprocessingGroupNamespace;
+        private static readonly XNamespace Wpc = DocxConstants.WordprocessingCanvasNamespace;
         private static readonly XNamespace Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+        /// <summary>The place of a group's coordinates in points, seen from the top left corner of the outermost group.</summary>
+        private readonly record struct GroupScale(double X, double Y, double ScaleX, double ScaleY)
+        {
+            public double Left(double x) => X + (x * ScaleX);
+
+            public double Top(double y) => Y + (y * ScaleY);
+
+            /// <summary>The scale inside a group at this place whose own coordinates start at (x, y) and span (width, height).</summary>
+            public static GroupScale Inside(double left, double top, double width, double height, double x, double y, double spanX, double spanY)
+            {
+                var (scaleX, scaleY) = (spanX > 0 ? width / spanX : 1, spanY > 0 ? height / spanY : 1);
+                return new GroupScale(left - (x * scaleX), top - (y * scaleY), scaleX, scaleY);
+            }
+        }
+
+        private const int MaxGroupDepth = 32;
+
+        /// <summary>
+        /// Reads a group (<c>wpg:wgp</c>) or canvas (<c>wpc:wpc</c>) as a <see cref="PositionedArea"/> that stands in the text
+        /// flow or floats as the group does.
+        /// </summary>
+        private void ReadGroup(XElement drawing, XElement group)
+        {
+            var extent = drawing.Descendants(WP + "extent").FirstOrDefault();
+            if (ReadEmu(extent?.Attribute("cx")?.Value) is not { Points: > 0 } width || ReadEmu(extent?.Attribute("cy")?.Value) is not { Points: > 0 } height)
+            {
+                Warn(warnings, "DOCX: a shape group without a size is not mapped when reading.");
+                return;
+            }
+
+            var anchor = drawing.Element(WP + "anchor");
+            var altText = drawing.Descendants(WP + "docPr").FirstOrDefault()?.Attribute("descr")?.Value;
+            var wrap = ReadWrap(anchor);
+            var placement = ImagePlacement(anchor);
+            var first = Images.Count;
+            _inGroup = true;
+            ReadMembers(group, GroupScale.Inside(0, 0, width.Points, height.Points, 0, 0, width.Points * 12700, height.Points * 12700), 0);
+            _inGroup = false;
+            FinishGroup(first, width, height, wrap, placement, altText);
+
+            void ReadMembers(XElement parent, GroupScale outer, int depth)
+            {
+                var scale = outer;
+                if (parent.Element(Wpg + "grpSpPr")?.Element(A + "xfrm") is { } xfrm)
+                {
+                    var (x, y) = Pair(xfrm.Element(A + "off"), "x", "y");
+                    var (cx, cy) = Pair(xfrm.Element(A + "ext"), "cx", "cy");
+                    var (childX, childY) = Pair(xfrm.Element(A + "chOff") ?? xfrm.Element(A + "off"), "x", "y");
+                    var (spanX, spanY) = Pair(xfrm.Element(A + "chExt") ?? xfrm.Element(A + "ext"), "cx", "cy");
+                    // The outermost group fills the drawing, whatever its own offset says.
+                    scale = depth == 0
+                        ? GroupScale.Inside(0, 0, width.Points, height.Points, childX, childY, spanX, spanY)
+                        : GroupScale.Inside(outer.Left(x), outer.Top(y), cx * outer.ScaleX, cy * outer.ScaleY, childX, childY, spanX, spanY);
+                    if (xfrm.Attribute("rot") is { Value: not "0" } || xfrm.Attribute("flipH") is { Value: "1" or "true" } || xfrm.Attribute("flipV") is { Value: "1" or "true" })
+                    {
+                        Warn(warnings, "DOCX: the rotation or flip of a shape group is not mapped when reading.");
+                    }
+                }
+
+                foreach (var member in parent.Elements())
+                {
+                    if (member.Name == Wpg + "grpSp" || member.Name == Wpg + "wgp")
+                    {
+                        if (depth < MaxGroupDepth)
+                        {
+                            ReadMembers(member, scale, depth + 1);
+                        }
+                        else
+                        {
+                            Warn(warnings, "DOCX: shape groups nested too deep are not mapped when reading.");
+                        }
+                    }
+                    else if (member.Name == Wps + "wsp" || member.Name.LocalName == "pic")
+                    {
+                        ReadMember(member, scale);
+                    }
+                    else if (member.Name.LocalName is "graphicFrame" or "contentPart")
+                    {
+                        Warn(warnings, "DOCX: a chart, ink or other object in a shape group is not mapped when reading.");
+                    }
+                }
+            }
+
+            // The member as a floating drawing of its own, read like any other.
+            void ReadMember(XElement member, GroupScale scale)
+            {
+                var xfrm = member.Elements().FirstOrDefault(element => element.Name.LocalName == "spPr")?.Element(A + "xfrm");
+                var (x, y) = Pair(xfrm?.Element(A + "off"), "x", "y");
+                var (cx, cy) = Pair(xfrm?.Element(A + "ext"), "cx", "cy");
+                ReadDrawing(new XElement(
+                    W + "drawing",
+                    new XElement(
+                        WP + "anchor",
+                        Position("positionH", scale.Left(x)),
+                        Position("positionV", scale.Top(y)),
+                        new XElement(WP + "extent", new XAttribute("cx", Emu(cx * scale.ScaleX)), new XAttribute("cy", Emu(cy * scale.ScaleY))),
+                        new XElement(
+                            A + "graphic",
+                            new XElement(A + "graphicData", new XAttribute("uri", member.Name == Wps + "wsp" ? Wps.NamespaceName : member.Name.NamespaceName), member)))));
+
+                static XElement Position(string name, double points) => new(WP + name, new XElement(WP + "posOffset", Emu(Math.Max(0, points))));
+            }
+
+            static (double First, double Second) Pair(XElement? element, string first, string second) => (Number(element?.Attribute(first)), Number(element?.Attribute(second)));
+
+            static double Number(XAttribute? attribute)
+                => long.TryParse(attribute?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;
+
+            static long Emu(double points) => (long)Math.Clamp(Math.Round(points * 12700), -1e12, 1e12);
+        }
+
+        /// <summary>Whether the drawing being read is the member of a group: its offsets count from the group, and it has no wrapping.</summary>
+        private bool _inGroup;
+
+        /// <summary>
+        /// Makes the shapes read for a group, from <paramref name="first"/> on, one <see cref="PositionedArea"/>, in which a
+        /// picture is the content of a text box.
+        /// </summary>
+        private void FinishGroup(int first, Length width, Length height, ImageWrap wrap, FloatPlacement placement, string? altText)
+        {
+            var items = Images.Skip(first).Select(block => block is ImageBlock image
+                ? new DrawingShape(
+                    ShapeKind.TextBox, image.Width ?? width, image.Height ?? height, [new Paragraph([new InlineImage(image)])])
+                {
+                    OffsetX = image.OffsetX,
+                    OffsetY = image.OffsetY,
+                }
+                : block).OfType<DrawingShape>().ToList();
+            Images.RemoveRange(first, Images.Count - first);
+            if (items.Count == 0)
+            {
+                return;
+            }
+
+            if (items.Count > PositionedArea.MaxItems)
+            {
+                Warn(warnings, $"DOCX: only the first {PositionedArea.MaxItems} shapes of a shape group are mapped when reading.");
+            }
+
+            Images.Add(new PositionedArea(width, height, items.Take(PositionedArea.MaxItems))
+            {
+                AltText = altText,
+                Wrap = wrap,
+                OffsetX = placement.OffsetX,
+                OffsetY = placement.OffsetY,
+                HorizontalRelativeTo = placement.HorizontalRelativeTo,
+                VerticalRelativeTo = placement.VerticalRelativeTo,
+                HorizontalAlignment = placement.HorizontalAlignment,
+                VerticalAlignment = placement.VerticalAlignment,
+            });
+        }
 
         /// <summary>
         /// Reads a shape or text box (<c>wps:wsp</c>, ADR-0022): preset geometries and custom paths
@@ -2584,9 +2739,12 @@ public sealed class DocxDocumentReader : IDocumentReader
                 "rect" => ShapeKind.Rectangle,
                 "roundRect" => ShapeKind.RoundRectangle,
                 "ellipse" => ShapeKind.Ellipse,
-                "line" or "straightConnector1" => ShapeKind.Line,
+                // A line of the model falls to the right; flipped in one direction it rises.
+                "line" or "straightConnector1" => Flipped("flipH") != Flipped("flipV") && width is { Points: > 0 } && height is { Points: > 0 }
+                    ? ShapeKind.Freeform : ShapeKind.Line,
                 _ => null,
             };
+            bool Flipped(string name) => spPr?.Element(A + "xfrm")?.Attribute(name)?.Value is "1" or "true";
             if (kind is null || width is null || height is null)
             {
                 Warn(warnings, $"DOCX: the shape geometry '{preset ?? "custom"}' is not mapped when reading.");
@@ -2598,7 +2756,9 @@ public sealed class DocxDocumentReader : IDocumentReader
             List<ShapePathStep>? steps = null;
             if (kind == ShapeKind.Freeform)
             {
-                steps = ReadPath(custom!, width.Value, height.Value);
+                steps = custom is null
+                    ? [new(ShapePathCommand.MoveTo, Length.Zero, height.Value), new(ShapePathCommand.LineTo, width.Value, Length.Zero)]
+                    : ReadPath(custom, width.Value, height.Value);
                 if (steps is null)
                 {
                     Warn(warnings, "DOCX: a custom shape path is not mapped when reading.");
@@ -2636,6 +2796,12 @@ public sealed class DocxDocumentReader : IDocumentReader
             var rotation = long.TryParse(spPr?.Element(A + "xfrm")?.Attribute("rot")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rot)
                 ? rot / 60000.0 : 0;
             var placement = ImagePlacement(anchor);
+            if (blocks is not null && fill is null && outline is null && rotation == 0 && placement.OffsetX is { } at
+                && wsp.Element(Wps + "bodyPr")?.Attribute("wrap")?.Value == "none")
+            {
+                (width, placement) = FitUnwrapped(blocks, width.Value, at.Points, placement);
+            }
+
             try
             {
                 Images.Add(new DrawingShape(kind.Value, width.Value, height.Value, blocks, steps)
@@ -2661,6 +2827,38 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
         }
 
+        /// <summary>
+        /// Word does not break the lines of a text box with <c>wrap="none"</c>; they run over its edge. The model breaks and
+        /// clips them, so an invisible box is made wide enough for its longest paragraph, to the side its alignment leaves.
+        /// </summary>
+        // shortcut: the width is estimated (0.75 em a character, a full em for East Asian text); measure it when a wide font loses text.
+        private (Length Width, FloatPlacement Placement) FitUnwrapped(List<Block> blocks, Length width, double left, FloatPlacement placement)
+        {
+            var needed = 0.0;
+            var alignment = TextAlignment.Left;
+            foreach (var paragraph in blocks.OfType<Paragraph>())
+            {
+                var text = paragraph.Inlines.OfType<TextRun>().Sum(run
+                    => (run.FontSize ?? paragraph.Style.FontSize ?? resources.DefaultFontSize).Points * run.Text.Sum(character => character >= 0x1100 ? 1 : 0.75));
+                if (text > needed)
+                {
+                    (needed, alignment) = (text, paragraph.Style.Alignment ?? TextAlignment.Left);
+                }
+            }
+
+            var extra = Math.Min(needed, 2000) - width.Points;
+            if (extra <= 0)
+            {
+                return (width, placement);
+            }
+
+            var shift = alignment switch { TextAlignment.Center => extra / 2, TextAlignment.Right => extra, _ => 0 };
+            // A member of a group cannot start left of it.
+            shift = _inGroup ? Math.Min(shift, Math.Max(0, left)) : shift;
+            var grown = alignment == TextAlignment.Center ? 2 * shift : alignment == TextAlignment.Right ? shift : extra;
+            return (Length.FromPoints(width.Points + grown), placement with { OffsetX = Length.FromPoints(left - shift) });
+        }
+
         private List<Block> ReadTextBoxContent(XElement content)
         {
             var collector = new BlockCollector();
@@ -2681,27 +2879,22 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         /// <summary>
         /// Reads a text box as Word 2007 and older write it (VML: a shape in <c>w:pict</c> with <c>v:textbox</c>): its
-        /// size, position, wrapping, fill and outline. False for any other picture, also for a group of shapes.
+        /// size, position, wrapping, fill and outline, and the text boxes of a group. False for any other picture.
         /// </summary>
         private bool ReadVmlTextBox(XElement pict)
         {
-            XNamespace vml = "urn:schemas-microsoft-com:vml";
-            XNamespace word = "urn:schemas-microsoft-com:office:word";
-            if (pict.Elements().Where(element => element.Element(vml + "textbox")?.Element(W + "txbxContent") is not null).ToList() is not [var shape]
-                || shape.Name.LocalName == "group")
+            if (pict.Element(Vml + "group") is { } group)
+            {
+                return ReadVmlGroup(pict, group);
+            }
+
+            var vml = Vml;
+            if (pict.Elements().Where(element => element.Element(vml + "textbox")?.Element(W + "txbxContent") is not null).ToList() is not [var shape])
             {
                 return false;
             }
 
-            var style = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var declaration in ((string?)shape.Attribute("style") ?? string.Empty).Split(';'))
-            {
-                if (declaration.IndexOf(':') is > 0 and var colon)
-                {
-                    style[declaration[..colon].Trim()] = declaration[(colon + 1)..].Trim();
-                }
-            }
-
+            var style = VmlStyle(shape);
             var width = VmlLength(style.GetValueOrDefault("width")) ?? 0;
             var height = VmlLength(style.GetValueOrDefault("height")) ?? 0;
             if (width <= 0 || height <= 0)
@@ -2710,10 +2903,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
 
             static bool Off(XAttribute? attribute) => attribute?.Value is "f" or "false" or "0";
-            var floating = style.GetValueOrDefault("position") == "absolute";
-
-            // Word places a box in a table cell against the cell, whatever its position names, unless that is switched off.
-            var inCell = pict.Ancestors(W + "tc").Any() && !Off(shape.Attribute(XName.Get("allowincell", "urn:schemas-microsoft-com:office:office")));
+            var placement = VmlPlacement(pict, shape, style);
             var (fill, fillOk) = Off(shape.Attribute("filled")) ? (null, true) : VmlColor((string?)shape.Attribute("fillcolor") ?? "white");
             var (outline, outlineOk) = Off(shape.Attribute("stroked")) ? (null, true) : VmlColor((string?)shape.Attribute("strokecolor") ?? "black");
             if (!fillOk || !outlineOk)
@@ -2729,45 +2919,13 @@ public sealed class DocxDocumentReader : IDocumentReader
                     Fill = fill,
                     Outline = outline,
                     OutlineWidth = Length.FromPoints(VmlLength((string?)shape.Attribute("strokeweight")) is > 0 and var weight ? weight : 0.75),
-                    Wrap = !floating ? ImageWrap.None : (string?)shape.Element(word + "wrap")?.Attribute("type") switch
-                    {
-                        "square" => ImageWrap.Square,
-                        "topAndBottom" => ImageWrap.TopAndBottom,
-                        "tight" or "through" => ImageWrap.Through,
-                        _ => style.GetValueOrDefault("z-index")?.StartsWith('-') == true ? ImageWrap.Behind : ImageWrap.InFront,
-                    },
-                    OffsetX = floating && VmlLength(style.GetValueOrDefault("margin-left")) is { } x ? Length.FromPoints(x) : null,
-                    OffsetY = floating && VmlLength(style.GetValueOrDefault("margin-top")) is { } y ? Length.FromPoints(y) : null,
-                    HorizontalRelativeTo = style.GetValueOrDefault("mso-position-horizontal-relative") switch
-                    {
-                        _ when inCell => HorizontalAnchor.Column,
-                        "page" => HorizontalAnchor.Page,
-                        "margin" => HorizontalAnchor.Margin,
-                        "char" => HorizontalAnchor.Character,
-                        _ => HorizontalAnchor.Column,
-                    },
-                    VerticalRelativeTo = style.GetValueOrDefault("mso-position-vertical-relative") switch
-                    {
-                        _ when inCell => VerticalAnchor.Paragraph,
-                        "page" => VerticalAnchor.Page,
-                        "margin" => VerticalAnchor.Margin,
-                        "line" => VerticalAnchor.Line,
-                        _ => VerticalAnchor.Paragraph,
-                    },
-                    HorizontalAlignment = !floating ? null : style.GetValueOrDefault("mso-position-horizontal") switch
-                    {
-                        "left" => HorizontalFloatAlignment.Left,
-                        "center" => HorizontalFloatAlignment.Center,
-                        "right" => HorizontalFloatAlignment.Right,
-                        _ => null,
-                    },
-                    VerticalAlignment = !floating ? null : style.GetValueOrDefault("mso-position-vertical") switch
-                    {
-                        "top" => VerticalFloatAlignment.Top,
-                        "center" => VerticalFloatAlignment.Center,
-                        "bottom" => VerticalFloatAlignment.Bottom,
-                        _ => null,
-                    },
+                    Wrap = _inGroup ? ImageWrap.None : VmlWrap(shape, style),
+                    OffsetX = placement.OffsetX,
+                    OffsetY = placement.OffsetY,
+                    HorizontalRelativeTo = placement.HorizontalRelativeTo,
+                    VerticalRelativeTo = placement.VerticalRelativeTo,
+                    HorizontalAlignment = placement.HorizontalAlignment,
+                    VerticalAlignment = placement.VerticalAlignment,
                     AltText = (string?)shape.Attribute("alt"),
                 });
                 return true;
@@ -2775,6 +2933,138 @@ public sealed class DocxDocumentReader : IDocumentReader
             catch (ArgumentException)
             {
                 return false;
+            }
+        }
+
+        private static ImageWrap VmlWrap(XElement shape, Dictionary<string, string> style)
+            => style.GetValueOrDefault("position") != "absolute" ? ImageWrap.None : (string?)shape.Element(VmlWord + "wrap")?.Attribute("type") switch
+            {
+                "square" => ImageWrap.Square,
+                "topAndBottom" => ImageWrap.TopAndBottom,
+                "tight" or "through" => ImageWrap.Through,
+                _ => style.GetValueOrDefault("z-index")?.StartsWith('-') == true ? ImageWrap.Behind : ImageWrap.InFront,
+            };
+
+        private static FloatPlacement VmlPlacement(XElement pict, XElement shape, Dictionary<string, string> style)
+        {
+            var floating = style.GetValueOrDefault("position") == "absolute";
+
+            // Word places a box in a table cell against the cell, whatever its position names, unless that is switched off.
+            var inCell = pict.Ancestors(W + "tc").Any()
+                && shape.Attribute(XName.Get("allowincell", "urn:schemas-microsoft-com:office:office"))?.Value is not ("f" or "false" or "0");
+            return new FloatPlacement(
+                style.GetValueOrDefault("mso-position-horizontal-relative") switch
+                {
+                    _ when inCell => HorizontalAnchor.Column,
+                    "page" => HorizontalAnchor.Page,
+                    "margin" => HorizontalAnchor.Margin,
+                    "char" => HorizontalAnchor.Character,
+                    _ => HorizontalAnchor.Column,
+                },
+                style.GetValueOrDefault("mso-position-vertical-relative") switch
+                {
+                    _ when inCell => VerticalAnchor.Paragraph,
+                    "page" => VerticalAnchor.Page,
+                    "margin" => VerticalAnchor.Margin,
+                    "line" => VerticalAnchor.Line,
+                    _ => VerticalAnchor.Paragraph,
+                },
+                !floating ? null : style.GetValueOrDefault("mso-position-horizontal") switch
+                {
+                    "left" => HorizontalFloatAlignment.Left,
+                    "center" => HorizontalFloatAlignment.Center,
+                    "right" => HorizontalFloatAlignment.Right,
+                    _ => null,
+                },
+                !floating ? null : style.GetValueOrDefault("mso-position-vertical") switch
+                {
+                    "top" => VerticalFloatAlignment.Top,
+                    "center" => VerticalFloatAlignment.Center,
+                    "bottom" => VerticalFloatAlignment.Bottom,
+                    _ => null,
+                },
+                floating && VmlLength(style.GetValueOrDefault("margin-left")) is { } x ? Length.FromPoints(x) : null,
+                floating && VmlLength(style.GetValueOrDefault("margin-top")) is { } y ? Length.FromPoints(y) : null);
+        }
+
+        private static readonly XNamespace Vml = "urn:schemas-microsoft-com:vml";
+        private static readonly XNamespace VmlWord = "urn:schemas-microsoft-com:office:word";
+
+        private static Dictionary<string, string> VmlStyle(XElement shape)
+        {
+            var style = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var declaration in ((string?)shape.Attribute("style") ?? string.Empty).Split(';'))
+            {
+                if (declaration.IndexOf(':') is > 0 and var colon)
+                {
+                    style[declaration[..colon].Trim()] = declaration[(colon + 1)..].Trim();
+                }
+            }
+
+            return style;
+        }
+
+        /// <summary>Reads the text boxes of a VML group, placed as <see cref="ReadGroup"/> does; other members are reported. False without any.</summary>
+        private bool ReadVmlGroup(XElement pict, XElement group)
+        {
+            var style = VmlStyle(group);
+            if (VmlLength(style.GetValueOrDefault("width")) is not (> 0 and var width) || VmlLength(style.GetValueOrDefault("height")) is not (> 0 and var height))
+            {
+                return false;
+            }
+
+            var first = Images.Count;
+            _inGroup = true;
+            ReadMembers(group, Inside(group, 0, 0, width, height), 0);
+            _inGroup = false;
+            if (Images.Count == first)
+            {
+                return false;
+            }
+
+            FinishGroup(first, Length.FromPoints(width), Length.FromPoints(height), VmlWrap(group, style), VmlPlacement(pict, group, style), (string?)group.Attribute("alt"));
+            return true;
+
+            static GroupScale Inside(XElement element, double left, double top, double width, double height)
+            {
+                var (x, y) = Pair((string?)element.Attribute("coordorigin"), 0);
+                var (spanX, spanY) = Pair((string?)element.Attribute("coordsize"), 1000);
+                return GroupScale.Inside(left, top, width, height, x, y, spanX, spanY);
+            }
+
+            static (double X, double Y) Pair(string? value, double missing)
+            {
+                var parts = (value ?? string.Empty).Split(',');
+                return (Number(parts[0], missing), Number(parts.ElementAtOrDefault(1), missing));
+            }
+
+            static double Number(string? value, double missing)
+                => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && Math.Abs(number) < 1e9 ? number : missing;
+
+            void ReadMembers(XElement parent, GroupScale scale, int depth)
+            {
+                foreach (var member in parent.Elements().Where(element => element.Name.Namespace == Vml && element.Name.LocalName != "shapetype"))
+                {
+                    var place = VmlStyle(member);
+                    var left = scale.Left(Number(place.GetValueOrDefault("left"), 0));
+                    var top = scale.Top(Number(place.GetValueOrDefault("top"), 0));
+                    var memberWidth = Number(place.GetValueOrDefault("width"), 0) * scale.ScaleX;
+                    var memberHeight = Number(place.GetValueOrDefault("height"), 0) * scale.ScaleY;
+                    if (member.Name.LocalName == "group" && depth < MaxGroupDepth)
+                    {
+                        ReadMembers(member, Inside(member, left, top, memberWidth, memberHeight), depth + 1);
+                        continue;
+                    }
+
+                    var single = new XElement(member);
+                    single.SetAttributeValue("style", FormattableString.Invariant(
+                        $"position:absolute;margin-left:{Math.Max(0, left):0.###}pt;margin-top:{Math.Max(0, top):0.###}pt;width:{memberWidth:0.###}pt;height:{memberHeight:0.###}pt"));
+
+                    if (member.Element(Vml + "textbox") is null || !ReadVmlTextBox(new XElement(W + "pict", single)))
+                    {
+                        Warn(warnings, "DOCX: a shape without text in a VML group is not mapped when reading.");
+                    }
+                }
             }
         }
 
@@ -4135,7 +4425,10 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         var titlePage = sectPr.Element(W + "titlePg") is { } titlePg && IsOn(titlePg);
         return new SectionProps(
-            new PageSize(Length.FromPoints(width), Length.FromPoints(height)),
+            // Word states the page as it lies; the model turns PageSize for landscape.
+            orient == "landscape"
+                ? new PageSize(Length.FromPoints(height), Length.FromPoints(width))
+                : new PageSize(Length.FromPoints(width), Length.FromPoints(height)),
             margin,
             orient == "landscape" ? PageOrientation.Landscape : PageOrientation.Portrait,
             BandReference(sectPr, "headerReference", "default"),

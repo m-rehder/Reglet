@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using Reglet;
@@ -27,7 +28,8 @@ internal static class CorpusFindingChecks
             WritesTabDefaultsAndMergedTables();
             KeepsOdtPartsWithoutMediaType();
             ReadsOdtTextInShapesAndNoteLists();
-            ReportsTextOfShapeGroups();
+            ReadsShapeGroups();
+            ReadsLandscapePages();
             Console.WriteLine("Corpus findings: all checks passed.");
             return 0;
         }
@@ -280,12 +282,77 @@ internal static class CorpusFindingChecks
         Require(read.Warnings.Any(warning => warning.Message.Contains("list or table in a note", StringComparison.Ordinal)), "The list in the note is reported.");
     }
 
-    private static void ReportsTextOfShapeGroups()
+    private static void ReadsShapeGroups()
     {
-        const string Group = "<w:p><w:r><w:drawing><a:graphic xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'><a:graphicData uri='http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'>"
-            + "<w:txbxContent><w:p><w:r><w:t>lost</w:t></w:r></w:p></w:txbxContent></a:graphicData></a:graphic></w:drawing></w:r></w:p>";
-        var read = DocumentReader.Read(new MemoryStream(Package(("word/document.xml", Body(Group)))), DocumentFormat.Docx);
-        Require(read.Warnings.Any(warning => warning.Message.Contains("text in a shape group", StringComparison.Ordinal)), "The text of a shape group is reported.");
+        // The group is drawn at half its own coordinates; the nested group moves and doubles its member again.
+        const string Wsp = "<wps:wsp><wps:spPr><a:xfrm><a:off x='{0}' y='{1}'/><a:ext cx='1270000' cy='635000'/></a:xfrm><a:prstGeom prst='rect'/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>{2}</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>";
+        static string Shape(int x, int y, string text) => Wsp.Replace("{0}", x.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal).Replace("{1}", y.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal).Replace("{2}", text, StringComparison.Ordinal);
+        var group = "<a:graphic><a:graphicData uri='http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'><wpg:wgp><wpg:cNvGrpSpPr/>"
+            + "<wpg:grpSpPr><a:xfrm><a:off x='0' y='0'/><a:ext cx='2540000' cy='2540000'/><a:chOff x='1270000' y='0'/><a:chExt cx='5080000' cy='5080000'/></a:xfrm></wpg:grpSpPr>"
+            + Shape(2540000, 1270000, "one")
+            + "<wpg:grpSp><wpg:grpSpPr><a:xfrm><a:off x='1270000' y='2540000'/><a:ext cx='2540000' cy='1270000'/><a:chOff x='0' y='0'/><a:chExt cx='1270000' cy='635000'/></a:xfrm></wpg:grpSpPr>"
+            + Shape(0, 0, "two") + "</wpg:grpSp></wpg:wgp></a:graphicData></a:graphic>";
+        const string Extent = "<wp:extent cx='2540000' cy='2540000'/>";
+        static string Drawing(string inner) => "<w:p><w:r><w:drawing xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'"
+            + " xmlns:wps='http://schemas.microsoft.com/office/word/2010/wordprocessingShape' xmlns:wpg='http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'>" + inner + "</w:drawing></w:r></w:p>";
+        static bool At(DrawingShape shape, double x, double y, double width, double height, string text)
+            => Near(shape.OffsetX, x) && Near(shape.OffsetY, y) && Near(shape.Width, width) && Near(shape.Height, height)
+                && shape.Content is [Paragraph { Inlines: [TextRun run] }] && run.Text == text;
+        static bool Near(Length? length, double points) => Math.Abs((length?.Points ?? 0) - points) < 0.01;
+
+        var inline = Docx(Drawing("<wp:inline>" + Extent + group + "</wp:inline>"));
+        Require(inline.Sections[0].Blocks is [PositionedArea { Items: [var one, var two], Width.Points: > 199.9 and < 200.1 }]
+            && At(one, 50, 50, 50, 25, "one") && At(two, 0, 100, 100, 50, "two"), "A group in the line is a positioned area.");
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt })
+        {
+            Valid(Write(Lists(inline.Sections[0].Blocks[0]), format), "A shape group as " + format);
+        }
+
+        var floating = Docx(Drawing("<wp:anchor behindDoc='0'><wp:positionH relativeFrom='page'><wp:posOffset>127000</wp:posOffset></wp:positionH><wp:positionV relativeFrom='margin'><wp:align>bottom</wp:align></wp:positionV>"
+            + Extent + "<wp:wrapNone/>" + group + "</wp:anchor>"));
+        static bool Floats(PortableDocument document) => document.Sections[0].Blocks[0] is PositionedArea
+            {
+                Wrap: ImageWrap.InFront, HorizontalRelativeTo: HorizontalAnchor.Page, VerticalRelativeTo: VerticalAnchor.Margin,
+                VerticalAlignment: VerticalFloatAlignment.Bottom, Items: [{ Wrap: ImageWrap.None } first, var second],
+            } area && Near(area.OffsetX, 10) && At(first, 50, 50, 50, 25, "one") && At(second, 0, 100, 100, 50, "two");
+        Require(Floats(floating), "A floating group is a floating area.");
+        var written = Lists(floating.Sections[0].Blocks[0], new Paragraph(new TextRun("x")));
+        var docx = Write(written, DocumentFormat.Docx);
+        Valid(docx, "A floating area as DOCX");
+        Require(Floats(DocumentReader.Read(new MemoryStream(docx), DocumentFormat.Docx).Document), "A floating area comes back from DOCX.");
+        var odt = Write(written, DocumentFormat.Odt);
+        Valid(odt, "A floating area as ODT");
+        var content = Entry(odt, "content.xml");
+        Require(content.Contains("style:vertical-pos=\"bottom\"", StringComparison.Ordinal) && content.Contains("text:anchor-type=\"paragraph\"", StringComparison.Ordinal), "A floating area in ODT.");
+
+        // Lines that are not broken in Word need a wider box; centred text grows to both sides, up to the group's edge.
+        static string Unwrapped(string text, string alignment) => Shape(2540000, 1270000, text).Replace("</wps:wsp>", "<wps:bodyPr wrap='none'/></wps:wsp>", StringComparison.Ordinal)
+            .Replace("<w:p>", $"<w:p><w:pPr><w:jc w:val='{alignment}'/></w:pPr>", StringComparison.Ordinal);
+        foreach (var (alignment, center) in new[] { ("left", false), ("center", true) })
+        {
+            var box = ((PositionedArea)Docx(Drawing("<wp:inline>" + Extent + group.Replace(Shape(2540000, 1270000, "one"), Unwrapped("10,000,000", alignment), StringComparison.Ordinal) + "</wp:inline>")).Sections[0].Blocks[0]).Items[0];
+            Require(box.Width.Points >= 75 && (center ? Near(Length.FromPoints(box.OffsetX!.Value.Points + (box.Width.Points / 2)), 75) : Near(box.OffsetX, 50)), "An unbroken line fits, " + alignment);
+        }
+
+        // Word 2007 and older.
+        const string VmlGroup = "<w:p><w:r><w:pict xmlns:v='urn:schemas-microsoft-com:vml'><v:group style='position:absolute;margin-left:10pt;margin-top:20pt;width:200pt;height:100pt' coordorigin='100,0' coordsize='400,200'>"
+            + "<v:rect style='position:absolute;left:200;top:100;width:100;height:50'><v:textbox><w:txbxContent><w:p><w:r><w:t>old</w:t></w:r></w:p></w:txbxContent></v:textbox></v:rect></v:group></w:pict></w:r></w:p>";
+        Require(Docx(VmlGroup).Sections[0].Blocks is [PositionedArea { Wrap: ImageWrap.InFront, Items: [var old] } vml]
+            && Near(vml.OffsetX, 10) && Near(vml.OffsetY, 20) && At(old, 50, 50, 50, 25, "old"), "A VML group.");
+    }
+
+    private static void ReadsLandscapePages()
+    {
+        // The page lies in the file as it is printed; the model keeps it upright with an orientation.
+        var landscape = Docx("<w:p/><w:sectPr><w:pgSz w:w='16838' w:h='11906' w:orient='landscape'/></w:sectPr>");
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Rtf })
+        {
+            var section = DocumentReader.Read(
+                new MemoryStream(Write(new PortableDocument(new DocumentMetadata(), landscape.Sections[0]), format)), format).Document.Sections[0];
+            Require(section.Orientation == PageOrientation.Landscape && Math.Abs(section.PageSize.Height.Points - 841.9) < 0.1 && Math.Abs(section.PageSize.Width.Points - 595.3) < 0.1, "Landscape through " + format);
+        }
+
+        Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
     }
 
     private static void KeepsOdtPartsWithoutMediaType()

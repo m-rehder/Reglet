@@ -1156,7 +1156,13 @@ internal static class OdtContentWriter
     {
         writer.WriteStartElement("text", "p", OdtNamespaces.Text);
         writer.WriteStartElement("draw", "g", OdtNamespaces.Draw);
-        writer.WriteAttributeString("text", "anchor-type", OdtNamespaces.Text, "as-char");
+        var floating = diagram.Wrap != ImageWrap.None;
+        if (floating)
+        {
+            writer.WriteAttributeString("draw", "style-name", OdtNamespaces.Draw, OdtShapes.GroupStyleName(diagram));
+        }
+
+        writer.WriteAttributeString("text", "anchor-type", OdtNamespaces.Text, floating ? "paragraph" : "as-char");
         if (!string.IsNullOrEmpty(diagram.AltText))
         {
             var altText = XmlText.Clean(diagram.AltText, xmlBehavior);
@@ -1164,8 +1170,11 @@ internal static class OdtContentWriter
             writer.WriteElementString("svg", "desc", OdtNamespaces.Svg, altText);
         }
 
-        foreach (var placed in OdtDiagrams.Shapes(diagram))
+        // A draw:g has no position of its own: its members carry the offset of a floating group.
+        var (offsetX, offsetY) = (diagram.Placement.OffsetX?.Points ?? 0, diagram.Placement.OffsetY?.Points ?? 0);
+        foreach (var member in OdtDiagrams.Shapes(diagram))
         {
+            var placed = floating ? member with { X = Length.FromPoints(member.X.Points + offsetX), Y = Length.FromPoints(member.Y.Points + offsetY) } : member;
             // A box that holds only a field is the control itself (ADR-0051): LibreOffice drops a control inside a text
             // box of a group, but takes a draw:control as a member of the group.
             if (placed.Shape is { Kind: ShapeKind.TextBox, Content: [FormField field] } && state.Forms.TryGetValue(field, out var controlId))

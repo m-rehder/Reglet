@@ -747,6 +747,9 @@ placed by their offsets; written on the diagram path.
 - [x] Reported: an area in a DOCX header or footer; a slanted line or freeform in HTML
 - [x] Tests (`PositionedAreaChecks`)
 - [x] Swift port (2026-12-02, Reglet-Swift 1.11.0)
+- [x] Floating areas (wrap, offsets, anchors, alignments) in PDF, DOCX (also in headers and footers) and ODT; groups and canvases of DOCX read as areas (2026-12-16)
+- [ ] Swift port of the floating areas and of reading groups
+- [ ] Reading `draw:g` from ODT (reported)
 
 ## Equations
 

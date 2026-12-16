@@ -1075,16 +1075,18 @@ public sealed class OdtDocumentReader : IDocumentReader
                 (width, height) = (PageSize.A4.Width.Points, PageSize.A4.Height.Points);
             }
 
+            // ODF states the page as it lies; the model turns PageSize for landscape.
+            var landscape = props.Attribute(Style + "print-orientation")?.Value == "landscape" || width > height;
             result[name] = new SectionProps(
-                new PageSize(Length.FromPoints(width), Length.FromPoints(height)),
+                landscape
+                    ? new PageSize(Length.FromPoints(height), Length.FromPoints(width))
+                    : new PageSize(Length.FromPoints(width), Length.FromPoints(height)),
                 new PageMargins(
                     Length.FromPoints(Math.Max(0, Points(props.Attribute(Fo + "margin-top")?.Value, 72))),
                     Length.FromPoints(Math.Max(0, Points(props.Attribute(Fo + "margin-right")?.Value, 72))),
                     Length.FromPoints(Math.Max(0, Points(props.Attribute(Fo + "margin-bottom")?.Value, 72))),
                     Length.FromPoints(Math.Max(0, Points(props.Attribute(Fo + "margin-left")?.Value, 72)))),
-                props.Attribute(Style + "print-orientation")?.Value == "landscape" || width > height
-                    ? PageOrientation.Landscape
-                    : PageOrientation.Portrait,
+                landscape ? PageOrientation.Landscape : PageOrientation.Portrait,
                 ReadPageBorders(props));
         }
 

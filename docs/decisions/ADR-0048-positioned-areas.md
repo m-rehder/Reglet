@@ -41,3 +41,14 @@ other and everything after them; a grid cannot be built from them.
   ADR-0004).
 - An item has a fixed size; text that does not fit is clipped, not grown. Growing content belongs in the flow.
 - DOCX and ODT show the area as a group, which Word and LibreOffice lay out as one inline object.
+
+## Addition (2026-12-16): floating areas, groups read from DOCX
+
+- An area has the placement properties of `DrawingShape` (`Wrap`, offsets, anchors, alignments). With a wrap other than
+  `None` it floats as one object: an anchored `wpg:wgp` in DOCX (also in headers and footers), a `draw:g` anchored to the
+  paragraph in ODT, a floating box in the PDF. Reason: a floating group of Word read as single shapes would put one empty
+  anchor paragraph per shape into the text.
+- The DOCX reader reads groups (`wpg:wgp`), canvases (`wpc:wpc`) and the text boxes of VML groups as areas; nested groups
+  are flattened, a picture becomes the content of a text box. A `Diagram` written to DOCX therefore comes back as an area.
+  Not mapped (reported): rotation and flip of a whole group, charts and ink in it.
+- ODT reading is unchanged: a `draw:g` is still reported.
