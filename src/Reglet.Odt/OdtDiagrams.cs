@@ -51,7 +51,7 @@ internal static class OdtDiagrams
 
                     break;
                 case TableBlock table:
-                    var columns = table.Rows.Count == 0 ? 0 : table.Rows.Max(row => row.Cells.Sum(cell => Math.Max(1, cell.ColumnSpan)));
+                    var columns = TableLayout.LogicalColumns(table);
                     if (columns == 0)
                     {
                         break;

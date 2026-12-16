@@ -535,7 +535,7 @@ internal static class OdtTemplateWriter
 
     private static bool ContainsPageBreak(Block block) => block switch
     {
-        PageBreak => true,
+        PageBreak or ColumnBreak => true,
         ListBlock list => list.Items.Any(item => item.Blocks.Any(ContainsPageBreak)),
         TableBlock table => table.Rows.Any(row => row.Cells.Any(cell => cell.Blocks.Any(ContainsPageBreak))),
         _ => false,

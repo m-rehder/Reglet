@@ -2395,6 +2395,11 @@ public sealed class DocxDocumentReader : IDocumentReader
                 return;
             }
 
+            if (drawing.Descendants(W + "txbxContent").Any())
+            {
+                Warn(warnings, "DOCX: the text in a shape group or canvas is not mapped when reading.");
+            }
+
             var blip = drawing.Descendants(A + "blip").FirstOrDefault();
             var rasterEmbed = (string?)blip?.Attribute(R + "embed");
             var svgEmbed = (string?)blip?.Descendants(XName.Get("svgBlip", DocxConstants.SvgDrawingNamespace)).FirstOrDefault()?.Attribute(R + "embed");
@@ -3631,10 +3636,12 @@ public sealed class DocxDocumentReader : IDocumentReader
             });
         }
 
-        // Grid columns no cell reaches: the writers take no more widths than columns.
-        if (columnWidths is not null && TableLayout.LogicalColumns(new TableBlock(rows)) is var columns && columnWidths.Count > columns)
+        // The writers take a width for every column: grid columns no cell reaches are left out, and columns missing in the
+        // grid get the average width (a partial set wider than the page could not be laid out).
+        if (columnWidths is { Count: > 0 } && TableLayout.LogicalColumns(new TableBlock(rows)) is var columns && columnWidths.Count != columns)
         {
-            columnWidths.RemoveRange(columns, columnWidths.Count - columns);
+            var average = Length.FromPoints(columnWidths.Average(each => each.Points));
+            columnWidths = columnWidths.Take(columns).Concat(Enumerable.Repeat(average, Math.Max(0, columns - columnWidths.Count))).ToList();
         }
 
         return new TableBlock(rows)

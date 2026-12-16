@@ -1229,6 +1229,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Paragraph(ListStyle(StyleOf(paragraph), spec, ilvl, hanging: true), paragraph.Inlines, _spacing.IsCompact(paragraph), (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec));
                     marked = true;
                 }
+                else if (!marked && block is Heading heading)
+                {
+                    Paragraph(ListStyle(HeadingStyle(heading.Style, heading.Level), spec, ilvl, hanging: true), heading.Inlines, compact: false, (index, ilvl, _counters.Next(definition, ilvl, BulletText(ilvl)), spec), outline: (int)heading.Level - 1);
+                    marked = true;
+                }
                 else if (block is Paragraph continuation)
                 {
                     // Further paragraphs of the item line up with its text.

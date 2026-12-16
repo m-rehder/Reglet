@@ -58,7 +58,6 @@ internal static class OdtStylesWriter
             writer.WriteAttributeString("fo", "margin-top", OdtNamespaces.Fo, PointsText(spaceBefore));
         }
 
-        OdtContentWriter.WriteParagraphFormat(writer, paragraphDefaults);
         if (paragraphDefaults.WidowControl is null)
         {
             // On unless switched off, as in Word; LibreOffice takes missing fo:widows/fo:orphans as none.
@@ -68,6 +67,9 @@ internal static class OdtStylesWriter
         {
             writer.WriteAttributeString("fo", "hyphenate", OdtNamespaces.Fo, "true");
         }
+
+        // (last: it may write child elements, after which no attribute can follow)
+        OdtContentWriter.WriteParagraphFormat(writer, paragraphDefaults);
 
         writer.WriteEndElement();
         writer.WriteStartElement("style", "text-properties", OdtNamespaces.Style);

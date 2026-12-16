@@ -658,7 +658,7 @@ internal static class OdtPackageBuilder
         }
 
         var mediaTypes = ReadManifestMediaTypes(source);
-        var mediaType = mediaTypes.TryGetValue(partName, out var value) ? value : OdtNamespaces.XmlContentType;
+        var mediaType = mediaTypes.TryGetValue(partName, out var value) && value.Length > 0 ? value : OdtNamespaces.XmlContentType;
         package.AddBinaryPart(partName, mediaType, data);
         return true;
     }
@@ -736,7 +736,7 @@ internal static class OdtPackageBuilder
                 continue;
             }
 
-            var mediaType = mediaTypes.TryGetValue(name, out var value) ? value : "application/octet-stream";
+            var mediaType = mediaTypes.TryGetValue(name, out var value) && value.Length > 0 ? value : "application/octet-stream";
             package.AddBinaryPart(name, mediaType, TemplatePackage.ReadEntry(entry));
         }
     }

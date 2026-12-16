@@ -2017,6 +2017,10 @@ public sealed class OdtDocumentReader : IDocumentReader
             {
                 blocks.Add(new PageBreak());
             }
+            else if (paragraphStyleName == "ColumnBreak" && inlines.Count == 0)
+            {
+                blocks.Add(new ColumnBreak());
+            }
             else if (inlines.Count > 0)
             {
                 var namedStyleName = NamedStyleOf(paragraphStyleName, context);
@@ -2359,12 +2363,20 @@ public sealed class OdtDocumentReader : IDocumentReader
         ShapeKind kind;
         List<Block>? content = null;
         List<ShapePathStep>? steps = null;
+        var shapeText = element.Elements().Where(child => child.Name.NamespaceName == OdtNamespaces.Text && child.Value.Length > 0).ToList();
+        if (shapeText.Count > 0 && element.Name.LocalName != "rect")
+        {
+            Warn(warnings, "ODT: the text in a drawing object other than a rectangle is not mapped when reading.");
+        }
+
         switch (element.Name.LocalName)
         {
+            // A rectangle with text is a text box, as in DOCX.
+            case "rect" when shapeText.Count > 0:
             case "frame":
                 kind = ShapeKind.TextBox;
                 content = [];
-                foreach (var child in element.Element(draw + "text-box")!.Elements())
+                foreach (var child in element.Element(draw + "text-box")?.Elements() ?? shapeText)
                 {
                     var read = new List<Block>();
                     ReadBlock(context, child, read);
@@ -3430,7 +3442,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 {
                     Flush(format);
                     inlines.Add(new DocPropertyField(
-                        element.Attribute(XName.Get("name", OdtNamespaces.Meta))?.Value ?? string.Empty));
+                        (element.Attribute(Text + "name") ?? element.Attribute(XName.Get("name", OdtNamespaces.Meta)))?.Value ?? string.Empty));
                 }
                 else if (element.Name == Text + "user-field-get")
                 {
@@ -3527,9 +3539,16 @@ public sealed class OdtDocumentReader : IDocumentReader
                     var blocks = new List<Block>();
                     if (element.Element(Text + "note-body") is { } body)
                     {
-                        foreach (var child in body.Elements())
+                        // Paragraphs in lists, tables or indexes of the note are read as paragraphs.
+                        foreach (var child in body.Descendants())
                         {
-                            if (child.Name == Text + "p" || child.Name == Text + "h")
+                            if (child.Name == Text + "list" || child.Name == Table + "table")
+                            {
+                                Warn(context.Warnings, "ODT: a list or table in a note is read as its paragraphs.");
+                            }
+
+                            if ((child.Name == Text + "p" || child.Name == Text + "h")
+                                && !child.Ancestors().TakeWhile(ancestor => ancestor != body).Any(ancestor => ancestor.Name == Text + "p" || ancestor.Name == Text + "h"))
                             {
                                 // A note body is its own text flow: the style of the note's
                                 // paragraph counts, not the style of the paragraph with the note.

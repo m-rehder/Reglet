@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Faults found by reading about 800 real Word files (the test files of Apache POI and the Open XML SDK).
+Faults found by reading about 5,000 real files (the test files of Apache POI, the Open XML SDK and LibreOffice).
 
 ### Reading DOCX
 
@@ -15,6 +15,13 @@ Faults found by reading about 800 real Word files (the test files of Apache POI 
 - A vertically merged cell without a cell above it keeps its content, and grid columns no cell reaches no longer stop
   the table from being written to ODT, RTF and PDF.
 - `w:jc` and tab stops with the value `end` are right-aligned.
+- A table whose grid has fewer columns than its rows gets a width for every column; it could not be written to ODT, RTF
+  and PDF. Text in a group of shapes that also holds a picture is reported; it was dropped without a warning.
+
+### DOCX and RTF
+
+- A heading as the first block of a list item (numbered headings from ODT) carries the number; it had none, and an empty
+  numbered paragraph followed. A picture in the text of a note or text box no longer stops DOCX or ODT from being written.
 
 ### ODT
 
@@ -23,6 +30,10 @@ Faults found by reading about 800 real Word files (the test files of Apache POI 
 - Headers and footers of the first or of left pages show in LibreOffice also when the section has no general one.
 - Style names ODF does not allow ("1Char") are encoded with the name itself as display name; a field holds only text; a
   table with merged cells after a page break is written.
+- A column break is written as `fo:break-before="column"` and a property field with `text:name`; both were invalid.
+- The text of a rectangle is read (as a text box), and so are lists and tables in notes, as their paragraphs; text in
+  other shapes is reported.
+- Documents with tab stops or borders among their defaults, and changed ODT files with parts of no media type, are written.
 
 ### PDF and plain text
 

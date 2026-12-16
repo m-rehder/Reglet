@@ -125,8 +125,8 @@ internal static class DocxPackageBuilder
                 new OpcRelationship($"rId{nextRelationshipIndex++}", DocxConstants.FootnotesRelationship, "footnotes.xml"));
         }
 
-        var footnoteLinks = RegisterNoteHyperlinks(package, DocxConstants.FootnotesPart, context.Footnotes);
-        var endnoteLinks = RegisterNoteHyperlinks(package, DocxConstants.EndnotesPart, context.Endnotes);
+        var footnoteLinks = RegisterNoteTargets(package, DocxConstants.FootnotesPart, context.Footnotes, media);
+        var endnoteLinks = RegisterNoteTargets(package, DocxConstants.EndnotesPart, context.Endnotes, media);
 
         if (context.HasEndnotes)
         {
@@ -2024,6 +2024,14 @@ internal static class DocxPackageBuilder
                         compact: context.Spacing.IsCompact(paragraph));
                     wroteContent = true;
                 }
+                else if (!wroteContent && block is Heading heading)
+                {
+                    var headingStyle = heading.Style.LeftIndent is null
+                        ? heading.Style
+                        : heading.Style with { LeftIndent = Length.FromPoints(ListIndents.ItemLeft(spec, ilvl, heading.Style)) };
+                    WriteParagraph(writer, headingStyle, heading.Inlines, context, (ilvl, numId));
+                    wroteContent = true;
+                }
                 else if (block is Paragraph continuation)
                 {
                     // Further paragraphs of the item line up with its text.
@@ -3267,10 +3275,12 @@ internal static class DocxPackageBuilder
         IReadOnlyList<(int Id, Footnote Note)> notes,
         bool isEndnote,
         DocxWriteContext context,
-        IReadOnlyDictionary<string, string> hyperlinks)
+        (IReadOnlyDictionary<string, string> Hyperlinks, IReadOnlyDictionary<ImageBlock, string> Images) targets)
     {
         var bodyHyperlinks = context.HyperlinkRelationships;
-        context.HyperlinkRelationships = hyperlinks;
+        var bodyImages = context.ImageRelationships;
+        context.HyperlinkRelationships = targets.Hyperlinks;
+        context.ImageRelationships = targets.Images;
         var root = isEndnote ? "endnotes" : "footnotes";
         var element = isEndnote ? "endnote" : "footnote";
         writer.WriteStartElement("w", root, DocxConstants.WordprocessingML);
@@ -3289,6 +3299,7 @@ internal static class DocxPackageBuilder
 
         writer.WriteEndElement();
         context.HyperlinkRelationships = bodyHyperlinks;
+        context.ImageRelationships = bodyImages;
     }
 
     private static void WriteNoteSeparator(XmlWriter writer, string element, string type, int id)
@@ -4444,12 +4455,15 @@ internal static class DocxPackageBuilder
             document.Sections.SelectMany(section => EnumerateHyperlinks(section.Blocks)), ref relationshipIndex);
     }
 
-    /// <summary>The links of the notes; the notes part has relationships of its own.</summary>
-    private static Dictionary<string, string> RegisterNoteHyperlinks(
-        OpcPackageWriter package, string partName, IReadOnlyList<(int Id, Footnote Note)> notes)
+    /// <summary>The links and images of the notes; the notes part has relationships of its own.</summary>
+    private static (IReadOnlyDictionary<string, string> Hyperlinks, IReadOnlyDictionary<ImageBlock, string> Images) RegisterNoteTargets(
+        OpcPackageWriter package, string partName, IReadOnlyList<(int Id, Footnote Note)> notes, MediaRegistry media)
     {
         var relationshipIndex = 1;
-        return RegisterHyperlinkRelationships(package, partName, notes.SelectMany(note => EnumerateHyperlinks(note.Note.Blocks)), ref relationshipIndex);
+        var blocks = notes.SelectMany(note => note.Note.Blocks).ToList();
+        var links = RegisterHyperlinkRelationships(package, partName, EnumerateHyperlinks(blocks), ref relationshipIndex);
+        // Only the images in the text: an image block in a note is not written (WriteNoteBlocks reports it).
+        return (links, RegisterImageRelationships(package, partName, EnumerateImages(blocks.Where(block => block is Paragraph or Heading)), media, ref relationshipIndex));
     }
 
     private static Dictionary<string, string> RegisterHyperlinkRelationships(
@@ -4574,6 +4588,20 @@ internal static class DocxPackageBuilder
                         {
                             yield return image;
                         }
+                    }
+
+                    break;
+                case DrawingShape { Content: { } content }:
+                    foreach (var image in EnumerateImages(content))
+                    {
+                        yield return image;
+                    }
+
+                    break;
+                case IShapeGroup group:
+                    foreach (var image in EnumerateImages(group.Shapes.Select(placed => placed.Shape)))
+                    {
+                        yield return image;
                     }
 
                     break;

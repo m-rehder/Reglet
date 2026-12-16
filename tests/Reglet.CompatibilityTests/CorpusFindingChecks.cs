@@ -21,6 +21,13 @@ internal static class CorpusFindingChecks
             WritesOdtTableBreaksWithSpans();
             WritesCmykJpeg();
             WritesPlainTextOfCellsAndBoxes();
+            WritesPicturesInTextBoxes();
+            WritesNumberedHeadings();
+            WritesOdtColumnBreaksAndProperties();
+            WritesTabDefaultsAndMergedTables();
+            KeepsOdtPartsWithoutMediaType();
+            ReadsOdtTextInShapesAndNoteLists();
+            ReportsTextOfShapeGroups();
             Console.WriteLine("Corpus findings: all checks passed.");
             return 0;
         }
@@ -202,6 +209,106 @@ internal static class CorpusFindingChecks
             new FormField(FormFieldKind.Text, "name") { Value = "value" },
             new Paragraph([new TextRun("see "), new Field("REF x", "result")]));
         Require(Text(document) == "cell 1 one in ner\tnext\nbox\nvalue\nsee result\n", "Plain text: " + Text(document));
+    }
+
+    private static void WritesPicturesInTextBoxes()
+    {
+        var picture = new ImageBlock(TestImages.RgbPng(4, 4, 255, 0, 0), ImageMediaType.Png);
+        var box = new DrawingShape(ShapeKind.TextBox, Length.FromPoints(90), Length.FromPoints(60), [new Paragraph([new TextRun("x"), new InlineImage(picture)])]);
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt })
+        {
+            Valid(Write(Lists(box), format), "A picture in a text box as " + format);
+            // The same for a picture in the text of a note.
+            var note = new Footnote(new Paragraph([new TextRun("n"), new InlineImage(picture)]));
+            Valid(Write(Lists(new Paragraph([new TextRun("x"), note])), format), "A picture in a note as " + format);
+        }
+    }
+
+    private static void WritesNumberedHeadings()
+    {
+        // A heading as the first block of an item carries the number (it had none, and an empty numbered paragraph followed).
+        var document = Lists(new ListBlock("N", [new ListItem(new Heading(HeadingLevel.Level1, new TextRun("One"))), new ListItem(new Heading(HeadingLevel.Level1, new TextRun("Two")))]));
+        var docx = Write(document, DocumentFormat.Docx);
+        Require(Text(DocumentReader.Read(new MemoryStream(docx), DocumentFormat.Docx).Document) == "1\tOne\n2\tTwo\n", "Numbered headings in DOCX.");
+        var xml = Entry(docx, "word/document.xml");
+        Require(xml.Split("<w:numPr>").Length == 3 && xml.Split("<w:p>").Length == 3, "No empty numbered paragraph.");
+        Require(Text(DocumentReader.Read(new MemoryStream(Write(document, DocumentFormat.Rtf)), DocumentFormat.Rtf).Document) == "1\tOne\n2\tTwo\n", "Numbered headings in RTF.");
+    }
+
+    private static void WritesOdtColumnBreaksAndProperties()
+    {
+        var section = new Section([new Paragraph(new TextRun("a")), new ColumnBreak(), new Paragraph([new DocPropertyField("Project")])]) { TextColumns = 2 };
+        var odt = Write(
+            new PortableDocument(new DocumentMetadata { CustomProperties = new Dictionary<string, string> { ["Project"] = "R" } }, section), DocumentFormat.Odt);
+        Valid(odt, "ODT column break and property field");
+        var blocks = DocumentReader.Read(new MemoryStream(odt), DocumentFormat.Odt).Document.Sections[0].Blocks;
+        Require(blocks is [Paragraph, ColumnBreak, Paragraph { Inlines: [DocPropertyField { Name: "Project" }] }], "Column break and property field after ODT.");
+    }
+
+    private static void WritesTabDefaultsAndMergedTables()
+    {
+        // Tab stops among the document defaults are child elements; attributes written after them failed.
+        var defaults = DocumentDefaults.Default with { ParagraphStyle = new ParagraphStyle { TabStops = [new TabStop(Length.FromPoints(90))] } };
+        Valid(Write(new PortableDocument(new DocumentMetadata(), new Section(new Paragraph(new TextRun("x")))) { Defaults = defaults }, DocumentFormat.Odt), "ODT tab defaults");
+
+        // A column only rows below a merged cell reach, and a grid that is too short and too wide.
+        var read = Docx("<w:tbl><w:tblGrid><w:gridCol w:w='20000'/></w:tblGrid>"
+            + $"<w:tr>{Cell("a", "<w:vMerge w:val='restart'/>")}{Cell("b")}</w:tr><w:tr>{Cell("", "<w:vMerge/>")}{Cell("c")}{Cell("d")}</w:tr></w:tbl>");
+        Require(((TableBlock)read.Sections[0].Blocks[0]).ColumnWidths is { Count: 3 }, "Every column has a width.");
+        Require(Write(read, DocumentFormat.Odt).Length > 0 && Write(read, DocumentFormat.Pdf).Length > 0, "Written with them.");
+    }
+
+    private static void ReadsOdtTextInShapesAndNoteLists()
+    {
+        const string Shape = "<draw:rect svg:width=\"90pt\" svg:height=\"60pt\"><text:p>in shape</text:p></draw:rect>";
+        const string Note = "<text:note text:note-class=\"footnote\"><text:note-citation>1</text:note-citation><text:note-body><text:list><text:list-item><text:p>in list</text:p></text:list-item></text:list></text:note-body></text:note>";
+        var content = "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\""
+            + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\">"
+            + "<office:body><office:text><text:p>x" + Shape + Note + "</text:p></office:text></office:body></office:document-content>";
+        using var package = new MemoryStream();
+        using (var zip = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry("content.xml").Open());
+            writer.Write(content);
+        }
+
+        var read = DocumentReader.Read(new MemoryStream(package.ToArray()), DocumentFormat.Odt);
+        var blocks = read.Document.Sections[0].Blocks;
+        Require(blocks.OfType<DrawingShape>().Single() is { Kind: ShapeKind.TextBox, Content: [Paragraph { Inlines: [TextRun { Text: "in shape" }] }] }, "The text of a rectangle.");
+        var note = blocks.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines).OfType<Footnote>().Single();
+        Require(note.Blocks is [Paragraph { Inlines: [TextRun { Text: "in list" }] }], "The text of a list in a note.");
+        Require(read.Warnings.Any(warning => warning.Message.Contains("list or table in a note", StringComparison.Ordinal)), "The list in the note is reported.");
+    }
+
+    private static void ReportsTextOfShapeGroups()
+    {
+        const string Group = "<w:p><w:r><w:drawing><a:graphic xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'><a:graphicData uri='http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'>"
+            + "<w:txbxContent><w:p><w:r><w:t>lost</w:t></w:r></w:p></w:txbxContent></a:graphicData></a:graphic></w:drawing></w:r></w:p>";
+        var read = DocumentReader.Read(new MemoryStream(Package(("word/document.xml", Body(Group)))), DocumentFormat.Docx);
+        Require(read.Warnings.Any(warning => warning.Message.Contains("text in a shape group", StringComparison.Ordinal)), "The text of a shape group is reported.");
+    }
+
+    private static void KeepsOdtPartsWithoutMediaType()
+    {
+        using var buffer = new MemoryStream(Write(Lists(Item("a", 1)), DocumentFormat.Odt));
+        using var changed = new MemoryStream();
+        buffer.CopyTo(changed);
+        using (var zip = new ZipArchive(changed, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            using (var part = zip.CreateEntry("extra.bin").Open())
+            {
+                part.WriteByte(1);
+            }
+
+            var manifest = Entry(buffer.ToArray(), "META-INF/manifest.xml")
+                .Replace("</manifest:manifest>", "<manifest:file-entry manifest:full-path=\"extra.bin\" manifest:media-type=\"\"/></manifest:manifest>", StringComparison.Ordinal);
+            zip.GetEntry("META-INF/manifest.xml")!.Delete();
+            using var writer = new StreamWriter(zip.CreateEntry("META-INF/manifest.xml").Open());
+            writer.Write(manifest);
+        }
+
+        var read = DocumentReader.Read(new MemoryStream(changed.ToArray()), DocumentFormat.Odt).Document;
+        Require(Entry(Write(read, DocumentFormat.Odt), "extra.bin").Length == 1, "A part without a media type is kept.");
     }
 
     private static string Body(string body) => $"<w:document xmlns:w='{W}'><w:body>{body}</w:body></w:document>";

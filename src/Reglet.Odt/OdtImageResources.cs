@@ -106,14 +106,14 @@ internal static class OdtImageResources
                     yield return image;
                     break;
                 case Paragraph paragraph:
-                    foreach (var image in InlineImage.In(paragraph.Inlines))
+                    foreach (var image in InlineImage.In(paragraph.Inlines).Concat(InNotes(paragraph.Inlines)))
                     {
                         yield return image;
                     }
 
                     break;
                 case Heading heading:
-                    foreach (var image in InlineImage.In(heading.Inlines))
+                    foreach (var image in InlineImage.In(heading.Inlines).Concat(InNotes(heading.Inlines)))
                     {
                         yield return image;
                     }
@@ -126,6 +126,20 @@ internal static class OdtImageResources
                         {
                             yield return image;
                         }
+                    }
+
+                    break;
+                case DrawingShape { Content: { } content }:
+                    foreach (var image in EnumerateImages(content))
+                    {
+                        yield return image;
+                    }
+
+                    break;
+                case IShapeGroup group:
+                    foreach (var image in EnumerateImages(group.Shapes.Select(placed => placed.Shape)))
+                    {
+                        yield return image;
                     }
 
                     break;
@@ -145,4 +159,11 @@ internal static class OdtImageResources
             }
         }
     }
+
+    private static IEnumerable<ImageBlock> InNotes(IEnumerable<Inline> inlines) => inlines.SelectMany(inline => inline switch
+    {
+        Footnote note => EnumerateImages(note.Blocks),
+        Hyperlink link => InNotes(link.Inlines),
+        _ => [],
+    });
 }

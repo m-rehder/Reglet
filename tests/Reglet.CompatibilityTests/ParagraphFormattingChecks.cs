@@ -398,7 +398,7 @@ internal static class ParagraphFormattingChecks
         Require(content.Contains("style:tab-stops", StringComparison.Ordinal) && content.Contains("style:leader-text=\".\"", StringComparison.Ordinal), "ODT: tab stop.");
         Require(content.Contains("style:tab-stop style:position=\"100pt\"", StringComparison.Ordinal), "ODT: Tab-Position.");
         Require(content.Contains("style:writing-mode=\"rl-tb\"", StringComparison.Ordinal), "ODT: RTL-Richtung.");
-        Require(content.Contains("text:br text:type=\"column\"", StringComparison.Ordinal), "ODT: column break.");
+        Require(content.Contains("fo:break-before=\"column\"", StringComparison.Ordinal), "ODT: column break.");
 
         var styles = ReadZipEntry(package, "styles.xml");
         Require(styles.Contains("fo:column-count=\"2\"", StringComparison.Ordinal), "ODT: text columns.");

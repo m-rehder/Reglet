@@ -928,9 +928,7 @@ internal static class OdtContentWriter
     private static void WriteColumnBreak(XmlWriter writer)
     {
         writer.WriteStartElement("text", "p", OdtNamespaces.Text);
-        writer.WriteStartElement("text", "br", OdtNamespaces.Text);
-        writer.WriteAttributeString("text", "type", OdtNamespaces.Text, "column");
-        writer.WriteEndElement();
+        writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, "ColumnBreak");
         writer.WriteEndElement();
     }
 
@@ -1000,21 +998,24 @@ internal static class OdtContentWriter
 
     private static void WritePageBreakStyleIfNeeded(XmlWriter writer, PortableDocument document)
     {
-        if (!ContainsPageBreak(document))
+        if (ContainsPageBreak(document))
         {
-            return;
+            WriteBreakStyle(writer, "PageBreak", "page");
         }
 
-        WritePageBreakStyle(writer);
+        if (document.Sections.Any(section => ContainsBreak<ColumnBreak>(section.Blocks)))
+        {
+            WriteBreakStyle(writer, "ColumnBreak", "column");
+        }
     }
 
-    private static void WritePageBreakStyle(XmlWriter writer)
+    private static void WriteBreakStyle(XmlWriter writer, string name, string value)
     {
         writer.WriteStartElement("style", "style", OdtNamespaces.Style);
-        writer.WriteAttributeString("style", "name", OdtNamespaces.Style, "PageBreak");
+        writer.WriteAttributeString("style", "name", OdtNamespaces.Style, name);
         writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "paragraph");
         writer.WriteStartElement("style", "paragraph-properties", OdtNamespaces.Style);
-        writer.WriteAttributeString("fo", "break-before", OdtNamespaces.Fo, "page");
+        writer.WriteAttributeString("fo", "break-before", OdtNamespaces.Fo, value);
         writer.WriteEndElement();
         writer.WriteEndElement();
     }
@@ -1032,23 +1033,17 @@ internal static class OdtContentWriter
         return false;
     }
 
-    internal static bool ContainsPageBreak(IEnumerable<Block> blocks)
-    {
-        foreach (var block in blocks)
-        {
-            switch (block)
-            {
-                case PageBreak:
-                    return true;
-                case ListBlock list when list.Items.Any(item => ContainsPageBreak(item.Blocks)):
-                    return true;
-                case TableBlock table when table.Rows.Any(row => row.Cells.Any(cell => ContainsPageBreak(cell.Blocks))):
-                    return true;
-            }
-        }
+    internal static bool ContainsPageBreak(IEnumerable<Block> blocks) => ContainsBreak<PageBreak>(blocks);
 
-        return false;
-    }
+    internal static bool ContainsBreak<TBreak>(IEnumerable<Block> blocks)
+        where TBreak : Block
+        => blocks.Any(block => block switch
+        {
+            TBreak => true,
+            ListBlock list => list.Items.Any(item => ContainsBreak<TBreak>(item.Blocks)),
+            TableBlock table => table.Rows.Any(row => row.Cells.Any(cell => ContainsBreak<TBreak>(cell.Blocks))),
+            _ => false,
+        });
 
     private static void WriteImageBlock(
         XmlWriter writer,
@@ -2032,7 +2027,8 @@ internal static class OdtContentWriter
 
         if (needsPageBreakStyle)
         {
-            WritePageBreakStyle(writer);
+            WriteBreakStyle(writer, "PageBreak", "page");
+            WriteBreakStyle(writer, "ColumnBreak", "column");
         }
     }
 
@@ -2323,7 +2319,7 @@ internal static class OdtContentWriter
                     else
                     {
                         writer.WriteStartElement("text", "user-defined", OdtNamespaces.Text);
-                        writer.WriteAttributeString("meta", "name", OdtNamespaces.Meta, docProperty.Name);
+                        writer.WriteAttributeString("text", "name", OdtNamespaces.Text, docProperty.Name);
                     }
 
                     if (fields?.Properties.GetValueOrDefault(docProperty.Name) is { } property)
