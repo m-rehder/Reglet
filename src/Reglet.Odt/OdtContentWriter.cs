@@ -317,7 +317,7 @@ internal static class OdtContentWriter
             {
                 // The named character style provides the base; the properties below are the
                 // direct formatting of the run.
-                writer.WriteAttributeString("style", "parent-style-name", OdtNamespaces.Style, styleName);
+                writer.WriteAttributeString("style", "parent-style-name", OdtNamespaces.Style, OdtStyleNames.Of(styleName));
             }
 
             writer.WriteStartElement("style", "text-properties", OdtNamespaces.Style);
@@ -499,7 +499,7 @@ internal static class OdtContentWriter
             writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "paragraph");
             if (!string.IsNullOrEmpty(style.StyleName))
             {
-                writer.WriteAttributeString("style", "parent-style-name", OdtNamespaces.Style, style.StyleName);
+                writer.WriteAttributeString("style", "parent-style-name", OdtNamespaces.Style, OdtStyleNames.Of(style.StyleName));
             }
 
             if (key.Break?.MasterPage is { } masterPage)
@@ -967,7 +967,7 @@ internal static class OdtContentWriter
                     continue;
                 }
 
-                var columns = table.Rows.Count == 0 ? 0 : table.Rows.Max(row => row.Cells.Count);
+                var columns = TableLayout.LogicalColumns(table);
                 var width = TableLayout.ResolveColumnWidthsWithPercent(table, columns, available).Sum();
 
                 writer.WriteStartElement("style", "style", OdtNamespaces.Style);
@@ -1231,6 +1231,8 @@ internal static class OdtContentWriter
         if (shape.Kind == ShapeKind.TextBox)
         {
             writer.WriteStartElement("draw", "text-box", OdtNamespaces.Draw);
+            var listDepth = state.ListDepth;
+            state.ListDepth = 0; // the lists of a box are its own
             using (paragraphStyles.Spacing.EnterCompact())
             {
                 foreach (var block in shape.Content!)
@@ -1238,6 +1240,8 @@ internal static class OdtContentWriter
                     WriteBlock(writer, block, textStyles, paragraphStyles, images, shape.Width.Points, xmlBehavior, state, numbering, fields);
                 }
             }
+
+            state.ListDepth = listDepth;
 
             writer.WriteEndElement();
         }
@@ -1455,27 +1459,41 @@ internal static class OdtContentWriter
         FieldContext? fields = null)
     {
         using var spacing = paragraphStyles.Spacing.EnterList(list);
-        var level = numbering.Level(list, list.NestingLevel);
+        // The level follows the actual nesting; NestingLevel can increase it, as in the other writers. ODF only knows
+        // nesting, so a list that starts deeper stands in lists with one item each, as LibreOffice writes it.
+        var depth = state.ListDepth;
+        var target = Math.Clamp(Math.Max(list.NestingLevel, depth + 1), 1, Math.Max(ListBlock.MaxNestingLevel, depth + 1));
+        var level = numbering.Level(list, target);
         var definitionName = numbering.Definition(list).Name;
         var listId = state.NextListId();
-        var previousId = state.LastListId(definitionName, list.NestingLevel);
+        var previousId = depth == 0 ? state.LastListId(definitionName) : null;
         writer.WriteStartElement("text", "list", OdtNamespaces.Text);
         writer.WriteAttributeString(
             "text", "style-name", OdtNamespaces.Text,
             OdtListStyles.StyleName(numbering.Definition(list)));
         writer.WriteAttributeString("xml", "id", "http://www.w3.org/XML/1998/namespace", listId);
-        state.SetLastListId(definitionName, list.NestingLevel, listId);
+        if (depth == 0)
+        {
+            state.SetLastListId(definitionName, listId);
+        }
 
         // OF-B02: lists that share a definition continue each other. ODF starts a list at the start
         // value of its style unless text:continue-list names the list that is continued. The attribute
         // is meant for top-level lists (the counter domain of a list and its sub-lists), so a nested
         // list never continues a sibling.
-        var continues = list.NestingLevel == 1 && previousId is not null;
+        var continues = previousId is not null;
         if (continues)
         {
             writer.WriteAttributeString("text", "continue-list", OdtNamespaces.Text, previousId);
         }
 
+        for (var outer = depth + 1; outer < target; outer++)
+        {
+            writer.WriteStartElement("text", "list-item", OdtNamespaces.Text);
+            writer.WriteStartElement("text", "list", OdtNamespaces.Text);
+        }
+
+        state.ListDepth = target;
         var firstItem = true;
         foreach (var item in list.Items)
         {
@@ -1492,6 +1510,13 @@ internal static class OdtContentWriter
                 WriteBlock(writer, block, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields);
             }
 
+            writer.WriteEndElement();
+        }
+
+        state.ListDepth = depth;
+        for (var outer = depth + 1; outer < target; outer++)
+        {
+            writer.WriteEndElement();
             writer.WriteEndElement();
         }
 
@@ -2054,7 +2079,7 @@ internal static class OdtContentWriter
         }
         else if (!string.IsNullOrEmpty(style.StyleName))
         {
-            writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, style.StyleName);
+            writer.WriteAttributeString("text", "style-name", OdtNamespaces.Text, OdtStyleNames.Of(style.StyleName));
         }
 
         // The paragraph style (automatic or named) carries the run formatting; the spans state the
@@ -2350,7 +2375,8 @@ internal static class OdtContentWriter
 
                         if (result is not null)
                         {
-                            WriteText(writer, result, xmlBehavior);
+                            // Only text is allowed in a field element, no text:s or text:tab.
+                            writer.WriteString(XmlText.Clean(result, xmlBehavior));
                         }
 
                         writer.WriteEndElement();

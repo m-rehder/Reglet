@@ -73,7 +73,15 @@ public sealed class DocxDocumentReader : IDocumentReader
                 sourcePackage = DocxAgileEncryption.Decrypt(sourcePackage, options.Password);
             }
 
-            using var zip = new ZipArchive(new MemoryStream(sourcePackage, writable: false), ZipArchiveMode.Read);
+            var zip = new ZipArchive(new MemoryStream(sourcePackage, writable: false), ZipArchiveMode.Read);
+            if (DocxStrict.IsStrict(zip))
+            {
+                zip.Dispose();
+                sourcePackage = DocxStrict.ToTransitional(sourcePackage);
+                zip = new ZipArchive(new MemoryStream(sourcePackage, writable: false), ZipArchiveMode.Read);
+            }
+
+            using var package = zip;
             var warnings = new List<ReadWarning>();
             var document = Parse(zip, warnings, sourcePackage, options.KeepMacros, cancellationToken);
             SourcePreservation.MarkPristine(document);
@@ -1996,7 +2004,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 }
                 else if (name == W + "pict" || name == W + "object")
                 {
-                    if (!(name == W + "object" && ReadEmbeddedObject(child)))
+                    if (!(name == W + "object" ? ReadEmbeddedObject(child) : ReadVmlTextBox(child)))
                     {
                         Warn(warnings, EmbeddedObjectMessage(child));
                     }
@@ -2580,22 +2588,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 return;
             }
 
-            List<Block>? blocks = null;
-            if (content is not null)
-            {
-                var collector = new BlockCollector();
-                foreach (var child in content.Elements())
-                {
-                    ParseBodyElement(child, collector, new Dictionary<string, NumberingDefinition>(), resources, warnings);
-                }
-
-                var all = collector.ToList();
-                blocks = all.Where(block => block is Paragraph or Heading).ToList();
-                if (blocks.Count != all.Count)
-                {
-                    Warn(warnings, "DOCX: a text box holds only paragraphs when read; other content in it is not mapped.");
-                }
-            }
+            var blocks = content is null ? null : ReadTextBoxContent(content);
 
             List<ShapePathStep>? steps = null;
             if (kind == ShapeKind.Freeform)
@@ -2662,6 +2655,157 @@ public sealed class DocxDocumentReader : IDocumentReader
                 Warn(warnings, "DOCX: a shape with an invalid size or path is not mapped when reading.");
             }
         }
+
+        private List<Block> ReadTextBoxContent(XElement content)
+        {
+            var collector = new BlockCollector();
+            foreach (var child in content.Elements())
+            {
+                ParseBodyElement(child, collector, new Dictionary<string, NumberingDefinition>(), resources, warnings);
+            }
+
+            var all = collector.ToList();
+            var blocks = all.Where(block => block is Paragraph or Heading).ToList();
+            if (blocks.Count != all.Count)
+            {
+                Warn(warnings, "DOCX: a text box holds only paragraphs when read; other content in it is not mapped.");
+            }
+
+            return blocks;
+        }
+
+        /// <summary>
+        /// Reads a text box as Word 2007 and older write it (VML: a shape in <c>w:pict</c> with <c>v:textbox</c>): its
+        /// size, position, wrapping, fill and outline. False for any other picture, also for a group of shapes.
+        /// </summary>
+        private bool ReadVmlTextBox(XElement pict)
+        {
+            XNamespace vml = "urn:schemas-microsoft-com:vml";
+            XNamespace word = "urn:schemas-microsoft-com:office:word";
+            if (pict.Elements().Where(element => element.Element(vml + "textbox")?.Element(W + "txbxContent") is not null).ToList() is not [var shape]
+                || shape.Name.LocalName == "group")
+            {
+                return false;
+            }
+
+            var style = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var declaration in ((string?)shape.Attribute("style") ?? string.Empty).Split(';'))
+            {
+                if (declaration.IndexOf(':') is > 0 and var colon)
+                {
+                    style[declaration[..colon].Trim()] = declaration[(colon + 1)..].Trim();
+                }
+            }
+
+            var width = VmlLength(style.GetValueOrDefault("width")) ?? 0;
+            var height = VmlLength(style.GetValueOrDefault("height")) ?? 0;
+            if (width <= 0 || height <= 0)
+            {
+                return false;
+            }
+
+            static bool Off(XAttribute? attribute) => attribute?.Value is "f" or "false" or "0";
+            var floating = style.GetValueOrDefault("position") == "absolute";
+
+            // Word places a box in a table cell against the cell, whatever its position names, unless that is switched off.
+            var inCell = pict.Ancestors(W + "tc").Any() && !Off(shape.Attribute(XName.Get("allowincell", "urn:schemas-microsoft-com:office:office")));
+            var (fill, fillOk) = Off(shape.Attribute("filled")) ? (null, true) : VmlColor((string?)shape.Attribute("fillcolor") ?? "white");
+            var (outline, outlineOk) = Off(shape.Attribute("stroked")) ? (null, true) : VmlColor((string?)shape.Attribute("strokecolor") ?? "black");
+            if (!fillOk || !outlineOk)
+            {
+                Warn(warnings, "DOCX: a shape color that is not a plain RGB value is not mapped when reading.");
+            }
+
+            try
+            {
+                var blocks = ReadTextBoxContent(shape.Element(vml + "textbox")!.Element(W + "txbxContent")!);
+                Images.Add(new DrawingShape(ShapeKind.TextBox, Length.FromPoints(width), Length.FromPoints(height), blocks)
+                {
+                    Fill = fill,
+                    Outline = outline,
+                    OutlineWidth = Length.FromPoints(VmlLength((string?)shape.Attribute("strokeweight")) is > 0 and var weight ? weight : 0.75),
+                    Wrap = !floating ? ImageWrap.None : (string?)shape.Element(word + "wrap")?.Attribute("type") switch
+                    {
+                        "square" => ImageWrap.Square,
+                        "topAndBottom" => ImageWrap.TopAndBottom,
+                        "tight" or "through" => ImageWrap.Through,
+                        _ => style.GetValueOrDefault("z-index")?.StartsWith('-') == true ? ImageWrap.Behind : ImageWrap.InFront,
+                    },
+                    OffsetX = floating && VmlLength(style.GetValueOrDefault("margin-left")) is { } x ? Length.FromPoints(x) : null,
+                    OffsetY = floating && VmlLength(style.GetValueOrDefault("margin-top")) is { } y ? Length.FromPoints(y) : null,
+                    HorizontalRelativeTo = style.GetValueOrDefault("mso-position-horizontal-relative") switch
+                    {
+                        _ when inCell => HorizontalAnchor.Column,
+                        "page" => HorizontalAnchor.Page,
+                        "margin" => HorizontalAnchor.Margin,
+                        "char" => HorizontalAnchor.Character,
+                        _ => HorizontalAnchor.Column,
+                    },
+                    VerticalRelativeTo = style.GetValueOrDefault("mso-position-vertical-relative") switch
+                    {
+                        _ when inCell => VerticalAnchor.Paragraph,
+                        "page" => VerticalAnchor.Page,
+                        "margin" => VerticalAnchor.Margin,
+                        "line" => VerticalAnchor.Line,
+                        _ => VerticalAnchor.Paragraph,
+                    },
+                    HorizontalAlignment = !floating ? null : style.GetValueOrDefault("mso-position-horizontal") switch
+                    {
+                        "left" => HorizontalFloatAlignment.Left,
+                        "center" => HorizontalFloatAlignment.Center,
+                        "right" => HorizontalFloatAlignment.Right,
+                        _ => null,
+                    },
+                    VerticalAlignment = !floating ? null : style.GetValueOrDefault("mso-position-vertical") switch
+                    {
+                        "top" => VerticalFloatAlignment.Top,
+                        "center" => VerticalFloatAlignment.Center,
+                        "bottom" => VerticalFloatAlignment.Bottom,
+                        _ => null,
+                    },
+                    AltText = (string?)shape.Attribute("alt"),
+                });
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>A VML length in points; a number without a unit counts pixels.</summary>
+        private static double? VmlLength(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return null;
+            }
+
+            var (factor, unit) = value.Length < 2 ? (0.75, 0) : value[^2..].ToLowerInvariant() switch
+            {
+                "pt" => (1, 2),
+                "in" => (72, 2),
+                "cm" => (72 / 2.54, 2),
+                "mm" => (72 / 25.4, 2),
+                "pc" => (12, 2),
+                "px" => (0.75, 2),
+                _ => (0.75, 0),
+            };
+            return double.TryParse(value[..^unit], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && Math.Abs(number) < 1e6
+                ? number * factor
+                : null;
+        }
+
+        /// <summary>A VML colour ("#9bbb59 [3206]", "white [3212]"): the value before the theme index; not ok for another name.</summary>
+        private static (Color? Color, bool Ok) VmlColor(string value)
+            => value.Split(' ')[0].ToLowerInvariant() switch
+            {
+                "white" or "window" => (new Color(255, 255, 255), true),
+                "black" or "windowtext" => (new Color(0, 0, 0), true),
+                ['#', var r, var g, var b] when char.IsAsciiHexDigit(r) && char.IsAsciiHexDigit(g) && char.IsAsciiHexDigit(b) => (Color.FromHex($"#{r}{r}{g}{g}{b}{b}"), true),
+                { Length: 7 } hex when hex[0] == '#' && hex[1..].All(char.IsAsciiHexDigit) => (Color.FromHex(hex), true),
+                _ => (null, false),
+            };
 
         private static Length? ReadEmu(string? value)
             => long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var emu) && emu >= 0
@@ -3048,7 +3192,7 @@ public sealed class DocxDocumentReader : IDocumentReader
 
             var alignment = tab.Attribute(W + "val")?.Value switch
             {
-                "right" => TabStopAlignment.Right,
+                "right" or "end" => TabStopAlignment.Right,
                 "center" => TabStopAlignment.Center,
                 "decimal" => TabStopAlignment.Decimal,
                 _ => TabStopAlignment.Left,
@@ -3166,7 +3310,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             style = style with { Alignment = jc.Value switch
             {
                 "center" => TextAlignment.Center,
-                "right" => TextAlignment.Right,
+                "right" or "end" => TextAlignment.Right,
                 "both" => TextAlignment.Justify,
                 _ => TextAlignment.Left,
             } };
@@ -3436,9 +3580,9 @@ public sealed class DocxDocumentReader : IDocumentReader
             .Select(width => width!.Value)
             .ToList();
 
-        var rowElements = tbl.Elements(W + "tr").ToList();
+        var rowElements = TableChildren(tbl, W + "tr").ToList();
         // Every cell width "auto" outside a fixed layout: Word sizes the columns by their content, the grid is an estimate.
-        var cellWidths = rowElements.SelectMany(tr => tr.Elements(W + "tc")).Select(tc => tc.Element(W + "tcPr")?.Element(W + "tcW")).ToList();
+        var cellWidths = rowElements.SelectMany(tr => TableChildren(tr, W + "tc")).Select(tc => tc.Element(W + "tcPr")?.Element(W + "tcW")).ToList();
         var autoFit = !fixedLayout && widthPercent is null && cellWidths.Count > 0
             && cellWidths.All(width => (string?)width?.Attribute(W + "type") == "auto");
         if (autoFit)
@@ -3457,19 +3601,22 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
 
         var rows = new List<TableRow>();
+        var covered = new Dictionary<int, int>(); // grid column of a merged cell: the first row below it
         for (var rowIndex = 0; rowIndex < rowElements.Count; rowIndex++)
         {
             var cells = new List<TableCell>();
             foreach (var parsed in parsedRows[rowIndex])
             {
-                if (parsed.VerticalMerge == VerticalMerge.Continue)
+                if (parsed.VerticalMerge == VerticalMerge.Continue && covered.GetValueOrDefault(parsed.GridStart) > rowIndex)
                 {
                     continue; // the cell is covered by the row span of the cell above
                 }
 
-                var rowSpan = parsed.VerticalMerge == VerticalMerge.Restart
-                    ? CountRowSpan(parsedRows, rowIndex, parsed.GridStart)
-                    : 1;
+                // A continuation without a cell above to continue starts the merge itself, as in Word.
+                var rowSpan = parsed.VerticalMerge == VerticalMerge.None
+                    ? 1
+                    : CountRowSpan(parsedRows, rowIndex, parsed.GridStart);
+                covered[parsed.GridStart] = rowIndex + Math.Min(rowSpan, TableCell.MaxSpan);
 
                 cells.Add(WithOwnPadding(parsed.Cell, parsed.Margins, tablePadding) with { RowSpan = Math.Min(rowSpan, TableCell.MaxSpan) });
             }
@@ -3482,6 +3629,12 @@ public sealed class DocxDocumentReader : IDocumentReader
                 HeightRule = height.Rule,
                 KeepTogether = rowElements[rowIndex].Element(W + "trPr")?.Element(W + "cantSplit") is { } cantSplit && IsOn(cantSplit),
             });
+        }
+
+        // Grid columns no cell reaches: the writers take no more widths than columns.
+        if (columnWidths is not null && TableLayout.LogicalColumns(new TableBlock(rows)) is var columns && columnWidths.Count > columns)
+        {
+            columnWidths.RemoveRange(columns, columnWidths.Count - columns);
         }
 
         return new TableBlock(rows)
@@ -3507,7 +3660,7 @@ public sealed class DocxDocumentReader : IDocumentReader
     private static IReadOnlyList<double>? ReadColumnPercents(XElement? firstRow, int columns)
     {
         var percents = new List<double>();
-        foreach (var tcPr in firstRow?.Elements(W + "tc").Select(tc => tc.Element(W + "tcPr")) ?? [])
+        foreach (var tcPr in (firstRow is null ? [] : TableChildren(firstRow, W + "tc")).Select(tc => tc.Element(W + "tcPr")))
         {
             if (tcPr?.Element(W + "gridSpan") is not null
                 || tcPr?.Element(W + "tcW") is not { } width
@@ -3583,6 +3736,17 @@ public sealed class DocxDocumentReader : IDocumentReader
         Continue,
     }
 
+    /// <summary>The rows of a table or the cells of a row, also those inside content controls and custom XML.</summary>
+    private static IEnumerable<XElement> TableChildren(XElement parent, XName name)
+    {
+        ReaderGuard.EnsureStack();
+        return parent.Elements().SelectMany(child =>
+            child.Name == name ? [child]
+            : child.Name == W + "sdt" ? child.Elements(W + "sdtContent").SelectMany(content => TableChildren(content, name))
+            : child.Name == W + "customXml" ? TableChildren(child, name)
+            : []);
+    }
+
     /// <summary>A cell of a table with its position in the grid.</summary>
     private sealed record ParsedCell(TableCell Cell, int GridStart, VerticalMerge VerticalMerge, (Length? Horizontal, Length? Vertical) Margins = default);
 
@@ -3590,7 +3754,7 @@ public sealed class DocxDocumentReader : IDocumentReader
     {
         var cells = new List<ParsedCell>();
         var column = 0;
-        foreach (var tc in tr.Elements(W + "tc"))
+        foreach (var tc in TableChildren(tr, W + "tc"))
         {
             var cellBlocks = new BlockCollector();
             foreach (var cellChild in tc.Elements())

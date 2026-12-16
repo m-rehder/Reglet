@@ -197,7 +197,7 @@ internal static class BookmarkChecks
             new Section(new Paragraph(new Field("REF Range", "range text"))));
         using var cachedBuffer = new MemoryStream();
         new OdtDocumentWriter().WriteAsync(cached, cachedBuffer).GetAwaiter().GetResult();
-        Require(ReadZipEntry(cachedBuffer.ToArray(), "content.xml").Contains("range<text:s />text", StringComparison.Ordinal),
+        Require(ReadZipEntry(cachedBuffer.ToArray(), "content.xml").Contains(">range text</text:bookmark-ref>", StringComparison.Ordinal),
             "ODT: the cached result of a REF field is written as text.");
 
         using var pdfBuffer = new MemoryStream();

@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Reglet;
 
 /// <summary>A placed image in the PDF (resource name and display size in points).</summary>
@@ -13,9 +15,10 @@ internal sealed class PdfImageManager
     private readonly PdfFileWriter _file;
     private readonly PdfResourceManager _resources;
     private readonly ResourceLimits _limits;
+    private readonly bool _pdfA;
     private readonly Dictionary<ImageBlock, PdfImageHandle> _images = new();
 
-    public PdfImageManager(PdfFileWriter file, PdfResourceManager resources, ResourceLimits limits)
+    public PdfImageManager(PdfFileWriter file, PdfResourceManager resources, ResourceLimits limits, bool pdfA = false)
     {
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(resources);
@@ -23,6 +26,7 @@ internal sealed class PdfImageManager
         _file = file;
         _resources = resources;
         _limits = limits;
+        _pdfA = pdfA;
     }
 
     public PdfImageHandle GetImage(ImageBlock image)
@@ -63,8 +67,13 @@ internal sealed class PdfImageManager
         {
             1 => "/DeviceGray",
             3 => "/DeviceRGB",
+
+            // The output intent of PDF/A is sRGB, which allows no DeviceCMYK. Adobe's programs store CMYK inverted and
+            // mark it (APP14).
+            4 when !_pdfA => "/DeviceCMYK" + (HasAdobeMarker(data) ? " /Decode [1 0 1 0 1 0 1 0]" : string.Empty),
+            4 => throw new UnsupportedFeatureException("A CMYK JPEG is not allowed in PDF/A with an sRGB output intent."),
             _ => throw new UnsupportedFeatureException(
-                $"Only grayscale and RGB JPEG are supported (found: {metadata.Components} components)."),
+                $"Only grayscale, RGB and CMYK JPEG are supported (found: {metadata.Components} components)."),
         };
 
         _file.WriteStreamObject(
@@ -72,6 +81,27 @@ internal sealed class PdfImageManager
             data,
             $"/Type /XObject /Subtype /Image /Width {metadata.PixelWidth} /Height {metadata.PixelHeight} "
             + $"/ColorSpace {colorSpace} /BitsPerComponent 8 /Filter /DCTDecode");
+    }
+
+    private static bool HasAdobeMarker(ReadOnlySpan<byte> data)
+    {
+        for (var offset = 2; offset + 9 <= data.Length && data[offset] == 0xFF && data[offset + 1] != 0xDA;)
+        {
+            if (data[offset + 1] == 0xFF)
+            {
+                offset++; // a fill byte
+                continue;
+            }
+
+            if (data[offset + 1] == 0xEE && data.Slice(offset + 4, 5).SequenceEqual("Adobe"u8))
+            {
+                return true;
+            }
+
+            offset += 2 + BinaryPrimitives.ReadUInt16BigEndian(data[(offset + 2)..]);
+        }
+
+        return false;
     }
 
     private void WritePng(int objectNumber, ReadOnlySpan<byte> data)

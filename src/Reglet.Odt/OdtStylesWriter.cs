@@ -173,7 +173,7 @@ internal static class OdtStylesWriter
         foreach (var style in styles)
         {
             writer.WriteStartElement("style", "style", OdtNamespaces.Style);
-            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, style.Name);
+            OdtStyleNames.Write(writer, style.Name);
             writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "text");
             writer.WriteStartElement("style", "text-properties", OdtNamespaces.Style);
             WriteTextProperties(writer, RunFormat.Of(style), defaultFontSize);
@@ -333,7 +333,7 @@ internal static class OdtStylesWriter
             }
 
             writer.WriteStartElement("style", "style", OdtNamespaces.Style);
-            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, style.StyleName);
+            OdtStyleNames.Write(writer, style.StyleName);
             writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "paragraph");
             writer.WriteStartElement("style", "paragraph-properties", OdtNamespaces.Style);
             OdtContentWriter.WriteNullableLengthIfDifferent(writer, "margin-top", style.SpaceBefore, parent: null);
@@ -401,6 +401,16 @@ internal static class OdtStylesWriter
             writer.WriteEndElement();
         }
 
+        writer.WriteEndElement();
+        writer.WriteEndElement();
+    }
+
+    /// <summary>The general header or footer of a section that has none: hidden, with the paragraph LibreOffice needs to keep the others.</summary>
+    private static void WriteHiddenBand(XmlWriter writer, string localName)
+    {
+        writer.WriteStartElement("style", localName, OdtNamespaces.Style);
+        writer.WriteAttributeString("style", "display", OdtNamespaces.Style, "false");
+        writer.WriteStartElement("text", "p", OdtNamespaces.Text);
         writer.WriteEndElement();
         writer.WriteEndElement();
     }
@@ -535,9 +545,14 @@ internal static class OdtStylesWriter
         writer.WriteAttributeString("style", "name", OdtNamespaces.Style, OdtSectionNames.MasterPage(index));
         writer.WriteAttributeString("style", "page-layout-name", OdtNamespaces.Style, OdtSectionNames.PageLayout(index));
 
+        // The bands of the first and the left pages are only allowed after the general one; LibreOffice drops them without it.
         if (section.Header is { } header)
         {
             OdtContentWriter.WriteBand(writer, "header", header, section, bandStyles, images, xmlBehavior, state, fields);
+        }
+        else if (section.EvenHeader is not null || section.FirstHeader is not null)
+        {
+            WriteHiddenBand(writer, "header");
         }
 
         if (section.EvenHeader is { } evenHeader)
@@ -548,6 +563,10 @@ internal static class OdtStylesWriter
         if (section.Footer is { } footer)
         {
             OdtContentWriter.WriteBand(writer, "footer", footer, section, bandStyles, images, xmlBehavior, state, fields);
+        }
+        else if (section.EvenFooter is not null || section.FirstFooter is not null)
+        {
+            WriteHiddenBand(writer, "footer");
         }
 
         if (section.EvenFooter is { } evenFooter)

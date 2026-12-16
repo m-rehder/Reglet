@@ -613,7 +613,8 @@ interoperability checks, or the ongoing consistency task — not missing code.
   LibreOffice and reads it back cross-format, and processes LibreOffice-produced PDFs. Word 16.114
   opens all 23 example DOCX files without a repair prompt and shows them like the PDF (checked
   2026-11-12 by screenshot; Word without a licence cannot save, so editing and reopening in Word
-  remain). A hand-authored corpus remains.
+  remain). 2026-12-16: 803 Word files of Apache POI and the Open XML SDK read, written in every format and read back;
+  the faults found are fixed (`CorpusFindingChecks`). ODT and RTF files of LibreOffice remain.
 - [ ] Formatting on import and rewrite: inheritance and later edits of paragraph and character
   styles, explicit offs, direct vs. style formatting against real files; paragraph formatting is
   still a resolved snapshot (OF-A04 remainder). The break flags, alignment, indents, space
@@ -868,7 +869,7 @@ placed by their offsets; written on the diagram path.
 - [x] GFM extensions: tables, strikethrough, task list items (☐/☑), extended autolinks; footnotes stay text
 - [x] Mapping: thematic break → page break, block quote → indented paragraph, code block → monospaced paragraph, images from `data:` URIs only, ordered lists start at 1
 - [x] Markdown writer: headings, emphasis, strikethrough, code, links, lists (nested, task items), code blocks, block quotes (indented paragraphs), pipe tables, images as `data:` URIs, footnotes in GFM syntax, page breaks; escaping; reports for headers, footers, merged cells and content without Markdown form
-- [x] Plain text reader and writer: a line per paragraph, form feed as page break, list markers and tab-separated cells; BOM, UTF-8, Windows-1252
+- [x] Plain text reader and writer: a line per paragraph, form feed as page break, list markers and tab-separated cells (with the text of lists, tables and boxes in them), text boxes, form fields and field results; BOM, UTF-8, Windows-1252
 - [x] MCP `create_document` reads full Markdown (replaces its subset) and writes `.md` and `.txt` too
 - [x] Limits and hostile input (cmark's pathological cases), damaged input, tests (`MarkdownChecks`)
 - [x] Swift port (2026-12-05)

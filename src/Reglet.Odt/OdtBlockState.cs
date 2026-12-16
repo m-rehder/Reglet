@@ -7,8 +7,11 @@ namespace Reglet;
 /// </summary>
 internal sealed class OdtBlockState(int tableIndexStart)
 {
-    private readonly Dictionary<(string Name, int Level), string> _lastListIds = [];
+    private readonly Dictionary<string, string> _lastListIds = new(StringComparer.Ordinal);
     private int _listId;
+
+    /// <summary>How many lists are open around the block being written.</summary>
+    public int ListDepth { get; set; }
 
     /// <summary>The control ids of the form fields of the body (ADR-0024).</summary>
     public IReadOnlyDictionary<FormField, string> Forms { get; init; } = new Dictionary<FormField, string>();
@@ -32,13 +35,11 @@ internal sealed class OdtBlockState(int tableIndexStart)
     public string NextListId() => "List" + (++_listId).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// the id of the last list with the given definition and level, or null when this is the
+    /// the id of the last outermost list with the given definition, or null when this is the
     /// first list of that definition.
     /// </summary>
-    public string? LastListId(string definitionName, int level)
-        => _lastListIds.TryGetValue((definitionName, level), out var id) ? id : null;
+    public string? LastListId(string definitionName) => _lastListIds.GetValueOrDefault(definitionName);
 
     /// <summary>Remembers the id of a written list, so the next one can continue it.</summary>
-    public void SetLastListId(string definitionName, int level, string id)
-        => _lastListIds[(definitionName, level)] = id;
+    public void SetLastListId(string definitionName, string id) => _lastListIds[definitionName] = id;
 }

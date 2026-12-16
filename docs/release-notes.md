@@ -1,5 +1,35 @@
 # Reglet – Release notes
 
+## Unreleased
+
+Faults found by reading about 800 real Word files (the test files of Apache POI and the Open XML SDK).
+
+### Reading DOCX
+
+- Table rows and cells inside content controls (`w:sdt`) or custom XML are read; they were dropped, mostly without a
+  warning. A template table whose rows all stand in content controls is no longer removed as empty.
+- "Strict Open XML" documents are read (they were refused with "contains no w:body"). A changed document is written
+  as an ordinary (transitional) DOCX.
+- Text boxes of Word 2007 and older (VML) are read with their size, position, wrapping and colours. Groups of shapes are
+  still reported.
+- A vertically merged cell without a cell above it keeps its content, and grid columns no cell reaches no longer stop
+  the table from being written to ODT, RTF and PDF.
+- `w:jc` and tab stops with the value `end` are right-aligned.
+
+### ODT
+
+- A list that starts at level 2 or deeper, as Word's numbered headings do, is written and read at its level ("1.1.1"
+  had become "1"). Paragraphs of a `text:list-header` are read.
+- Headers and footers of the first or of left pages show in LibreOffice also when the section has no general one.
+- Style names ODF does not allow ("1Char") are encoded with the name itself as display name; a field holds only text; a
+  table with merged cells after a page break is written.
+
+### PDF and plain text
+
+- CMYK JPEGs are embedded (not in PDF/A, whose output intent is sRGB).
+- **Changed:** plain text also holds the text of lists, nested tables and boxes in table cells, of text boxes,
+  form fields, field results and the entries of a table of contents.
+
 ## 1.16.1
 
 ### HTML to PDF: line breaks, clipping and page breaks

@@ -1318,7 +1318,7 @@ internal sealed class DocxTemplateBinder
     /// <summary>Removes tables without rows; a table cell has to end with a paragraph (ECMA-376).</summary>
     private void RemoveEmptyTablesAndCloseCells(XElement body)
     {
-        var empty = body.Descendants(W + "tbl").Where(table => !table.Elements(W + "tr").Any()).ToHashSet();
+        var empty = body.Descendants(W + "tbl").Where(table => !table.Descendants(W + "tr").Any()).ToHashSet();
         if (empty.Count > 0)
         {
             TemplateBlockConditions.Remove(empty);

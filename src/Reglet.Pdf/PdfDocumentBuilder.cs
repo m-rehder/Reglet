@@ -298,7 +298,7 @@ internal static class PdfDocumentBuilder
         }
 
         var resources = new PdfResourceManager();
-        var images = new PdfImageManager(file, resources, options.Limits);
+        var images = new PdfImageManager(file, resources, options.Limits, options.PdfA != PdfAConformance.None);
 
         // provide watermark transparency (S04) as a graphics state (ca/CA).
         string? watermarkExtGState = null;

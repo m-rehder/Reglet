@@ -146,7 +146,7 @@ public sealed class TextDocumentWriter : IDocumentWriter
                             case TableBlock table:
                                 foreach (var row in table.Rows)
                                 {
-                                    text.Append(prefix).AppendJoin('\t', row.Cells.Select(cell => Cell(cell, Report))).Append('\n');
+                                    text.Append(prefix).AppendJoin('\t', row.Cells.Select(Cell).ToList()).Append('\n');
                                 }
 
                                 break;
@@ -158,11 +158,43 @@ public sealed class TextDocumentWriter : IDocumentWriter
                             case ImageBlock:
                                 Report("an image");
                                 break;
+                            case FormField { Kind: FormFieldKind.Text or FormFieldKind.DropDown } field:
+                                if (!string.IsNullOrEmpty(field.Value))
+                                {
+                                    text.Append(prefix).Append(field.Value.ReplaceLineEndings("\n")).Append('\n');
+                                }
+
+                                break;
+                            case DrawingShape { Content: { } content }:
+                                Blocks(content, Continuation(prefix));
+                                break;
+                            case IShapeGroup group:
+                                Blocks(group.Shapes.Select(item => item.Shape), Continuation(prefix));
+                                break;
+                            case TableOfContents { Entries: { } entries } contents:
+                                if (!string.IsNullOrEmpty(contents.Title))
+                                {
+                                    text.Append(prefix).Append(contents.Title).Append('\n');
+                                }
+
+                                Blocks(entries, Continuation(prefix));
+                                break;
                             default:
                                 Report(block.GetType().Name);
                                 break;
                         }
                     }
+                }
+
+                // A cell is one line: its paragraphs, lists, nested tables and boxes one after the other.
+                string Cell(TableCell cell)
+                {
+                    var outer = text;
+                    text = new StringBuilder();
+                    Blocks(cell.Blocks, string.Empty);
+                    var lines = text.ToString().Replace('\t', ' ').Split(['\n', '\f'], StringSplitOptions.RemoveEmptyEntries);
+                    text = outer;
+                    return string.Join(' ', lines);
                 }
 
                 foreach (var section in document.Sections)
@@ -184,20 +216,6 @@ public sealed class TextDocumentWriter : IDocumentWriter
     /// <summary>The indentation of the lines after a list item's first: its tabs, without the marker.</summary>
     private static string Continuation(string prefix) => new('\t', prefix.Count(c => c == '\t'));
 
-    private static string Cell(TableCell cell, Action<string> report)
-        => string.Join(' ', cell.Blocks.Select(block => block switch
-        {
-            Paragraph paragraph => Inlines(paragraph.Inlines, report),
-            Heading heading => Inlines(heading.Inlines, report),
-            _ => Nested(report),
-        }).Where(text => text.Length > 0)).Replace('\t', ' ').Replace('\n', ' ');
-
-    private static string Nested(Action<string> report)
-    {
-        report("a list, table or image in a table cell");
-        return string.Empty;
-    }
-
     private static string Inlines(IEnumerable<Inline> inlines, Action<string> report)
     {
         var text = new StringBuilder();
@@ -210,6 +228,12 @@ public sealed class TextDocumentWriter : IDocumentWriter
                     break;
                 case Hyperlink link:
                     text.Append(Inlines(link.Inlines, report));
+                    break;
+                case Field { Result: { } result }:
+                    text.Append(result.ReplaceLineEndings("\n"));
+                    break;
+                case AlignmentTab:
+                    text.Append('\t');
                     break;
                 case Bookmark or BookmarkEnd:
                     break;

@@ -1010,6 +1010,12 @@ public sealed class OdtDocumentReader : IDocumentReader
         var shown = int.TryParse(level.Attribute(Text + "display-levels")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
             ? Math.Clamp(parsed, 1, number)
             : 1;
+        var around = level.Attribute(Style + "num-prefix")?.Value + level.Attribute(Style + "num-suffix")?.Value;
+        if (around.Length > 0 && string.IsNullOrEmpty(level.Attribute(Style + "num-format")?.Value))
+        {
+            return around; // an empty format shows no number, only the text around it
+        }
+
         var numbers = string.Join(".", Enumerable.Range(number - shown + 1, shown).Select(at => "%" + at.ToString(CultureInfo.InvariantCulture)));
         return level.Attribute(Style + "num-prefix")?.Value + numbers + level.Attribute(Style + "num-suffix")?.Value;
     }
@@ -1171,8 +1177,8 @@ public sealed class OdtDocumentReader : IDocumentReader
                     }
                     : context;
             result[name] = new MasterBands(
-                ReadBand(master.Element(Style + "header"), masterContext),
-                ReadBand(master.Element(Style + "footer"), masterContext),
+                ReadBand(GeneralBand(master, "header"), masterContext),
+                ReadBand(GeneralBand(master, "footer"), masterContext),
                 ReadBand(master.Element(Style + "header-first"), masterContext),
                 ReadBand(master.Element(Style + "footer-first"), masterContext),
                 ReadBand(master.Element(Style + "header-left"), masterContext),
@@ -1181,6 +1187,11 @@ public sealed class OdtDocumentReader : IDocumentReader
 
         return result;
     }
+
+    /// <summary>The header or footer of all pages; a hidden one that only stands before a first or left one is none.</summary>
+    private static XElement? GeneralBand(XElement master, string name)
+        => master.Element(Style + name) is { } band
+            && ((string?)band.Attribute(Style + "display") != "false" || (master.Element(Style + (name + "-first")) is null && master.Element(Style + (name + "-left")) is null)) ? band : null;
 
     private static HeaderFooter? ReadBand(XElement? band, ReadContext context)
     {
@@ -2024,7 +2035,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
         else if (element.Name == Text + "list")
         {
-            blocks.Add(ReadList(context, element, listStyle));
+            blocks.AddRange(ReadList(context, element, listStyle));
         }
         else if (element.Name == Text + "table-of-content")
         {
@@ -2578,7 +2589,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         /// <summary>The run formatting of <c>style:default-style</c> for paragraphs without a style.</summary>
         public TextRun ParagraphRunDefault { get; init; } = new(string.Empty);
 
-        private readonly Dictionary<(string Style, int Start), string> _listNames = new();
+        private readonly Dictionary<(string Style, int Level, int Start), string> _listNames = new();
 
         /// <summary>
         /// the name of the numbering definition of a list style with the given start value of its
@@ -2586,22 +2597,24 @@ public sealed class OdtDocumentReader : IDocumentReader
         /// (OF-B01). A start value that differs from the style needs a definition of its own,
         /// because the model keeps the start value on the level.
         /// </summary>
-        public string ListName(string styleName, int start)
+        public string ListName(string styleName, int start, int level)
         {
-            if (_listNames.TryGetValue((styleName, start), out var existing))
+            var template = ListDefinitions.GetValueOrDefault(styleName) ?? FallbackDefinition(styleName);
+            // The style as it is has one name for all its levels; only another start value belongs to a level.
+            var key = start == template.Levels[level].Start ? (styleName, 0, 0) : (styleName, level, start);
+            if (_listNames.TryGetValue(key, out var existing))
             {
                 return existing;
             }
 
-            var template = ListDefinitions.GetValueOrDefault(styleName) ?? FallbackDefinition(styleName);
-            var definition = start == template.Levels[0].Start
+            var definition = start == template.Levels[level].Start
                 ? new NumberingDefinition(UniqueName(template.Name), template.Levels)
                 : new NumberingDefinition(
                     UniqueName(template.Name + "_" + start.ToString(CultureInfo.InvariantCulture)),
-                    [template.Levels[0] with { Start = start }, .. template.Levels.Skip(1)]);
+                    template.Levels.Select((each, index) => index == level ? each with { Start = start } : each).ToList());
 
             Numbering.Add(definition);
-            _listNames[(styleName, start)] = definition.Name;
+            _listNames[key] = definition.Name;
             return definition.Name;
         }
 
@@ -3032,18 +3045,51 @@ public sealed class OdtDocumentReader : IDocumentReader
             : (Length.FromPoints((before?.Points ?? 0) + (width?.Points ?? 0)), Length.FromPoints(-(width?.Points ?? 0)));
     }
 
-    private static ListBlock ReadList(ReadContext context, XElement list, string? parentStyle)
+    /// <summary>
+    /// Reads a list. ODF puts a list that starts below level 1 into lists whose items hold nothing but the next list
+    /// (they take no number): the inner list is read with its level. Paragraphs of a <c>text:list-header</c> have no
+    /// number either and stand between the parts of the list, which continue each other.
+    /// </summary>
+    private static List<Block> ReadList(ReadContext context, XElement list, string? parentStyle)
     {
         ReaderGuard.EnsureStack();
+        var result = new List<Block>();
+        var depth = list.Ancestors().TakeWhile(ancestor => ancestor.Name != Table + "table-cell" && ancestor.Name != XName.Get("text-box", OdtNamespaces.Draw))
+            .Count(ancestor => ancestor.Name == Text + "list");
         // A nested list without a style name continues the list of its parent.
         var styleName = list.Attribute(Text + "style-name")?.Value
             ?? (string.IsNullOrEmpty(parentStyle) ? string.Empty : parentStyle);
         var items = new List<ListItem>();
-        var start = context.ListDefinitions.GetValueOrDefault(styleName)?.Levels[0].Start ?? 1;
+        var level = Math.Min(depth, NumberingDefinition.MaxLevels - 1);
+        var start = context.ListDefinitions.GetValueOrDefault(styleName)?.Levels[level].Start ?? 1;
         var startRead = false;
 
-        foreach (var item in list.Elements(Text + "list-item"))
+        void CloseList()
         {
+            if (items.Count > 0)
+            {
+                // OF-B01: lists that use the same list style share one definition; the level follows from
+                // the nesting depth. Continuing a numbering across two lists needs text:continue-list,
+                // which stays a documented gap.
+                result.Add(new ListBlock(context.ListName(styleName, start, level), items));
+                items = [];
+            }
+        }
+
+        foreach (var item in list.Elements())
+        {
+            if (item.Name == Text + "list-header")
+            {
+                CloseList();
+                result.AddRange(ReadBlocks(context, item.Elements(), styleName));
+                continue;
+            }
+
+            if (item.Name != Text + "list-item")
+            {
+                continue;
+            }
+
             if (!startRead
                 && item.Attribute(Text + "start-value")?.Value is { } startValue
                 && int.TryParse(startValue, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedStart)
@@ -3054,16 +3100,22 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
 
             var itemBlocks = ReadBlocks(context, item.Elements(), styleName);
-            if (itemBlocks.Count > 0)
+            if (itemBlocks.Count > 0 && itemBlocks.All(block => block is ListBlock))
+            {
+                CloseList();
+                result.AddRange(itemBlocks.Cast<ListBlock>().Select(inner => new ListBlock(inner.NumberingName, inner.Items)
+                {
+                    NestingLevel = Math.Clamp(Math.Max(inner.NestingLevel, depth + 2), 1, ListBlock.MaxNestingLevel),
+                }));
+            }
+            else if (itemBlocks.Count > 0)
             {
                 items.Add(new ListItem(itemBlocks));
             }
         }
 
-        // OF-B01: lists that use the same list style share one definition; the level follows from
-        // the nesting depth. Continuing a numbering across two lists needs text:continue-list,
-        // which stays a documented gap.
-        return new ListBlock(context.ListName(styleName, start), items);
+        CloseList();
+        return result;
     }
 
     private static TableBlock ReadTable(ReadContext context, XElement table)
