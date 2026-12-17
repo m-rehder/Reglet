@@ -34,6 +34,7 @@ internal static class CorpusFindingChecks
             ReadsGrowingOdtFrames();
             ReadsEmptyOdtParagraphs();
             ReadsLandscapePages();
+            KeepsFormattingWithTabStops();
             Console.WriteLine("Corpus findings: all checks passed.");
             return 0;
         }
@@ -42,6 +43,22 @@ internal static class CorpusFindingChecks
             Console.Error.WriteLine("Corpus findings: " + exception);
             return 1;
         }
+    }
+
+    /// <summary>A paragraph with tab stops and formatting of its own over a named style kept only the named style in ODT.</summary>
+    private static void KeepsFormattingWithTabStops()
+    {
+        static ParagraphStyle Tabs() => new() { TabStops = [new TabStop(Length.FromPoints(100), TabStopAlignment.Right)] };
+        Require(Tabs() == Tabs() && Tabs().GetHashCode() == Tabs().GetHashCode() && Tabs() != new ParagraphStyle { TabStops = [] }, "Equal tab stops, equal styles.");
+
+        var document = new PortableDocument(new DocumentMetadata(), new Section(
+            new Paragraph(new TextRun("centred")) { Style = Tabs() with { StyleName = "Mine", Alignment = TextAlignment.Center } }))
+        {
+            Styles = [Tabs() with { StyleName = "Mine" }],
+        };
+        var docx = DocumentReader.Read(new MemoryStream(Write(document, DocumentFormat.Docx)), DocumentFormat.Docx).Document;
+        var odt = DocumentReader.Read(new MemoryStream(Write(docx, DocumentFormat.Odt)), DocumentFormat.Odt).Document;
+        Require(((Paragraph)odt.Sections[0].Blocks[0]).Style.Alignment == TextAlignment.Center, "The alignment is kept.");
     }
 
     private static string P(string text) => $"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>";

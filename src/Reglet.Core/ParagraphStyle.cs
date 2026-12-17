@@ -111,7 +111,7 @@ public sealed record ParagraphStyle
     public IReadOnlyList<TabStop>? TabStops
     {
         get => _tabStops;
-        init => _tabStops = value is null ? null : ModelCollections.Snapshot(value, nameof(TabStops));
+        init => _tabStops = value is null ? null : new TabStopList(ModelCollections.Snapshot(value, nameof(TabStops)));
     }
 
     /// <summary>
@@ -212,4 +212,23 @@ public sealed record ParagraphStyle
 
     /// <summary>Baseline shift of the runs (positive = up); null means the default.</summary>
     public Length? Position { get; init; }
+
+    /// <summary>
+    /// Compared by content: the equality of the record would otherwise depend on which copy of the list a style holds,
+    /// and the writers look their automatic styles up by the paragraph's style.
+    /// </summary>
+    private sealed class TabStopList(IReadOnlyList<TabStop> stops) : IReadOnlyList<TabStop>
+    {
+        public int Count => stops.Count;
+
+        public TabStop this[int index] => stops[index];
+
+        public IEnumerator<TabStop> GetEnumerator() => stops.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public override bool Equals(object? obj) => obj is TabStopList other && stops.SequenceEqual(other);
+
+        public override int GetHashCode() => stops.Aggregate(stops.Count, HashCode.Combine);
+    }
 }

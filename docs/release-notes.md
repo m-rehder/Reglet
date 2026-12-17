@@ -21,6 +21,12 @@
 - A picture in a text box is read, and lists, tables and boxes in it give their paragraphs (reported); they were dropped.
 - An empty numbered paragraph of DOCX keeps its number.
 
+### Writing ODT
+
+- **Fixed:** a paragraph with tab stops, a named style and formatting of its own (an alignment, say) lost that formatting in
+  ODT when its document had been read. `ParagraphStyle.TabStops` is now compared by content, so two styles with equal tab
+  stops are equal.
+
 ### PDF
 
 - Shapes and text boxes in table cells are drawn (reported and left out before), and turned shapes of a group are turned.
