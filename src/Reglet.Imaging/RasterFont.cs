@@ -678,7 +678,15 @@ internal sealed class FontCache(FontCollection fonts, Func<PdfStreamValue, byte[
     {
         if (!_standIns.TryGetValue(face, out var program))
         {
-            program = TrueTypeProgram.Load(face.Data) as TrueTypeProgram;
+            try
+            {
+                program = TrueTypeProgram.Load(face.Data) as TrueTypeProgram;
+            }
+            catch (FontException)
+            {
+                // An installed font removed since the fonts were listed: the next of its class stands in.
+            }
+
             _standIns[face] = program;
         }
 

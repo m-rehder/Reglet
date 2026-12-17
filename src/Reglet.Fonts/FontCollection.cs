@@ -69,7 +69,7 @@ public sealed class FontCollection
             throw new FontException("The font directory could not be read.", exception);
         }
 
-        var faces = LoadUsable(files, out var readError);
+        var faces = LoadUsable(files, installed: false, out var readError);
         if (faces.Count == 0 && readError is not null)
         {
             // Not one font file could be read (no permission, an I/O error): that is no empty directory.
@@ -84,6 +84,7 @@ public sealed class FontCollection
     /// Files that are not TrueType outlines or are corrupted are skipped; directories that cannot be read are ignored.
     /// When several fonts claim the same family and style, the one whose weight is closest to 400 (700 for bold) wins,
     /// then the one with a plain style name (Regular, Bold, Italic, …), then the first in file order.
+    /// A font's data is read when it is first needed; a font removed before that then gives a <see cref="FontException"/>.
     /// </summary>
     public static FontCollection FromSystem() => FromDirectories(SystemFontDirectories());
 
@@ -106,23 +107,32 @@ public sealed class FontCollection
                 continue;
             }
 
-            faces.AddRange(LoadUsable(files, out _));
+            faces.AddRange(LoadUsable(files, installed: true, out _));
         }
 
         return Choose(faces);
     }
 
-    /// <summary>The fonts of the files that can be used; CFF outlines, broken files and unreadable files are skipped.</summary>
-    private static List<FontFace> LoadUsable(IEnumerable<string> files, out Exception? readError)
+    /// <summary>
+    /// The fonts of the files that can be used, installed ones without their data; CFF outlines, broken files and
+    /// unreadable files are skipped.
+    /// </summary>
+    private static List<FontFace> LoadUsable(IEnumerable<string> files, bool installed, out Exception? readError)
     {
         var faces = new List<FontFace>();
         readError = null;
         foreach (var file in files)
         {
-            IReadOnlyList<byte[]> members;
+            byte[] data;
+            IReadOnlyList<int>? offsets;
             try
             {
-                members = TrueTypeFont.CollectionMembers(File.ReadAllBytes(file));
+                data = File.ReadAllBytes(file);
+                offsets = TrueTypeFont.CollectionOffsets(data);
+                foreach (var start in offsets ?? [])
+                {
+                    TrueTypeFont.MemberTables(data, start); // one broken directory skips the whole file
+                }
             }
             catch (Exception exception) when (exception is FontException or IOException or UnauthorizedAccessException)
             {
@@ -130,11 +140,12 @@ public sealed class FontCollection
                 continue;
             }
 
-            foreach (var member in members)
+            for (var index = 0; index < (offsets?.Count ?? 1); index++)
             {
                 try
                 {
-                    faces.Add(FontFace.Load(member));
+                    faces.Add(installed ? FontFace.Installed(data, offsets?[index] ?? 0, file, index)
+                        : FontFace.Of(offsets is null ? data : TrueTypeFont.ExtractMember(data, offsets[index])));
                 }
                 catch (Exception exception) when (exception is FontException or UnsupportedFeatureException or DocumentValidationException)
                 {

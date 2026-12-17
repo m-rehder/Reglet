@@ -85,6 +85,15 @@ internal static partial class RasterChecks
         // Helvetica by its class: any sans family the collection holds.
         var helvetica = DrawText(ShowA, ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"], FontCollection.Empty.Add("Arimo", FontFace.Load(TestTrueType())));
         Require(helvetica.Is(20, 62, 0, 0, 0), "Helvetica drawn with a sans family");
+
+        // An installed font removed since the fonts were listed: the next font of the class stands in.
+        var directory = Directory.CreateTempSubdirectory("reglet-standin-");
+        File.WriteAllBytes(Path.Combine(directory.FullName, "gone.ttf"), TestTrueType());
+        var gone = FontCollection.FromDirectories([directory.FullName]);
+        directory.Delete(recursive: true);
+        var next = DrawText(ShowA, ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"],
+            FontCollection.Empty.Add("Helvetica", gone.GetFaces(gone.Families.First())[0]).Add("Arimo", FontFace.Load(TestTrueType())));
+        Require(next.Is(20, 62, 0, 0, 0) && next.Image.Warnings.Count == helvetica.Image.Warnings.Count, "the next installed font stands in for one that is gone");
     }
 
     private static void TextStateAndModes()

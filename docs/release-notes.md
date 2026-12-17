@@ -52,6 +52,12 @@ breaks of items apply to their row. The text keeps the order of the document. `s
 - A PNG with damaged data no longer stops the whole PDF (also HTML laid out with CSS, page images and XPS): its place stays
   empty and a warning names it. `UnsupportedContentBehavior.Fail` refuses it as before, now with `UnsupportedFeatureException`.
 
+### Fonts
+
+- `FontCollection.FromSystem` no longer keeps every installed font in memory, about a gigabyte on macOS: a font is read when
+  it is first used and stays from then on. This also applies to drawing PDF pages and writing XPS without fonts of your own.
+  A font removed before its first use gives a `FontException`. `FromDirectory` still loads its fonts at once.
+
 ## 1.17.0
 
 Faults found by reading about 5,000 real files (the test files of Apache POI, the Open XML SDK and LibreOffice).

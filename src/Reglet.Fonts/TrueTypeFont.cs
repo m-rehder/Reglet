@@ -322,10 +322,35 @@ internal sealed class TrueTypeFont
 
     /// <summary>
     /// Copies one font of a collection, whose table offsets count from the start of the collection, into a file of its
-    /// own. Its tables together cannot be larger than the file: a font whose records all point at one large table
-    /// would otherwise take that many copies of it.
+    /// own.
     /// </summary>
     internal static byte[] ExtractMember(byte[] data, int offset)
+    {
+        var tables = MemberTables(data, offset);
+        var directory = 12 + (tables.Count * 16);
+        var result = new byte[directory + tables.Sum(table => (table.Length + 3) & ~3)];
+        data.AsSpan(offset, 12).CopyTo(result);
+        var position = directory;
+        for (var table = 0; table < tables.Count; table++)
+        {
+            var (record, tableOffset, length) = tables[table];
+            var target = 12 + (table * 16);
+            data.AsSpan(record, 8).CopyTo(result.AsSpan(target, 8));
+            BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(target + 8, 4), (uint)position);
+            BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(target + 12, 4), (uint)length);
+            data.AsSpan(tableOffset, length).CopyTo(result.AsSpan(position));
+            position += (length + 3) & ~3;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The tables of one font of a collection. Together they cannot be larger than the file: a font whose records all
+    /// point at one large table would otherwise take that many copies of it.
+    /// </summary>
+    /// <exception cref="FontException">The directory or a table lies outside the file, or the tables are too large.</exception>
+    internal static List<(int Record, int Offset, int Length)> MemberTables(byte[] data, int offset)
     {
         var numTables = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset + 4, 2));
         var directory = 12 + (numTables * 16);
@@ -354,21 +379,7 @@ internal sealed class TrueTypeFont
             }
         }
 
-        var result = new byte[size];
-        data.AsSpan(offset, 12).CopyTo(result);
-        var position = directory;
-        for (var table = 0; table < tables.Count; table++)
-        {
-            var (record, tableOffset, length) = tables[table];
-            var target = 12 + (table * 16);
-            data.AsSpan(record, 8).CopyTo(result.AsSpan(target, 8));
-            BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(target + 8, 4), (uint)position);
-            BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(target + 12, 4), (uint)length);
-            data.AsSpan(tableOffset, length).CopyTo(result.AsSpan(position));
-            position += (length + 3) & ~3;
-        }
-
-        return result;
+        return tables;
     }
 
     private static (int Offset, int Length) Require(

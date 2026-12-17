@@ -258,6 +258,8 @@ internal static class EastAsianFontChecks
             File.WriteAllBytes(Path.Combine(directory.FullName, "fonts.ttc"), ttc);
             var collection = FontCollection.FromDirectory(directory.FullName);
             Require(collection.Contains("LatinSans UI") && collection.Contains("KanjiSans"), "A directory's collection adds every font of it.");
+            Require(FontCollection.FromDirectories([directory.FullName]).GetFaces("LatinSans UI")[0].Data.AsSpan().SequenceEqual(picked.Data),
+                "An installed font of a collection is read as that one font.");
             var (used, _) = Pdf(Document(new TextRun("Hello" + Japanese) { EastAsianFontFamily = "KanjiSans" }, DocumentDefaults.Default with { FontFamily = "LatinSans" }), collection);
             Require(used.Count == 2, "The PDF draws with fonts from a collection.");
         }

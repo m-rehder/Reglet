@@ -7,12 +7,26 @@ namespace Reglet;
 /// </summary>
 public sealed class FontFace
 {
-    private readonly byte[] _data;
+    private readonly int _embeddingFlags;
 
-    private FontFace(byte[] data, TrueTypeFont font)
+    // shortcut: an installed font stays in memory once used, give it back when a process that uses many of them needs that.
+    private readonly Lazy<TrueTypeFont> _font;
+
+    private FontFace(TrueTypeFont font, Lazy<TrueTypeFont> source)
     {
-        _data = data;
-        Font = font;
+        _font = source;
+        _embeddingFlags = font.EmbeddingFlags;
+        FamilyName = font.FamilyName;
+        StyleName = font.SubfamilyName;
+        PostScriptName = font.PostScriptName;
+        Weight = font.WeightClass;
+        IsBold = font.IsBold;
+        IsItalic = font.IsItalic;
+        GlyphCount = font.NumGlyphs;
+        UnitsPerEm = font.UnitsPerEm;
+        Ascent = font.Ascender;
+        Descent = -font.Descender;
+        LineGap = font.LineGap;
 
         Embedding = (font.EmbeddingFlags & 0xF) switch
         {
@@ -25,37 +39,37 @@ public sealed class FontFace
     }
 
     /// <summary>Family name per font file (typographic family, otherwise name ID 1).</summary>
-    public string FamilyName => Font.FamilyName;
+    public string FamilyName { get; }
 
     /// <summary>Style name per font file, e.g. "Bold Italic".</summary>
-    public string StyleName => Font.SubfamilyName;
+    public string StyleName { get; }
 
     /// <summary>PostScript name per font file.</summary>
-    public string PostScriptName => Font.PostScriptName;
+    public string PostScriptName { get; }
 
     /// <summary>Weight (100–900; 400 = normal, 700 = bold).</summary>
-    public int Weight => Font.WeightClass;
+    public int Weight { get; }
 
     /// <summary>Whether the file contains a bold style.</summary>
-    public bool IsBold => Font.IsBold;
+    public bool IsBold { get; }
 
     /// <summary>Whether the file contains an italic or oblique style.</summary>
-    public bool IsItalic => Font.IsItalic;
+    public bool IsItalic { get; }
 
     /// <summary>Number of glyphs.</summary>
-    public int GlyphCount => Font.NumGlyphs;
+    public int GlyphCount { get; }
 
     /// <summary>Font design units per em (<c>head.unitsPerEm</c>).</summary>
-    public int UnitsPerEm => Font.UnitsPerEm;
+    public int UnitsPerEm { get; }
 
     /// <summary>Ascender above the baseline in font units (<c>hhea.ascender</c>), as the PDF writer uses it.</summary>
-    public int Ascent => Font.Ascender;
+    public int Ascent { get; }
 
     /// <summary>Descender below the baseline in font units, as a positive value (<c>-hhea.descender</c>).</summary>
-    public int Descent => -Font.Descender;
+    public int Descent { get; }
 
     /// <summary>Extra gap between lines in font units (<c>hhea.lineGap</c>).</summary>
-    public int LineGap => Font.LineGap;
+    public int LineGap { get; }
 
     /// <summary>Embedding right per OS/2 <c>fsType</c>.</summary>
     public FontEmbeddingPermission Embedding { get; }
@@ -64,16 +78,16 @@ public sealed class FontFace
     /// whether the outlines may be embedded: not for a restricted license and not
     /// if the font only allows bitmap embedding (fsType bit 9).
     /// </summary>
-    public bool CanEmbed => Embedding != FontEmbeddingPermission.Restricted && (Font.EmbeddingFlags & 0x200) == 0;
+    public bool CanEmbed => Embedding != FontEmbeddingPermission.Restricted && (_embeddingFlags & 0x200) == 0;
 
     /// <summary>Whether the font may be reduced to the used glyphs when embedding (fsType bit 8 not set).</summary>
-    public bool AllowsSubsetting => (Font.EmbeddingFlags & 0x100) == 0;
+    public bool AllowsSubsetting => (_embeddingFlags & 0x100) == 0;
 
-    /// <summary>The parsed font for the writers.</summary>
-    internal TrueTypeFont Font { get; }
+    /// <summary>The parsed font for the writers; an installed one is read when it is first needed.</summary>
+    internal TrueTypeFont Font => _font.Value;
 
     /// <summary>The unchanged bytes of the font file.</summary>
-    internal byte[] Data => _data;
+    internal byte[] Data => Font.Data;
 
     /// <summary>Loads and validates a font from bytes; of a collection (<c>.ttc</c>) its first font. The bytes are copied.</summary>
     /// <exception cref="FontException">The file is corrupted.</exception>
@@ -110,7 +124,32 @@ public sealed class FontFace
     public static IReadOnlyList<FontFace> LoadCollectionFile(string path)
         => TrueTypeFont.CollectionMembers(ReadFile(path)).Select(Of).ToList();
 
-    private static FontFace Of(byte[] data) => new(data, TrueTypeFont.Load(data));
+    /// <summary>The font of a single font's bytes, which are kept without a copy.</summary>
+    internal static FontFace Of(byte[] data)
+    {
+        var font = TrueTypeFont.Load(data);
+        return new FontFace(font, new Lazy<TrueTypeFont>(font));
+    }
+
+    /// <summary>
+    /// A font of a file (of a collection the one at <paramref name="start"/>) without its data, which is read from there
+    /// again when it is needed: the installed fonts are hundreds of megabytes, of which a document takes a few.
+    /// </summary>
+    internal static FontFace Installed(byte[] data, int start, string path, int index)
+        => new(TrueTypeFont.Load(data, start), new Lazy<TrueTypeFont>(() => ReadInstalled(path, index), LazyThreadSafetyMode.PublicationOnly));
+
+    private static TrueTypeFont ReadInstalled(string path, int index)
+    {
+        var data = ReadFile(path);
+        if (TrueTypeFont.CollectionOffsets(data) is not { } offsets)
+        {
+            return TrueTypeFont.Load(data);
+        }
+
+        return index < offsets.Count
+            ? TrueTypeFont.Load(TrueTypeFont.ExtractMember(data, offsets[index]))
+            : throw new FontException($"The font file '{Path.GetFileName(path)}' has changed since the fonts were listed.");
+    }
 
     /// <summary>The font of a file, of a collection its first one (only that one is copied out).</summary>
     private static FontFace First(byte[] data)

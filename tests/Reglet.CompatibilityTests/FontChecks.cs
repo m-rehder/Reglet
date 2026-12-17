@@ -231,6 +231,23 @@ internal static class FontChecks
             Require(collection.Count == 2, "System font directories load recursively without duplicates: " + collection.Count);
             Require(collection.Families.OrderBy(name => name, StringComparer.Ordinal).SequenceEqual(["SysOne", "SysTwo"]),
                 "Broken files and repeated directories are skipped.");
+
+            // Every installed font stayed in memory, about a gigabyte on macOS: its data is now read when it is needed.
+            var one = collection.GetFaces("SysOne")[0];
+            Require(one.Supports('A') && one.Data.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(root.FullName, "one.ttf"))),
+                "An installed font gives its file.");
+            var chosen = FontCollection.FromDirectory(sub.FullName);
+            File.Delete(Path.Combine(root.FullName, "one.ttf"));
+            File.Delete(Path.Combine(sub.FullName, "two.ttf"));
+            Require(one.Supports('A') && chosen.GetFaces("SysTwo")[0].Supports('A'), "A font in use and those of a given directory stay.");
+            try
+            {
+                collection.GetFaces("SysTwo")[0].Supports('A');
+                throw new InvalidOperationException("an installed font that is gone is an error of its own");
+            }
+            catch (FontException)
+            {
+            }
         }
         finally
         {
