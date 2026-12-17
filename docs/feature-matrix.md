@@ -748,7 +748,7 @@ placed by their offsets; written on the diagram path.
 - [x] Tests (`PositionedAreaChecks`)
 - [x] Swift port (2026-12-02, Reglet-Swift 1.11.0)
 - [x] Floating areas (wrap, offsets, anchors, alignments) in PDF, DOCX (also in headers and footers) and ODT; groups and canvases of DOCX read as areas (2026-12-16)
-- [ ] Swift port of the floating areas and of reading groups
+- [x] Swift port of the floating areas and of reading groups (2026-12-16)
 - [ ] Reading `draw:g` from ODT (reported)
 
 ## Equations
