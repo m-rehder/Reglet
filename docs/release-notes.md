@@ -12,6 +12,15 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### CSS fallbacks in HTML
+
+- **Fixed:** an invalid or unsupported value no longer takes away the valid one before it: `width: 300px; width: min(100%, 20em)`
+  gives 300 px, as in a browser that does not know `min()`. The last value used to win before it was checked, also across rules
+  and against the `style` attribute. A gradient in `background` leaves the colour before it.
+- A shorthand with a wrong word (`border: 1px sold red`) is left out whole, as in a browser; a link with an invalid `color` stays blue.
+- `!important` in a `style` attribute no longer makes its value invalid; it still has no priority of its own.
+- `HtmlDocumentReader` keeps the value before one with a function it does not know, such as `calc()` or `rgba()`.
+
 ### Shapes and text boxes of ODT files
 
 - Groups (`draw:g`) are read as a `PositionedArea` with their text, shapes, pictures and form fields; they were dropped.

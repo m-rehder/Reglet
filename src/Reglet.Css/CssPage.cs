@@ -132,12 +132,12 @@ internal static class CssPage
         var rules = new List<CssPageRule>();
         foreach (var (selectors, body, boxes) in Rules(root, warn))
         {
-            var declarations = HtmlStyles.Declarations(body);
+            var declarations = HtmlStyles.AllDeclarations(body);
 
             // Margin boxes inherit from the page context; its other properties (border, padding, width) belong to the page box.
             var context = string.Join(';', body.Split(';').Where(part => part.IndexOf(':', StringComparison.Ordinal) is > 0 and var colon
                 && CssCascade.IsInherited(part[..colon].Trim().ToLowerInvariant())));
-            if (declarations.Keys.Any(property => property.StartsWith("background", StringComparison.Ordinal)))
+            if (declarations.Exists(declaration => declaration.Key.StartsWith("background", StringComparison.Ordinal)))
             {
                 warn("HTML to PDF: the background of @page is not drawn.");
             }

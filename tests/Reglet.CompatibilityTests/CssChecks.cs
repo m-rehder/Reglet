@@ -13,6 +13,7 @@ internal static class CssChecks
         {
             WritesText();
             ResetsLetterSpacing();
+            KeepsTheValidValue();
             DrawsTheBoxModel();
             CollapsesMargins();
             CentresAndSizesBoxes();
@@ -106,6 +107,46 @@ internal static class CssChecks
         var after = RightEdge("<span style='letter-spacing: 3pt'>X</span>");
         var plain = RightEdge("X");
         Require(Math.Abs(after - plain) <= 1, $"text after letter-spacing ends at {after}, without at {plain}");
+    }
+
+    /// <summary>An invalid or unknown value leaves the valid one before it, in one rule, over several and in the style attribute.</summary>
+    private static void KeepsTheValidValue()
+    {
+        // A red box of 40 x 40 at the top left, each time with a later declaration that does not count.
+        const string Box = "background-color: red; width: 40pt; height: 40pt; border: 4pt solid blue; box-sizing: border-box";
+        foreach (var wrong in new[]
+        {
+            "width: min(1pt, 2pt)", "width: 10", "height: calc(1pt + 2pt)", "background-color: color-mix(in srgb, red, blue)", "background-color: rde",
+            "background: linear-gradient(red, blue)", "background: nonsense", "border: 1pt wrong green", "border: 1pt 2pt solid green", "background: green blue", "border: 1pt solid var(--x)", "border-color: green wrong",
+            "border-width: 1pt x", "box-sizing: other", "float: middle", "display: other", "font: 12x serif", "width: revert; width: 40pt",
+            "width: 7pt; width: 40pt !important",
+        })
+        {
+            foreach (var html in new[]
+            {
+                $"<style>{Square} div {{ {Box}; {wrong} }}</style><div></div>",
+                $"<style>{Square} div {{ {Box} }} div.a {{ {wrong} }}</style><div class=a></div>",
+                $"<style>{Square}</style><div style='{Box}; {wrong}'></div>",
+                $"<style>{Square} div {{ {Box} }}</style><div style='{wrong}'></div>",
+            })
+            {
+                var page = Page(Write(html).Pdf);
+                Require(page.Is(20, 20, 255, 0, 0) && page.Is(2, 20, 0, 0, 255) && page.Is(38, 38, 0, 0, 255) && page.Is(42, 20, 255, 255, 255)
+                    && page.Is(20, 42, 255, 255, 255), $"the valid value stays before {wrong}: {html}");
+            }
+        }
+
+        // What is valid still replaces what is before it, the keywords of every property as well.
+        var plain = Page(Write($"<style>{Square} div {{ {Box}; width: 100pt; max-width: 5pt; max-width: initial; border: currentcolor 4pt solid }}</style><div></div>").Pdf);
+        Require(plain.Is(90, 20, 255, 0, 0) && plain.Is(98, 20, 0, 0, 0), "later valid values win");
+        var cleared = Write($"<style>{Square} div {{ {Box}; background: url(x.png); background: none }}</style><div></div>");
+        Require(Page(cleared.Pdf).Is(20, 20, 255, 255, 255) && cleared.Result.Warnings.Count == 0, "a replaced value reports nothing");
+        var flex = Page(Write($"<style>{Square} div {{ display: flex; display: other }} p {{ margin: 0; width: 40pt; height: 40pt; background: red }}</style><div><p></p><p></p></div>").Pdf);
+        Require(flex.Is(60, 20, 255, 0, 0) && flex.Is(20, 60, 255, 255, 255), "an unknown display leaves flex");
+        var link = Page(Write($"<style>{Square} a {{ font: 40pt Helvetica; color: rde; text-decoration: wrong; font: wrong 2pt Courier }}</style><a href=x>HHH</a>").Pdf);
+        Require(Enumerable.Range(0, 60 * 100).Count(i => link.Is(i % 100, i / 100, 0, 0, 238)) > 200, "a link with an invalid colour keeps its blue and its size");
+        var page2 = Texts(Write("<style>@page { size: 200pt 300pt; size: 5furlong; @top-center { content: 'A'; content: counter(page) } }</style><p>x</p>").Pdf);
+        Require(page2[0].Contains('1', StringComparison.Ordinal), "margin box content");
     }
 
     private static void DrawsTheBoxModel()

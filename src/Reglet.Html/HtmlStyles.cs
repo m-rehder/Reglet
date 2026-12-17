@@ -16,9 +16,10 @@ internal static class HtmlStyles
 
     private static readonly double[] FontSizes = [8, 10, 12, 14, 18, 24, 36];
 
-    internal static Dictionary<string, string> Declarations(string? style)
+    /// <summary>The declarations of a style in their order, also several of one property.</summary>
+    internal static List<KeyValuePair<string, string>> AllDeclarations(string? style)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var result = new List<KeyValuePair<string, string>>();
         if (string.IsNullOrWhiteSpace(style))
         {
             return result;
@@ -27,13 +28,39 @@ internal static class HtmlStyles
         foreach (var part in style.Split(';'))
         {
             var colon = part.IndexOf(':', StringComparison.Ordinal);
-            if (colon > 0)
+            if (colon > 0 && ImportantLess(part[(colon + 1)..]) is { Length: > 0 } value)
             {
-                result[part[..colon].Trim().ToLowerInvariant()] = part[(colon + 1)..].Trim();
+                result.Add(new(part[..colon].Trim().ToLowerInvariant(), value));
             }
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The last value of each property. A function the reader does not know (<c>calc()</c>, <c>rgba()</c>, a gradient) leaves the
+    /// value before it, which authors write for such readers.
+    /// </summary>
+    internal static Dictionary<string, string> Declarations(string? style)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, value) in AllDeclarations(style))
+        {
+            if (!value.Contains('(', StringComparison.Ordinal) || ParseColor(value) is not null || !result.ContainsKey(name))
+            {
+                result[name] = value;
+            }
+        }
+
+        return result;
+    }
+
+    // shortcut: !important is read as a normal declaration, so an inline style still wins; real !important ordering when a
+    // document relies on it.
+    private static string ImportantLess(string value)
+    {
+        var bang = value.IndexOf('!', StringComparison.Ordinal);
+        return (bang >= 0 && value[(bang + 1)..].Trim().Equals("important", StringComparison.OrdinalIgnoreCase) ? value[..bang] : value).Trim();
     }
 
     internal static Color? ParseColor(string? value)

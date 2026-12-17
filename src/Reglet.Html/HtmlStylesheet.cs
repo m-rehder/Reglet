@@ -108,15 +108,9 @@ internal static class HtmlStylesheet
                 continue;
             }
 
-            var merged = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var (name, value) in list.OrderBy(rule => rule.Selector.Specificity).SelectMany(rule => rule.Declarations)
-                .Concat(HtmlStyles.Declarations(element.Attribute("style"))))
-            {
-                merged.Remove(name);
-                merged[name] = value;
-            }
-
-            element.Attributes["style"] = string.Join(";", merged.Select(pair => pair.Key + ":" + pair.Value));
+            // All of them: which value of a property is valid, so which one wins, is known where it is read.
+            element.Attributes["style"] = string.Join(";", list.OrderBy(rule => rule.Selector.Specificity).SelectMany(rule => rule.Declarations)
+                .Concat(HtmlStyles.AllDeclarations(element.Attribute("style"))).Select(pair => pair.Key + ":" + pair.Value));
         }
     }
 
@@ -213,10 +207,7 @@ internal static class HtmlStylesheet
             }
             else
             {
-                var declarations = HtmlStyles.Declarations(body)
-                    .Select(pair => new KeyValuePair<string, string>(pair.Key, ImportantLess(pair.Value)))
-                    .Where(pair => pair.Value.Length > 0)
-                    .ToList();
+                var declarations = HtmlStyles.AllDeclarations(body);
                 foreach (var text in prelude.Split(','))
                 {
                     if (ParseSelector(text) is { } selector)
@@ -249,14 +240,6 @@ internal static class HtmlStylesheet
         }
 
         return css.Length;
-    }
-
-    // shortcut: !important is read as a normal declaration, so an inline style still wins; real !important ordering when a
-    // document relies on it.
-    private static string ImportantLess(string value)
-    {
-        var bang = value.IndexOf('!', StringComparison.Ordinal);
-        return (bang >= 0 && value[(bang + 1)..].Trim().Equals("important", StringComparison.OrdinalIgnoreCase) ? value[..bang] : value).Trim();
     }
 
     private static Selector? ParseSelector(string text)

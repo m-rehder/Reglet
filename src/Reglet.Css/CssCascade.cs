@@ -78,7 +78,7 @@ internal static class CssCascade
 
         Contextual(element, declarations);
         Presentational(element, declarations);
-        declarations.AddRange(HtmlStyles.Declarations(element.Attribute("style")));
+        Author(HtmlStyles.AllDeclarations(element.Attribute("style")), declarations);
         if (element.Attributes.ContainsKey("hidden"))
         {
             declarations.Add(new("display", "none"));
@@ -95,11 +95,19 @@ internal static class CssCascade
             }
         }
 
-        foreach (var (property, value) in declarations)
+        // Only the last declaration of a property reports what it leaves out, not those it replaces.
+        var last = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < declarations.Count; i++)
         {
+            last[declarations[i].Key] = i;
+        }
+
+        for (var i = 0; i < declarations.Count; i++)
+        {
+            var (property, value) = declarations[i];
             if (property != "font-size")
             {
-                Apply(style, parent, property, value, rootFontSize, warn, sizeOnly: false);
+                Apply(style, parent, property, value, rootFontSize, last[property] == i ? warn : _ => { }, sizeOnly: false);
             }
         }
 
@@ -117,30 +125,43 @@ internal static class CssCascade
             style.BaselineShift += parent.BaselineShift;
         }
 
-        if (element.Name == "a" && element.Attribute("href") is not null && !declarations.Any(pair => pair.Key is "color"))
-        {
-            style.Color = new Color(0, 0, 0xEE);
-        }
-
-        if (element.Name == "a" && element.Attribute("href") is not null
-            && !declarations.Any(pair => pair.Key is "text-decoration" or "text-decoration-line"))
-        {
-            style.Decorations |= CssDecoration.Underline;
-        }
-
         return style;
+    }
+
+    /// <summary>
+    /// Adds the author's declarations, also several of one property: an invalid value leaves the one before it. A keyword like
+    /// <c>initial</c> is always valid, so the author's values before it go.
+    /// </summary>
+    private static void Author(List<KeyValuePair<string, string>> author, List<KeyValuePair<string, string>> declarations)
+    {
+        var start = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < author.Count; i++)
+        {
+            if (author[i].Value.ToLowerInvariant() is "inherit" or "initial" or "unset" or "revert" or "revert-layer")
+            {
+                start[author[i].Key] = i;
+            }
+        }
+
+        declarations.AddRange(author.Where((pair, i) => i >= start.GetValueOrDefault(pair.Key)));
     }
 
     /// <summary>The style of the root above <c>html</c>: the initial values, a 16 px serif font.</summary>
     public static CssStyle Root() => new() { Display = CssDisplay.Block };
 
-    /// <summary>The rules of the default style sheet that depend on the ancestors: nested lists.</summary>
+    /// <summary>The rules of the default style sheet that depend on the attributes or the ancestors: links, table cells, nested lists.</summary>
     private static void Contextual(HtmlNode element, List<KeyValuePair<string, string>> declarations)
     {
         if (element.Name is "td" or "th")
         {
             CellAttributes(element, declarations);
             return;
+        }
+
+        if (element.Name == "a" && element.Attribute("href") is not null)
+        {
+            declarations.Add(new("color", "#0000ee"));
+            declarations.Add(new("text-decoration", "underline"));
         }
 
         if (element.Name is not ("ul" or "ol" or "menu" or "dir"))
@@ -376,6 +397,10 @@ internal static class CssCascade
                 {
                     style.Color = color ?? style.Color;
                 }
+                else if (keyword == "currentcolor")
+                {
+                    style.Color = parent.Color;
+                }
 
                 break;
             case "font-family":
@@ -501,12 +526,12 @@ internal static class CssCascade
             case "border":
                 for (var side = 0; side < 4; side++)
                 {
-                    style.Border[side] = Border(keyword, style.FontSize, rootFontSize);
+                    style.Border[side] = Border(keyword, style.Border[side], style.FontSize, rootFontSize);
                 }
 
                 break;
             case "border-top" or "border-right" or "border-bottom" or "border-left":
-                style.Border[Side(property)] = Border(keyword, style.FontSize, rootFontSize);
+                style.Border[Side(property)] = Border(keyword, style.Border[Side(property)], style.FontSize, rootFontSize);
                 break;
             case "border-width" or "border-style" or "border-color":
                 BorderPart(style, property[7..], CssValues.Words(text), rootFontSize, Enumerable.Range(0, 4).ToArray());
@@ -562,8 +587,13 @@ internal static class CssCascade
                 style.BorderBox = keyword == "border-box" || (keyword != "content-box" && style.BorderBox);
                 break;
             case "vertical-align":
-                VerticalAlign(style, parent, keyword, rootFontSize);
-                style.VerticalAlign = keyword;
+                if (keyword is "baseline" or "sub" or "super" or "top" or "text-top" or "middle" or "bottom" or "text-bottom"
+                    || Length(keyword) is { IsAuto: false, IsNone: false })
+                {
+                    VerticalAlign(style, parent, keyword, rootFontSize);
+                    style.VerticalAlign = keyword;
+                }
+
                 break;
             case "border-collapse":
                 style.BorderCollapse = keyword == "collapse" || (keyword != "separate" && style.BorderCollapse);
@@ -596,7 +626,14 @@ internal static class CssCascade
                 style.AvoidBreakInside = keyword is "avoid" or "avoid-page" || (keyword != "auto" && style.AvoidBreakInside);
                 break;
             case "float":
-                style.Float = keyword;
+                style.Float = keyword switch
+                {
+                    "none" or "left" or "right" => keyword,
+                    "inline-start" => "left",
+                    "inline-end" => "right",
+                    _ => style.Float,
+                };
+
                 break;
             case "clear":
                 if (keyword is "none" or "left" or "right" or "both")
@@ -613,7 +650,13 @@ internal static class CssCascade
 
                 break;
             case "flex-direction" or "flex-wrap" or "flex-flow":
-                foreach (var word in CssValues.Words(keyword))
+                var flow = CssValues.Words(keyword);
+                if (!flow.TrueForAll(word => word is "row" or "row-reverse" or "column" or "column-reverse" or "nowrap" or "wrap" or "wrap-reverse"))
+                {
+                    break;
+                }
+
+                foreach (var word in flow)
                 {
                     if (word is "row" or "row-reverse" or "column" or "column-reverse" && property != "flex-wrap")
                     {
@@ -846,10 +889,8 @@ internal static class CssCascade
 
     private static void Display(CssStyle style, string keyword, Action<string> warn)
     {
-        style.FlowRoot = false;
-        style.InlineTable = false;
-        style.FlexContainer = false;
-        style.GridContainer = false;
+        var before = (style.FlowRoot, style.InlineTable, style.FlexContainer, style.GridContainer);
+        (style.FlowRoot, style.InlineTable, style.FlexContainer, style.GridContainer) = (false, false, false, false);
         switch (keyword)
         {
             case "none":
@@ -915,6 +956,7 @@ internal static class CssCascade
                 style.GridContainer = true;
                 break;
             default:
+                (style.FlowRoot, style.InlineTable, style.FlexContainer, style.GridContainer) = before;
                 warn($"HTML to PDF: display '{keyword}' is not known; the box keeps its display.");
                 break;
         }
@@ -922,7 +964,15 @@ internal static class CssCascade
 
     private static void FontSize(CssStyle style, CssStyle parent, string keyword, double rootFontSize)
     {
-        double? size = keyword switch
+        if (FontSize(parent, keyword, rootFontSize) is { } points)
+        {
+            style.FontSize = Math.Clamp(points, 0.1, 10_000);
+        }
+    }
+
+    /// <summary>A font size in points, null for a value that is none.</summary>
+    private static double? FontSize(CssStyle parent, string keyword, double rootFontSize)
+        => keyword switch
         {
             "xx-small" => 9 * CssValues.Pixel,
             "x-small" => 10 * CssValues.Pixel,
@@ -941,11 +991,6 @@ internal static class CssCascade
                 _ => null,
             },
         };
-        if (size is { } points)
-        {
-            style.FontSize = Math.Clamp(points, 0.1, 10_000);
-        }
-    }
 
     private static void FontWeight(CssStyle style, CssStyle parent, string keyword)
     {
@@ -982,6 +1027,13 @@ internal static class CssCascade
         }
 
         var parts = words[sizeIndex].Split('/', 2);
+        if (FontSize(parent, parts[0].ToLowerInvariant(), rootFontSize) is null || !words.Take(sizeIndex).All(word => CssValues.Number(word) is not null
+            || word.ToLowerInvariant() is "normal" or "italic" or "oblique" or "small-caps" or "bold" or "bolder" or "lighter"
+            || word.EndsWith("condensed", StringComparison.OrdinalIgnoreCase) || word.EndsWith("expanded", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
         if (sizeOnly)
         {
             FontSize(style, parent, parts[0].ToLowerInvariant(), rootFontSize);
@@ -1047,6 +1099,12 @@ internal static class CssCascade
                 "line-through" => CssDecoration.LineThrough,
                 _ => CssDecoration.None,
             };
+            if (word is not ("underline" or "overline" or "line-through" or "none" or "blink" or "solid" or "double" or "dotted" or "dashed" or "wavy"
+                    or "auto" or "from-font") && !word.Contains('(', StringComparison.Ordinal) && !CssValues.TryColor(word, out _)
+                && CssValues.Length(word, style.FontSize, style.FontSize) is null)
+            {
+                return;
+            }
         }
 
         // Decorations propagate to the descendants; none on a child does not take away its parent's.
@@ -1085,22 +1143,32 @@ internal static class CssCascade
         (sides[0], sides[1], sides[2], sides[3]) = (top!.Value, right!.Value, bottom!.Value, left!.Value);
     }
 
-    private static CssBorder Border(string value, double fontSize, double rootFontSize)
+    /// <summary>
+    /// A border shorthand, or <paramref name="before"/> when a word of it is not valid. A function that is not known (a colour of
+    /// <c>var()</c>) only leaves a border that is drawn; without one the rest of the shorthand counts.
+    /// </summary>
+    private static CssBorder Border(string value, CssBorder before, double fontSize, double rootFontSize)
     {
         var border = new CssBorder(3 * CssValues.Pixel, CssBorderStyle.None, null);
+        var (styled, sized, coloured) = (false, false, false);
         foreach (var word in CssValues.Words(value))
         {
-            if (BorderStyle(word) is { } style)
+            // Each part stands at most once.
+            if (!styled && BorderStyle(word) is { } style)
             {
-                border = border with { Style = style };
+                (border, styled) = (border with { Style = style }, true);
             }
-            else if (BorderWidth(word, fontSize, rootFontSize) is { } width)
+            else if (!sized && BorderWidth(word, fontSize, rootFontSize) is { } width)
             {
-                border = border with { Width = width };
+                (border, sized) = (border with { Width = width }, true);
             }
-            else if (CssValues.TryColor(word, out var color))
+            else if (!coloured && (CssValues.TryColor(word, out var color) || word.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)))
             {
-                border = border with { Color = color, Transparent = color is null };
+                (border, coloured) = (border with { Color = color, Transparent = color is null && !word.Equals("currentcolor", StringComparison.OrdinalIgnoreCase) }, true);
+            }
+            else if (!word.Contains('(', StringComparison.Ordinal) || before.Style != CssBorderStyle.None)
+            {
+                return before;
             }
         }
 
@@ -1123,6 +1191,17 @@ internal static class CssCascade
             _ => words[side],
         };
 
+        // One wrong word makes the whole declaration invalid.
+        if (!words.TrueForAll(word => part switch
+            {
+                "width" => BorderWidth(word, style.FontSize, rootFontSize) is not null,
+                "style" => BorderStyle(word) is not null,
+                _ => CssValues.TryColor(word, out _) || word.Equals("currentcolor", StringComparison.OrdinalIgnoreCase),
+            }))
+        {
+            return;
+        }
+
         foreach (var side in sides)
         {
             var word = Word(side).ToLowerInvariant();
@@ -1135,8 +1214,9 @@ internal static class CssCascade
                 case "style" when BorderStyle(word) is { } borderStyle:
                     style.Border[side] = border with { Style = borderStyle };
                     break;
-                case "color" when CssValues.TryColor(word, out var color):
-                    style.Border[side] = border with { Color = color, Transparent = color is null };
+                case "color":
+                    CssValues.TryColor(word, out var color);
+                    style.Border[side] = border with { Color = color, Transparent = color is null && word != "currentcolor" };
                     break;
             }
         }
@@ -1161,21 +1241,47 @@ internal static class CssCascade
         _ => CssValues.Length(word, fontSize, rootFontSize) is { Kind: CssLengthKind.Points, Value: >= 0 } length ? length.Value : null,
     };
 
+    /// <summary>
+    /// The colour of a background shorthand, none when it gives none. A gradient or another function that is not drawn leaves the
+    /// colour before it, which authors write for that case, as does a word that is not valid.
+    /// </summary>
     private static void Background(CssStyle style, string value, Action<string> warn)
     {
-        style.Background = null;
-        foreach (var word in CssValues.Words(value))
+        Color? background = null;
+        var (given, skipped) = (false, false);
+        foreach (var word in CssValues.Words(value.Replace(",", ", ", StringComparison.Ordinal)).Select(word => word.Trim(',')))
         {
-            if (word.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || word.Contains("gradient(", StringComparison.OrdinalIgnoreCase))
+            var gradient = word.Contains("gradient(", StringComparison.OrdinalIgnoreCase);
+            if (gradient || word.StartsWith("url(", StringComparison.OrdinalIgnoreCase))
             {
                 warn("HTML to PDF: background images are not drawn.");
+                skipped |= gradient;
             }
-            else if (CssValues.TryColor(word, out var color))
+            else if (!given && CssValues.TryColor(word, out var color))
             {
-                style.Background = color;
+                (background, given) = (color, true);
+            }
+            else if (word.Contains('(', StringComparison.Ordinal))
+            {
+                skipped = true;
+            }
+            else if (!word.Split('/').All(part => part.Length == 0 || BackgroundWords.Contains(part) || CssValues.Length(part, style.FontSize, style.FontSize) is not null))
+            {
+                return;
             }
         }
+
+        if (given || !skipped)
+        {
+            style.Background = background;
+        }
     }
+
+    private static readonly HashSet<string> BackgroundWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "none", "left", "right", "top", "bottom", "center", "repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round", "fixed", "local",
+        "scroll", "border-box", "padding-box", "content-box", "text", "cover", "contain", "auto", "currentcolor",
+    };
 
     /// <summary>A box alignment keyword of <c>align-items</c> or <c>align-self</c> as the layout knows it; null for an unknown one.</summary>
     private static string? Alignment(string keyword) => keyword switch

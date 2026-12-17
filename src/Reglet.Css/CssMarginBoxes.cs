@@ -146,7 +146,7 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
         foreach (var (box, bodies) in declarations)
         {
             var text = Cascade(bodies);
-            if (Content(HtmlStyles.Declarations(text).GetValueOrDefault("content"), page + 1, pages, strings) is { } content)
+            if (Content(HtmlStyles.AllDeclarations(text).FindLast(pair => pair.Key == "content").Value, page + 1, pages, strings) is { } content)
             {
                 boxes[box] = new Box(box, context, text, content);
             }
@@ -570,11 +570,8 @@ internal sealed class CssMarginBoxes(CssPageSetup setup, CssFonts fonts, Action<
             return known;
         }
 
-        var align = HtmlStyles.Declarations(box.Declarations).GetValueOrDefault("vertical-align")?.Trim().ToLowerInvariant() switch
-        {
-            var keyword when keyword is "top" or "middle" or "bottom" => keyword,
-            _ => Defaults(box.Name).VerticalAlign,
-        };
+        var align = HtmlStyles.AllDeclarations(box.Declarations).Where(pair => pair.Key == "vertical-align").Select(pair => pair.Value.ToLowerInvariant())
+            .LastOrDefault(keyword => keyword is "top" or "middle" or "bottom") ?? Defaults(box.Name).VerticalAlign;
         var (root, block) = Build(box);
         var style = block.Style;
         var edges = style.Margin[0].Resolve(width) + style.Margin[2].Resolve(width) + style.Border[0].Used + style.Border[2].Used
