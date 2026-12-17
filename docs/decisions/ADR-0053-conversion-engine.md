@@ -3,7 +3,8 @@
 Status: Accepted (2026-12-05, product owner: "fang an"; after each phase a code audit); moves the row "Conversion
 engine: other formats" of the feature matrix's [Out of scope](../feature-matrix.md#out-of-scope) into scope, phase by
 phase. Phases 1 to 9 done; phase 10 in steps (10a to 10e done). Amended 2026-12-15: flexbox (phase 14) is in
-scope, see [Phase 14](#phase-14-flexbox-amendment-2026-12-15); grid stays out until an amendment of its own.
+scope, see [Phase 14](#phase-14-flexbox-amendment-2026-12-15).
+Amended 2026-12-17: grid, see [Phase 15](#phase-15-grid-amendment-2026-12-17).
 
 ## Context
 
@@ -40,7 +41,7 @@ model that is already there.
    | 7c | Rasterizer, images and transparency; DOCX/ODT/HTML to image through the PDF renderer | M |
    | 8 | XPS written from the same page layout as the PDF | M |
    | 9 | DOC (Word 97–2003) read: text, character and paragraph formatting, tables, images; not written | L |
-   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid (flexbox added by phase 14) | L–XL |
+   | 10 | HTML to PDF with a CSS layout: CSS 2.1 block, inline, tables, floats, positioning and paged media; no flexbox or grid (added by phases 14 and 15) | L–XL |
 
    Phases 1 to 3 start once this ADR is accepted; 4 to 6 follow; from 7 on a phase starts only for a concrete need,
    since each one is as large as a whole format so far.
@@ -1410,6 +1411,37 @@ checked against Chrome's print, a counter-check per test, hostile input, an audi
   are: Chrome shares out the rest of a page before a break as free space (a centred, end-aligned or reversed stretched
   column starts lower on its first page, a table's rows grow into it, a footer beside a higher neighbour ends three pages
   after it), and it moves a picture that does not fit alone, where here its whole line moves.
+
+## Phase 15: grid (amendment, 2026-12-17)
+
+Page templates use grid for what flexbox does badly: cards in columns of one width, forms with labels and values, a page
+frame of named areas. Until now a grid container was laid out as blocks and reported. Phase 15 lays it out as css-grid-1
+says, with the rules of phase 14: no new public API, checked against a browser's print, hostile input, docs, ports.
+
+- **Placement** (`CssGrid`, §8): the lines of both axes with their names and areas, the items that name their place, those
+  that name a row, then the others by the cursor (sparse or dense); lines before the first one add tracks in front.
+  Column flow is the same with the axes turned. Found once per container and number of automatic repeats.
+- **Track sizes** (`CssTrackSizing`, §11): one function for columns and rows. The columns take the items' min-content and
+  max-content widths of the existing measurement, the rows the height of each item at the width of its area, measured once
+  per box and width as flex items are. `auto-fit` removes its empty tracks before the sizes are found.
+- **Items** are laid out with the flex code (`LayoutOwnBox`, stretching, auto margins, baselines, the heights handed to
+  nested containers), in the order of the document.
+- **Pages:** a row moves to the next page whole when it fits there, as a flex line and a table row do, taking along a
+  picture or an item with `break-inside: avoid` over all its rows. Otherwise it breaks inside its items and grows by what they
+  move down. An item over several rows breaks where they do. Browsers rather break a row than move it, so page breaks
+  differ there by design, as in phase 14.
+- **Left out:** `subgrid` and masonry (reported); an absolutely positioned child stands where the container starts, not in
+  a grid area; percentage rows of a grid without a height are `auto` (a browser resolves them against the height found);
+  which items share the first row is not known before the layout, so for `break-after` at a container's end only its last
+  item counts, as for a wrapping flex row; an automatic repeat in a container sized by its content stands once.
+- **Checks:** 660 pages without a page break (60 cases by hand, 600 with random tracks, places and alignment) against
+  Chromium's print, compared by pixels with two points of play: 634 are equal. The other 26, looked at one by one or by their boxes:
+  rounding to whole pixels that adds up over rows and columns; pages the browser shrinks because their content is wider than
+  the paper; and content that overflows upwards (`align-content: end` or `center` in too small a height, a tall item aligned at
+  the end), which the browser's print holds at the start and which Reglet does not draw above the first page.
+  Two faults were found this way: a span over `fit-content()` lost what that track could not take, and a growth
+  limit a span had met stayed open for the next span. 3,000 random documents of nested grids, flex containers and tables
+  over pages: every word is drawn once, none below its page.
 
 ## Consequences
 

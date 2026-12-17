@@ -33,7 +33,7 @@ internal sealed class CssBlock(CssStyle style)
     public List<CssStringSet>? Strings { get; set; }
 
     /// <summary>
-    /// In a flex container, a box that is no flex item: an anonymous box holding only out-of-flow boxes, anchors and
+    /// In a flex or grid container, a box that is no item: an anonymous box holding only out-of-flow boxes, anchors and
     /// collapsible white space (css-flexbox-1 §4: absolutely positioned children are not items).
     /// </summary>
     public bool OutsideFlex => Element is null && Inlines is { } inlines
@@ -215,11 +215,11 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 ordinal = value - 1;
             }
 
-            ordinal = Walk(child, style, span, block, inlines, depth + 1, ordinal, blockify: style.FlexContainer);
+            ordinal = Walk(child, style, span, block, inlines, depth + 1, ordinal, blockify: style.ItemContainer);
         }
 
-        // Text directly in a flex container is an anonymous item of its own (css-flexbox-1 §4).
-        Flush(block, inlines, last: !style.FlexContainer);
+        // Text directly in a flex or grid container is an anonymous item of its own (css-flexbox-1 §4, css-grid-1 §6).
+        Flush(block, inlines, last: !style.ItemContainer);
         return block;
     }
 
@@ -254,14 +254,13 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
 
         if (blockify && !style.OutOfFlow && node.Name != "br")
         {
-            // A flex item is a block whatever its display, and does not float (css-flexbox-1 §4). A line break is no item:
+            // A flex or grid item is a block whatever its display, and does not float (css-flexbox-1 §4). A line break is no item:
             // it belongs to the text around it, as in browsers.
             style.Display = style.Display is CssDisplay.Inline or CssDisplay.InlineBlock ? CssDisplay.Block : style.Display;
             style.InlineTable = false;
             style.Float = "none";
         }
 
-        Report(style);
         if (node.Name is "input" or "select" or "textarea" or "button" or "svg" or "math" or "iframe" or "object" or "embed"
             or "video" or "audio" or "canvas")
         {
@@ -340,10 +339,11 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             Flush(block, inlines, last: false);
             if (blockify)
             {
-                // A table as a flex item: laid out as a box holding it, which takes the item's flex properties.
+                // A table as an item: laid out as a box holding it, which takes the properties of the item.
                 var item = TableBox(node, style, depth);
                 (item.Style.FlexGrow, item.Style.FlexShrink, item.Style.FlexBasis, item.Style.FlexBasisContent, item.Style.AlignSelf, item.Style.Order)
                     = (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent, style.AlignSelf, style.Order);
+                (item.Style.GridLines, item.Style.JustifySelf) = (style.GridLines, style.JustifySelf);
                 block.Children.Add(item);
             }
             else
@@ -478,7 +478,6 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 continue;
             }
 
-            Report(childStyle);
             if (childStyle.Display is not (CssDisplay.TableCell or CssDisplay.Inline or CssDisplay.Block or CssDisplay.ListItem or CssDisplay.Table))
             {
                 openRow = null;
@@ -624,7 +623,6 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
                 continue;
             }
 
-            Report(childStyle);
             if (childStyle.Display == CssDisplay.TableRow)
             {
                 cells.Close();
@@ -673,7 +671,6 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             if (childStyle.Display == CssDisplay.TableCell)
             {
                 cells.Close();
-                Report(childStyle);
                 row.Cells.Add(BuildCell(child, childStyle, depth + 1));
             }
             else
@@ -750,8 +747,8 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
             return;
         }
 
-        // In a flex container white space alone is no item, also where it is preserved (css-flexbox-1 §4).
-        var collapsible = inlines.All(inline => inline is CssText text && (block.Style.FlexContainer
+        // In a flex or grid container white space alone is no item, also where it is preserved (css-flexbox-1 §4).
+        var collapsible = inlines.All(inline => inline is CssText text && (block.Style.ItemContainer
             ? CssBlock.DocumentWhiteSpace(text.Text)
             : !text.Style.PreservesSpaces && string.IsNullOrWhiteSpace(text.Text)));
         if (last && block.Children.Count == 0)
@@ -825,14 +822,5 @@ internal sealed class CssBoxBuilder(Action<string> warn, CancellationToken cance
         }
 
         return Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto" or "ftp" or "tel" ? target : null;
-    }
-
-    /// <summary>What step 10a lays out otherwise than CSS says, reported once per kind.</summary>
-    private void Report(CssStyle style)
-    {
-        if (style.DisplayAsBlock is { } display)
-        {
-            warn($"HTML to PDF: display '{display}' is laid out as a block in this step.");
-        }
     }
 }

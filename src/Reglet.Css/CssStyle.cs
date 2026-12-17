@@ -210,7 +210,7 @@ internal sealed class CssStyle
     public bool Floats => Float is "left" or "right" && Position is not ("absolute" or "fixed");
 
     /// <summary>Lays out its content in a block formatting context of its own, which holds the floats inside it.</summary>
-    public bool OwnContext => Overflow != "visible" || FlowRoot || FlexContainer;
+    public bool OwnContext => Overflow != "visible" || FlowRoot || ItemContainer;
 
     /// <summary>The keyword of <c>vertical-align</c>, for table cells (top, middle, bottom; the others stand at the top).</summary>
     public string VerticalAlign { get; set; } = "baseline";
@@ -220,14 +220,48 @@ internal sealed class CssStyle
     /// <summary><c>display: flex</c> or <c>inline-flex</c> (with <see cref="CssDisplay.InlineBlock"/>): its children are flex items (phase 14).</summary>
     public bool FlexContainer { get; set; }
 
+    /// <summary><c>display: grid</c> or <c>inline-grid</c>: its children are grid items (phase 15).</summary>
+    public bool GridContainer { get; set; }
+
+    /// <summary>A flex or grid container: its children are items, blocks whatever their display.</summary>
+    public bool ItemContainer => FlexContainer || GridContainer;
+
+    /// <summary><c>grid-template-columns</c> and <c>-rows</c>; null for none.</summary>
+    public CssTrackList? GridColumns { get; set; }
+
+    public CssTrackList? GridRows { get; set; }
+
+    /// <summary>The names of <c>grid-template-areas</c>, row by row; null for none.</summary>
+    public string[][]? GridAreas { get; set; }
+
+    /// <summary>The sizes of implicit tracks, taken in turn.</summary>
+    public IReadOnlyList<CssTrack> GridAutoColumns { get; set; } = [CssTrack.Auto];
+
+    public IReadOnlyList<CssTrack> GridAutoRows { get; set; } = [CssTrack.Auto];
+
+    /// <summary><c>grid-auto-flow: column</c>.</summary>
+    public bool GridFlowColumn { get; set; }
+
+    /// <summary><c>grid-auto-flow: dense</c>.</summary>
+    public bool GridDense { get; set; }
+
+    /// <summary>The lines of a grid item: row start, column start, row end, column end (the order of <c>grid-area</c>); replaced, not changed.</summary>
+    public CssGridLine[] GridLines { get; set; } = new CssGridLine[4];
+
+    /// <summary>How a grid's items stand in the width of their areas, with the values of <see cref="AlignItems"/>.</summary>
+    public string JustifyItems { get; set; } = "stretch";
+
+    /// <summary>auto (the container's <see cref="JustifyItems"/>) or one of its values.</summary>
+    public string JustifySelf { get; set; } = "auto";
+
     /// <summary>row, row-reverse, column or column-reverse.</summary>
     public string FlexDirection { get; set; } = "row";
 
     /// <summary>nowrap, wrap or wrap-reverse.</summary>
     public string FlexWrap { get; set; } = "nowrap";
 
-    /// <summary>flex-start, flex-end, start, end, left, right, center, space-between, space-around or space-evenly (normal is flex-start).</summary>
-    public string JustifyContent { get; set; } = "flex-start";
+    /// <summary>flex-start, flex-end, start, end, left, right, center, space-between, space-around, space-evenly or normal (flex-start; the columns of a grid stretch).</summary>
+    public string JustifyContent { get; set; } = "normal";
 
     /// <summary>stretch, flex-start, flex-end, start, end, center or baseline (normal is stretch).</summary>
     public string AlignItems { get; set; } = "stretch";
@@ -257,9 +291,6 @@ internal sealed class CssStyle
     public CssLength RowGap { get; set; } = CssLength.Zero;
 
     public CssLength ColumnGap { get; set; } = CssLength.Zero;
-
-    /// <summary>The original display when it is one 10a lays out as a block (a table part, inline-block, flex).</summary>
-    public string? DisplayAsBlock { get; set; }
 
     public bool Bold => FontWeight >= 600;
 

@@ -278,7 +278,7 @@ internal sealed partial class CssLayout
         var width = ShrinkWidth(box, lineWidth, edges);
         var height = ContentHeight(box, width, lineWidth, edges) + edges.Vertical + edges.MarginTop + edges.MarginBottom;
         var ascent = height;
-        if ((!box.Style.OwnContext || box.Style.FlexContainer) && box.Image is null)
+        if ((!box.Style.OwnContext || box.Style.ItemContainer) && box.Image is null)
         {
             var (_, first, last) = MeasureContent(box, width);
             var table = box.Children is [{ Table: not null }];
@@ -333,8 +333,8 @@ internal sealed partial class CssLayout
                 container.Clip = _clip;
             }
 
-            // A flex container stretched or flexed to a height lays its items out in it (css-flexbox-1 §9.8).
-            (_flexDefinite, _flexGrowth) = box.Style.FlexContainer ? (fixedHeight, growth) : (null, 0);
+            // A flex or grid container stretched or flexed to a height lays its items out in it (css-flexbox-1 §9.8).
+            (_flexDefinite, _flexGrowth) = box.Style.ItemContainer ? (fixedHeight, growth) : (null, 0);
             height = Contained(box, contentLeft, contentWidth, contentTop, breaks);
             (_flexDefinite, _flexGrowth) = (null, 0);
             if (fixedHeight is { } given)

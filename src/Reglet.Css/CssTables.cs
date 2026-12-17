@@ -497,6 +497,14 @@ internal sealed class CssTableSizing(CssInlineLayout inline)
             var gaps = Math.Max(0, items - 1) * Fixed(box.Style.ColumnGap);
             result = (result.Min + (wraps ? 0 : gaps), result.Max + gaps);
         }
+        else if (box.Style.GridContainer)
+        {
+            // Its columns at their smallest and at their largest content; an automatic repeat stands once.
+            var placed = Placement(box, 1, 1);
+            var gap = Fixed(box.Style.ColumnGap);
+            var gaps = gap * Math.Max(0, placed.Columns.Length - 1);
+            result = (GridColumns(placed, null, gap, maxContent: false, stretch: false).Sum() + gaps, GridColumns(placed, null, gap, maxContent: true, stretch: false).Sum() + gaps);
+        }
         else
         {
             result = (0, 0);
@@ -509,6 +517,55 @@ internal sealed class CssTableSizing(CssInlineLayout inline)
 
         _intrinsic[box] = result;
         return result;
+    }
+
+    private readonly Dictionary<(CssBlock Box, int Columns, int Rows), CssGrid> _placements = [];
+
+    /// <summary>The items of a grid container in their places, found once for each number of automatic repeats.</summary>
+    public CssGrid Placement(CssBlock box, int columnRepetitions, int rowRepetitions)
+    {
+        if (!_placements.TryGetValue((box, columnRepetitions, rowRepetitions), out var grid))
+        {
+            grid = CssGrid.Build(box, columnRepetitions, rowRepetitions, cells =>
+            {
+                if ((_slots += cells) > MaxSlots)
+                {
+                    throw new DocumentValidationException("The HTML grids have too many rows and columns.", "html");
+                }
+            });
+            _placements[(box, columnRepetitions, rowRepetitions)] = grid;
+        }
+
+        return grid;
+    }
+
+    /// <summary>The widths of a grid's columns: in a width, or (null) at the smallest or largest content.</summary>
+    public double[] GridColumns(CssGrid grid, double? available, double gap, bool maxContent, bool stretch)
+        => CssTrackSizing.Size(grid.Columns, [.. grid.Items.Select(Demand)], available, gap, maxContent, stretch);
+
+    private CssTrackDemand Demand(CssGridItem item)
+    {
+        var style = item.Box.Style;
+        var (min, max) = Outer(item.Box);
+        var floor = Fixed(style.Padding[1]) + Fixed(style.Padding[3]) + style.Border[1].Used + style.Border[3].Used + Math.Max(0, Fixed(style.Margin[1])) + Math.Max(0, Fixed(style.Margin[3]));
+        if (style.Width.Kind == CssLengthKind.Points)
+        {
+            return new CssTrackDemand(item.Column, item.ColumnSpan, min, min, max, null);
+        }
+
+        if (item.Box.Image is not null && style.MaxWidth.Kind == CssLengthKind.Percent)
+        {
+            // A picture held to a share of its area may become as narrow as the area does.
+            return new CssTrackDemand(item.Column, item.ColumnSpan, floor, floor, max, null);
+        }
+
+        if (style.MinWidth.Kind == CssLengthKind.Points)
+        {
+            var least = Math.Max(floor, style.MinWidth.Value + (style.BorderBox ? Math.Max(0, Fixed(style.Margin[1])) + Math.Max(0, Fixed(style.Margin[3])) : floor));
+            return new CssTrackDemand(item.Column, item.ColumnSpan, least, Math.Max(min, least), Math.Max(max, least), null);
+        }
+
+        return new CssTrackDemand(item.Column, item.ColumnSpan, style.Overflow == "visible" ? min : floor, min, max, floor);
     }
 
     /// <summary>The widths a child takes in its parent: its content's, or its own width, with its margins, borders and padding.</summary>

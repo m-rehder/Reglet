@@ -629,10 +629,10 @@ internal static class CssCascade
             case "justify-content":
                 style.JustifyContent = keyword switch
                 {
-                    "flex-start" or "normal" or "stretch" => "flex-start",
+                    "normal" or "stretch" => "normal",
 
                     // start, end, left and right are physical: the layout turns them for a reversed direction.
-                    "flex-end" or "start" or "end" or "left" or "right" or "center" or "space-between" or "space-around" or "space-evenly" => keyword,
+                    "flex-start" or "flex-end" or "start" or "end" or "left" or "right" or "center" or "space-between" or "space-around" or "space-evenly" => keyword,
                     _ => style.JustifyContent,
                 };
                 break;
@@ -653,6 +653,25 @@ internal static class CssCascade
                 break;
             case "align-self":
                 style.AlignSelf = keyword == "auto" ? "auto" : Alignment(keyword) ?? style.AlignSelf;
+                break;
+            case "justify-items":
+                style.JustifyItems = Alignment(keyword == "left" ? "start" : keyword == "right" ? "end" : keyword) ?? style.JustifyItems;
+                break;
+            case "justify-self":
+                style.JustifySelf = keyword == "auto" ? "auto" : Alignment(keyword == "left" ? "start" : keyword == "right" ? "end" : keyword) ?? style.JustifySelf;
+                break;
+            case "place-content" or "place-items" or "place-self":
+                // <align> <justify>?, the first for both when it stands alone.
+                var places = CssValues.Words(keyword);
+                if (places.Count is 1 or 2)
+                {
+                    Apply(style, parent, "align" + property[5..], places[0], rootFontSize, warn, sizeOnly);
+                    Apply(style, parent, "justify" + property[5..], places[^1], rootFontSize, warn, sizeOnly);
+                }
+
+                break;
+            case not null when property.StartsWith("grid", StringComparison.Ordinal) && !property.EndsWith("gap", StringComparison.Ordinal):
+                Grid(style, property, keyword, Length, warn);
                 break;
             case "flex-grow" or "flex-shrink":
                 if (Factor(keyword) is { } factor)
@@ -761,7 +780,7 @@ internal static class CssCascade
             case "margin-top" or "margin-right" or "margin-bottom" or "margin-left": style.Margin[Side(property)] = source.Margin[Side(property)]; break;
             case "padding-top" or "padding-right" or "padding-bottom" or "padding-left": style.Padding[Side(property)] = source.Padding[Side(property)]; break;
             case "list-style-type": style.ListStyleType = source.ListStyleType; break;
-            case "display": (style.Display, style.FlowRoot, style.InlineTable, style.FlexContainer) = (source.Display, source.FlowRoot, source.InlineTable, source.FlexContainer); break;
+            case "display": (style.Display, style.FlowRoot, style.InlineTable, style.FlexContainer, style.GridContainer) = (source.Display, source.FlowRoot, source.InlineTable, source.FlexContainer, source.GridContainer); break;
             case "float": style.Float = source.Float; break;
             case "position": style.Position = source.Position; break;
             case "top" or "right" or "bottom" or "left": style.Inset[Side("-" + property)] = source.Inset[Side("-" + property)]; break;
@@ -787,6 +806,25 @@ internal static class CssCascade
             case "align-items": style.AlignItems = source.AlignItems; break;
             case "align-content": style.AlignContent = source.AlignContent; break;
             case "align-self": style.AlignSelf = source.AlignSelf; break;
+            case "justify-items": style.JustifyItems = source.JustifyItems; break;
+            case "justify-self": style.JustifySelf = source.JustifySelf; break;
+            case "grid-template-columns": style.GridColumns = source.GridColumns; break;
+            case "grid-template-rows": style.GridRows = source.GridRows; break;
+            case "grid-template-areas": style.GridAreas = source.GridAreas; break;
+            case "grid-auto-columns": style.GridAutoColumns = source.GridAutoColumns; break;
+            case "grid-auto-rows": style.GridAutoRows = source.GridAutoRows; break;
+            case "grid-auto-flow": (style.GridFlowColumn, style.GridDense) = (source.GridFlowColumn, source.GridDense); break;
+            case "grid-template" or "grid":
+                (style.GridColumns, style.GridRows, style.GridAreas) = (source.GridColumns, source.GridRows, source.GridAreas);
+                if (property == "grid")
+                {
+                    (style.GridAutoColumns, style.GridAutoRows, style.GridFlowColumn, style.GridDense) = (source.GridAutoColumns, source.GridAutoRows, source.GridFlowColumn, source.GridDense);
+                }
+
+                break;
+            case "grid-area" or "grid-row" or "grid-column" or "grid-row-start" or "grid-row-end" or "grid-column-start" or "grid-column-end":
+                style.GridLines = [.. style.GridLines.Select((line, index) => LinesOf(property).Contains(index) ? source.GridLines[index] : line)];
+                break;
             case "flex-grow": style.FlexGrow = source.FlexGrow; break;
             case "flex-shrink": style.FlexShrink = source.FlexShrink; break;
             case "flex-basis": (style.FlexBasis, style.FlexBasisContent) = (source.FlexBasis, source.FlexBasisContent); break;
@@ -808,10 +846,10 @@ internal static class CssCascade
 
     private static void Display(CssStyle style, string keyword, Action<string> warn)
     {
-        style.DisplayAsBlock = null;
         style.FlowRoot = false;
         style.InlineTable = false;
         style.FlexContainer = false;
+        style.GridContainer = false;
         switch (keyword)
         {
             case "none":
@@ -873,9 +911,8 @@ internal static class CssCascade
                 style.FlexContainer = true;
                 break;
             case "grid" or "inline-grid":
-                // shortcut: grid containers are laid out as blocks.
-                style.Display = CssDisplay.Block;
-                style.DisplayAsBlock = keyword;
+                style.Display = keyword == "grid" ? CssDisplay.Block : CssDisplay.InlineBlock;
+                style.GridContainer = true;
                 break;
             default:
                 warn($"HTML to PDF: display '{keyword}' is not known; the box keeps its display.");
@@ -1214,6 +1251,175 @@ internal static class CssCascade
         }
 
         (style.FlexGrow, style.FlexShrink, style.FlexBasis, style.FlexBasisContent) = value.Value;
+    }
+
+    /// <summary>The places in <see cref="CssStyle.GridLines"/> a property sets.</summary>
+    private static int[] LinesOf(string property) => property switch
+    {
+        "grid-row-start" => [0],
+        "grid-column-start" => [1],
+        "grid-row-end" => [2],
+        "grid-column-end" => [3],
+        "grid-row" => [0, 2],
+        "grid-column" => [1, 3],
+        _ => [0, 1, 2, 3],
+    };
+
+    /// <summary>The properties of grids and their items (css-grid-1 §7, §8); a declaration that is not valid is left out.</summary>
+    private static void Grid(CssStyle style, string property, string keyword, Func<string, CssLength?> length, Action<string> warn)
+    {
+        if (CssTrackList.Tokens(keyword).Any(word => word is "subgrid" or "masonry"))
+        {
+            warn("HTML to PDF: subgrid and masonry are not supported; the tracks of the grid itself are used.");
+            return;
+        }
+
+        bool Tracks(string value, out CssTrackList? list) => (list = value == "none" ? null : CssTrackList.Parse(value, length)) is not null || value == "none";
+        IReadOnlyList<CssTrack>? Sizes(string value) => CssTrackList.Parse(value, length) is { Repeat: null, Head: { Tracks.Count: > 0 } head } ? head.Tracks : null;
+        bool Flow(IEnumerable<string> words, out bool column, out bool dense)
+        {
+            (column, dense) = (false, false);
+            foreach (var word in words)
+            {
+                (column, dense) = (column || word == "column", dense || word == "dense");
+                if (word is not ("row" or "column" or "dense"))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        switch (property)
+        {
+            case "grid-template-columns":
+                style.GridColumns = Tracks(keyword, out var columns) ? columns : style.GridColumns;
+                break;
+            case "grid-template-rows":
+                style.GridRows = Tracks(keyword, out var rows) ? rows : style.GridRows;
+                break;
+            case "grid-template-areas":
+                style.GridAreas = keyword == "none" ? null : CssGrid.Areas(keyword) ?? style.GridAreas;
+                break;
+            case "grid-auto-columns":
+                style.GridAutoColumns = Sizes(keyword) ?? style.GridAutoColumns;
+                break;
+            case "grid-auto-rows":
+                style.GridAutoRows = Sizes(keyword) ?? style.GridAutoRows;
+                break;
+            case "grid-auto-flow":
+                if (Flow(CssValues.Words(keyword), out var column, out var dense))
+                {
+                    (style.GridFlowColumn, style.GridDense) = (column, dense);
+                }
+
+                break;
+            case "grid-template" or "grid":
+                Template(style, property, keyword);
+                break;
+            case "grid-area" or "grid-row" or "grid-column" or "grid-row-start" or "grid-row-end" or "grid-column-start" or "grid-column-end":
+                var places = LinesOf(property);
+                var given = keyword.Split('/').Select(part => CssGridLine.Parse(part.Trim())).ToList();
+                if (given.Count <= places.Length && given.TrueForAll(line => line is not null))
+                {
+                    // A line left out is the one before it on its axis when that is a name alone, else auto.
+                    var lines = (CssGridLine[])style.GridLines.Clone();
+                    for (var index = 0; index < places.Length; index++)
+                    {
+                        var other = lines[places[Math.Max(0, index >= 2 ? index - 2 : 0)]];
+                        lines[places[index]] = index < given.Count ? given[index]!.Value : other is { Number: null, Span: false } ? other : default;
+                    }
+
+                    style.GridLines = lines;
+                }
+
+                break;
+        }
+
+        // grid-template: rows / columns, or areas with the sizes of their rows / columns; grid: the same, or one side
+        // filled by auto-flow.
+        void Template(CssStyle style, string property, string value)
+        {
+            var slash = value == "none" ? -1 : value.LastIndexOf('/');
+            var (before, after) = slash < 0 ? (value, "none") : (value[..slash].Trim(), value[(slash + 1)..].Trim());
+            CssTrackList? rows, columns;
+            string[][]? areas = null;
+            var (autoRows, autoColumns) = ((IReadOnlyList<CssTrack>)[CssTrack.Auto], (IReadOnlyList<CssTrack>)[CssTrack.Auto]);
+            var (flowColumn, dense) = (false, false);
+            if (property == "grid" && slash >= 0 && (before.Contains("auto-flow", StringComparison.Ordinal) || after.Contains("auto-flow", StringComparison.Ordinal)))
+            {
+                var inRows = before.Contains("auto-flow", StringComparison.Ordinal);
+                var words = CssValues.Words(inRows ? before : after);
+                dense = words.Remove("dense");
+                flowColumn = !inRows;
+                if (!words.Remove("auto-flow") || !Tracks(inRows ? after : before, out var other))
+                {
+                    return;
+                }
+
+                var sizes = words.Count == 0 ? autoRows : Sizes(string.Join(' ', words));
+                if (sizes is null)
+                {
+                    return;
+                }
+
+                (rows, columns) = (inRows ? null : other, inRows ? other : null);
+                (autoRows, autoColumns) = inRows ? (sizes, autoColumns) : (autoRows, sizes);
+            }
+            else if (before.Contains('"', StringComparison.Ordinal) || before.Contains('\'', StringComparison.Ordinal))
+            {
+                // Each row of areas is a track, of the size after it or auto; names in brackets stay where they are.
+                areas = CssGrid.Areas(before);
+                var row = CssGrid.Strings().Replace(before, " \" ");
+                var list = new List<string>();
+                var open = false;
+                var names = false;
+                foreach (var word in CssTrackList.Tokens(row))
+                {
+                    names = word == "[" || (names && word != "]");
+                    if (word == "\"" || word == "[")
+                    {
+                        if (open)
+                        {
+                            list.Add("auto");
+                        }
+
+                        open = word == "\"";
+                        if (open)
+                        {
+                            continue;
+                        }
+                    }
+                    else if (!names && word != "]")
+                    {
+                        open = false;
+                    }
+
+                    list.Add(word);
+                }
+
+                if (open)
+                {
+                    list.Add("auto");
+                }
+
+                if (areas is null || !Tracks(string.Join(' ', list), out rows) || !Tracks(after, out columns))
+                {
+                    return;
+                }
+            }
+            else if (!Tracks(before, out rows) || !Tracks(after, out columns))
+            {
+                return;
+            }
+
+            (style.GridRows, style.GridColumns, style.GridAreas) = (rows, columns, areas);
+            if (property == "grid")
+            {
+                (style.GridAutoRows, style.GridAutoColumns, style.GridFlowColumn, style.GridDense) = (autoRows, autoColumns, flowColumn, dense);
+            }
+        }
     }
 
     private static CssLength Size(CssLength? length, CssLength current, bool allowAuto)

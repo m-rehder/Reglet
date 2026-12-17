@@ -44,6 +44,9 @@ internal static class CssChecks
             LaysOutFlexboxes();
             WrapsFlexLines();
             BreaksFlexAcrossPages();
+            LaysOutGrids();
+            BreaksGridsAcrossPages();
+            ResistsHostileGrids();
             ResistsHostileMarginBoxes();
             KeepsMarginBoxAuditCases();
             TagsThePdf();
@@ -310,9 +313,9 @@ internal static class CssChecks
 
     private static void ReportsWhatItLeavesOut()
     {
-        var (_, result) = Write("<span style='display: grid'>a</span><div style='float: left'>f</div><span style='position: relative'>p</span><input>");
+        var (_, result) = Write("<span style='display: grid; grid-template-columns: subgrid'>a</span><div style='float: left'>f</div><span style='position: relative'>p</span><input>");
         var messages = string.Join("; ", result.Warnings.Select(w => w.Message));
-        Require(messages.Contains("'grid'", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
+        Require(messages.Contains("subgrid", StringComparison.Ordinal) && !messages.Contains("float", StringComparison.Ordinal)
             && messages.Contains("relatively positioned inline", StringComparison.Ordinal) && messages.Contains("<input>", StringComparison.Ordinal), messages);
         Require(result.Warnings.Count == result.Warnings.Distinct().Count(), "each warning once");
     }
@@ -1104,6 +1107,145 @@ internal static class CssChecks
 
         var reported = string.Join(" | ", Write("<div style='display: flex; flex-wrap: wrap'><div style='order: 2'>a</div><div style='align-self: baseline'>b</div></div>").Result.Warnings.Select(warning => warning.Message));
         Require(reported.Length == 0, "wrap, order and baselines are laid out (14b): " + reported);
+    }
+
+    private static readonly string[] GridColors = ["#f00", "#00f", "#0f0", "#ff0", "#0ff", "#f0f"];
+
+    private static string GridItem(int index, string style = "", string content = "") => $"<div style='height: 10pt; background: {GridColors[index]}; {style}'>{content}</div>";
+
+    /// <summary>The colour at a place as the index of its item, -1 for white.</summary>
+    private static int GridAt(Picture page, int x, int y) => Array.FindIndex(GridColors, color => page.Is(x, y, color[1] == 'f' ? 255 : 0, color[2] == 'f' ? 255 : 0, color[3] == 'f' ? 255 : 0));
+
+    /// <summary>Phase 15: tracks, placement and alignment of grids, on a 200pt square page; the places are Chromium's.</summary>
+    private static void LaysOutGrids()
+    {
+        // Each case: the container, its items, and places with the item that shows there.
+        static string Items(int count) => string.Concat(Enumerable.Range(0, count).Select(index => GridItem(index)));
+        void Check(string name, string container, string items, params (int X, int Y, int Item)[] places)
+        {
+            var (pdf, result) = Write($"<style>{Square}</style><div style='display: grid; {container}'>{items}</div>");
+            var page = Page(pdf);
+            foreach (var (x, y, item) in places)
+            {
+                Require(GridAt(page, x, y) == item, $"grid, {name}: item {GridAt(page, x, y)} at {x}, {y}, not {item}");
+            }
+
+            Require(result.Warnings.Count == 0, $"grid, {name}: nothing to report");
+        }
+
+        Check("fixed and fr", "grid-template-columns: 40pt 1fr 3fr", Items(4), (38, 5, 0), (42, 5, 1), (78, 5, 1), (82, 5, 2), (198, 5, 2), (38, 15, 3), (42, 15, -1));
+        Check("gaps", "grid-template-columns: repeat(2, 1fr); gap: 10pt 20pt", Items(3), (88, 5, 0), (100, 5, -1), (112, 5, 1), (5, 15, -1), (5, 25, 2));
+        Check("percent and minmax", "grid-template-columns: 25% minmax(30pt, 60pt) minmax(0, 1fr)", Items(3), (48, 5, 0), (52, 5, 1), (108, 5, 1), (112, 5, 2));
+        Check("auto-fill keeps empty tracks", "grid-template-columns: repeat(auto-fill, minmax(45pt, 1fr))", Items(2), (48, 5, 0), (98, 5, 1), (102, 5, -1));
+        Check("auto-fit drops them", "grid-template-columns: repeat(auto-fit, minmax(45pt, 1fr))", Items(2), (98, 5, 0), (102, 5, 1), (198, 5, 1));
+        Check("lines and spans", "grid-template-columns: repeat(4, 50pt)", GridItem(0, "grid-column: 2 / span 2") + GridItem(1, "grid-column: -2 / -1; grid-row: 2") + GridItem(2) + GridItem(3, "grid-column: 1 / -1"),
+            (48, 5, -1), (52, 5, 0), (148, 5, 0), (152, 5, 2), (152, 15, 1), (5, 15, -1), (5, 25, 3), (198, 25, 3));
+        Check("sparse", "grid-template-columns: repeat(3, 1fr)", GridItem(0, "grid-column: span 2") + GridItem(1, "grid-column: span 2") + GridItem(2), (190, 5, -1), (5, 15, 1), (190, 15, 2));
+        Check("dense", "grid-template-columns: repeat(3, 1fr); grid-auto-flow: dense", GridItem(0, "grid-column: span 2") + GridItem(1, "grid-column: span 2") + GridItem(2), (190, 5, 2), (5, 15, 1), (190, 15, -1));
+        Check("flow by columns", "grid-auto-flow: column; grid-template-rows: 20pt 20pt; grid-auto-columns: 30pt 40pt", Items(4), (28, 5, 0), (28, 25, 1), (32, 5, 2), (68, 25, 3), (72, 5, -1));
+        Check("areas", "grid-template: \"a a\" 20pt \"b c\" 30pt / 50pt 1fr", GridItem(0, "grid-area: c; height: auto") + GridItem(1, "grid-area: a; height: auto") + GridItem(2, "grid-area: b; height: auto"),
+            (198, 18, 1), (48, 22, 2), (48, 48, 2), (52, 48, 0), (52, 52, -1));
+        Check("named lines", "grid-template-columns: [left] 50pt [middle] 50pt [right middle] 100pt", GridItem(0, "grid-column: middle / right") + GridItem(1, "grid-column: middle 2"), (48, 5, -1), (52, 5, 0), (98, 5, 0), (102, 5, 1));
+        Check("content sizes", "grid-template-columns: min-content auto 1fr", GridItem(0, "", "<p style='margin: 0; width: 30pt'></p>") + GridItem(1, "", "<p style='margin: 0; width: 50pt'></p>") + GridItem(2),
+            (28, 5, 0), (32, 5, 1), (78, 5, 1), (82, 5, 2));
+        Check("a span over content tracks", "grid-template-columns: auto auto; justify-content: start", GridItem(0, "grid-column: span 2; width: 100pt") + GridItem(1, "", "<p style='margin: 0; width: 20pt'></p>") + GridItem(2),
+            (98, 5, 0), (58, 15, 1), (62, 15, 2), (98, 15, 2), (102, 15, -1));
+        Check("justify-content", "grid-template-columns: 40pt 40pt; justify-content: space-between", Items(2), (38, 5, 0), (42, 5, -1), (158, 5, -1), (162, 5, 1));
+        Check("align-content", "height: 60pt; align-content: end", Items(2), (5, 38, -1), (5, 42, 0), (5, 52, 1));
+        Check("items in their areas", "grid-template-columns: 100pt 100pt; grid-auto-rows: 40pt; place-items: center end", GridItem(0, "width: 20pt") + GridItem(1, "width: 20pt; place-self: end start"),
+            (78, 20, -1), (82, 20, 0), (98, 12, -1), (98, 24, 0), (102, 28, -1), (102, 38, 1), (118, 38, 1), (122, 38, -1));
+        Check("auto margins and percentages", "grid-template-columns: 100pt 100pt; grid-auto-rows: 40pt", GridItem(0, "margin: auto; width: 20pt") + GridItem(1, "width: 50%; height: 50%"), (38, 20, -1), (50, 20, 0), (148, 18, 1), (152, 18, -1), (148, 22, -1));
+        Check("rows of fr", "height: 90pt; grid-template-rows: auto 1fr 2fr", GridItem(0, "height: 30pt") + GridItem(1, "height: auto") + GridItem(2, "height: auto"), (5, 28, 0), (5, 32, 1), (5, 48, 1), (5, 52, 2), (5, 88, 2));
+        Check("order", "grid-template-columns: repeat(3, 1fr)", GridItem(0, "order: 1") + GridItem(1) + GridItem(2, "order: -1"), (5, 5, 2), (100, 5, 1), (198, 5, 0));
+
+        // What fit-content() cannot take of a span goes to the other track, and a limit a span made is final.
+        Check("a span over fit-content", "grid-template-columns: auto fit-content(20pt); justify-content: start",
+            GridItem(0, "grid-column: span 2; line-height: 0", string.Concat(Enumerable.Repeat("<i style='display: inline-block; width: 50pt; height: 5pt'></i>", 2))) + GridItem(1) + GridItem(2),
+            (98, 5, 0), (102, 5, -1), (73, 15, 1), (77, 15, 2), (98, 15, 2), (102, 15, -1));
+
+        // Text directly in the container is an item, read in the order of the document; inline-grid is as wide as its columns.
+        var text = Texts(Write($"<style>{Square}</style><div style='display: grid; grid-template-columns: 1fr 1fr'>Alpha<span style='order: -1'>Beta</span></div>").Pdf)[0];
+        Require(text.Contains("Alpha", StringComparison.Ordinal) && text.Contains("Beta", StringComparison.Ordinal) && !text.Trim().Contains('\n', StringComparison.Ordinal), "text items of a grid: " + text);
+        var inline = Page(Write($"<style>{Square}</style><div><span style='display: inline-grid; grid-template-columns: 30pt 20pt'>{GridItem(0).Replace("div", "span", StringComparison.Ordinal)}{GridItem(1).Replace("div", "span", StringComparison.Ordinal)}</span></div>").Pdf);
+        var line = Enumerable.Range(0, 40).First(y => GridAt(inline, 5, y) == 0);
+        Require(GridAt(inline, 32, line) == 1 && GridAt(inline, 48, line) == 1 && GridAt(inline, 52, line) == -1, "inline-grid");
+
+        // A declaration that is not valid leaves the one before it.
+        foreach (var invalid in new[] { "50pt nonsense", "repeat(0, 1fr)", "minmax(1fr, 2pt)", "[a 50pt", "1fr / 1fr" })
+        {
+            Check("not valid: " + invalid, "grid-template-columns: " + invalid, Items(2), (5, 5, 0), (198, 5, 0), (5, 15, 1));
+        }
+    }
+
+    /// <summary>Phase 15: rows of a grid over page breaks, on a 200pt square page.</summary>
+    private static void BreaksGridsAcrossPages()
+    {
+        byte[] Grid(int before, string container, string items) => Write($"<style>{Square} p {{ margin: 0; font: 8pt/10pt Helvetica }}</style><div style='height: {before}pt'></div><div style='display: grid; {container}'>{items}</div>").Pdf;
+
+        // A row that fits on the next page moves there whole; the next one follows it.
+        var moved = Grid(170, "grid-template-columns: 1fr 1fr", GridItem(0, "height: 50pt") + GridItem(1, "height: auto") + GridItem(2));
+        Require(GridAt(Page(moved), 5, 190) == -1 && GridAt(Page(moved, 2), 5, 48) == 0 && GridAt(Page(moved, 2), 150, 48) == 1 && GridAt(Page(moved, 2), 5, 55) == 2, "a row moves whole");
+
+        // A row higher than a page breaks inside its items and grows by what they move down; no line is lost.
+        var lines = string.Concat(Enumerable.Range(0, 45).Select(index => $"<p>line{index}.</p>"));
+        var broken = Grid(95, "grid-template-columns: 1fr 1fr", GridItem(0, "height: auto", lines) + GridItem(1, "height: auto") + GridItem(2));
+        var all = string.Join('\n', Texts(broken));
+        Require(Enumerable.Range(0, 45).All(index => all.Contains($"line{index}.", StringComparison.Ordinal)) && Texts(broken).Count == 3, "a row over three pages");
+        Require(GridAt(Page(broken, 2), 150, 100) == 1 && Enumerable.Range(140, 60).Any(y => GridAt(Page(broken, 3), 95, y) == 2), "the item beside it and the next row");
+
+        // An item over several rows breaks where they do; a picture-like one takes its rows along.
+        var spanning = Grid(150, "grid-template-columns: 1fr 1fr", GridItem(0, "grid-row: span 2; height: auto") + GridItem(1, "height: 40pt") + GridItem(2, "height: 40pt"));
+        Require(GridAt(Page(spanning), 5, 195) == 0 && GridAt(Page(spanning), 150, 185) == 1 && GridAt(Page(spanning, 2), 150, 5) == 2 && GridAt(Page(spanning, 2), 5, 35) == 0 && GridAt(Page(spanning, 2), 5, 45) == -1, "an item over two rows breaks between them");
+        var kept = Grid(150, "grid-template-columns: 1fr 1fr", GridItem(0, "grid-row: span 2; height: 80pt; break-inside: avoid") + GridItem(1, "height: 40pt") + GridItem(2, "height: 40pt"));
+        Require(GridAt(Page(kept), 5, 160) == -1 && GridAt(Page(kept, 2), 5, 78) == 0 && GridAt(Page(kept, 2), 150, 78) == 2, "break-inside: avoid over two rows");
+
+        // Forced breaks: of any item of a row, also the first.
+        var forced = Grid(20, "grid-template-columns: 1fr 1fr", GridItem(0) + GridItem(1) + GridItem(2) + GridItem(3, "break-before: page"));
+        Require(GridAt(Page(forced), 5, 25) == 0 && GridAt(Page(forced), 5, 35) == -1 && GridAt(Page(forced, 2), 5, 5) == 2 && GridAt(Page(forced, 2), 150, 5) == 3, "break-before in a row");
+        var first = Grid(20, "grid-template-columns: 1fr 1fr", GridItem(0) + GridItem(1, "break-before: page"));
+        Require(GridAt(Page(first), 5, 25) == -1 && GridAt(Page(first, 2), 5, 5) == 0 && Texts(first).Count == 2, "break-before in the first row");
+        var after = Grid(20, "", GridItem(0, "break-after: page") + GridItem(1));
+        Require(GridAt(Page(after), 5, 25) == 0 && GridAt(Page(after, 2), 5, 5) == 1, "break-after between rows");
+    }
+
+    private static void ResistsHostileGrids()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var many = Write("<div style='display: grid; grid-auto-flow: dense; grid-template-columns: repeat(20, auto)'>" + string.Concat(Enumerable.Range(0, 20000).Select(index => $"<i style='grid-column: span {index % 7 + 1}'>x</i>")) + "</div>");
+        Require(Texts(many.Pdf)[0].Contains('x', StringComparison.Ordinal), "many items");
+        var rows = Write("<div style='display: grid; grid-auto-flow: column; grid-auto-columns: 1fr'>" + string.Concat(Enumerable.Repeat("<i>x</i>", 20000)) + "</div>");
+        Require(Texts(rows.Pdf).Count >= 1, "many columns");
+        var deep = string.Concat(Enumerable.Repeat("<div style='display: grid; grid-template-columns: auto 1fr'>", 200)) + "<div>deep</div>";
+        Require(Texts(Write(deep).Pdf)[0].Contains("deep", StringComparison.Ordinal), "nested grids");
+        var crossing = string.Concat(Enumerable.Repeat("<div style='display: grid'>", 100)) + string.Concat(Enumerable.Repeat("<p>line</p>", 200));
+        Require(Texts(Write(crossing).Pdf).Count > 1, "nested grids over pages");
+        foreach (var style in new[]
+        {
+            "grid-template-columns: repeat(999999999, 1e300fr)", "grid-template-columns: repeat(auto-fill, 0)", "grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 1e9pt",
+            "grid-auto-columns: 1e9%", "grid: \"\" / \"\"", "grid-template: \"a\" \"b\" \"]\" \"[\" / [ ", "grid-template-areas: \"a b\" \"b a\"", "grid-template-columns: repeat(2, repeat(2, 1fr)) [", "grid: auto-flow dense /",
+        })
+        {
+            Lays($"<div style='display: grid; {style}'><i style='grid-area: a'>x</i><i style='grid-row: -999999999 / 999999999; grid-column: span 0'>y</i><i style='grid-area: 1 / 2 / 3 / 4 / 5'>z</i></div>");
+        }
+
+        // Too many pages, and a hundred million cells, as a table of as many.
+        Require(!Lays("<div style='display: grid; grid-auto-rows: 1e9pt'><i style='grid-row: 9999'>x</i></div>"), "pages without end");
+        Require(!Lays("<div style='display: grid'><i style='grid-area: 1 / 1 / 9999 / 9999'>x</i></div>"), "cells without end");
+
+        Require(watch.Elapsed < TimeSpan.FromSeconds(30), $"hostile grids in {watch.Elapsed}");
+
+        // Whether the document is laid out; a refused one ends with the exception for it.
+        bool Lays(string html)
+        {
+            try
+            {
+                return Texts(Write(html).Pdf).Count >= 1;
+            }
+            catch (DocumentValidationException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>Phase 14c: flex lines and items over page breaks, on a 200pt square page.</summary>

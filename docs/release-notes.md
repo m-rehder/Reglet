@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Grid in HTML to PDF
+
+`HtmlPdfWriter` lays out `display: grid` and `inline-grid` as css-grid-1 says instead of as blocks: tracks in lengths,
+percentages, `fr`, `auto`, `min-content`, `max-content`, `minmax()` and `fit-content()`, `repeat()` with a count, `auto-fill` or
+`auto-fit`, named lines and areas, the shorthands `grid-template`, `grid`, `grid-row`, `grid-column` and `grid-area`,
+automatic placement by rows or columns (also `dense`) with implicit tracks, gaps, and `justify-*`, `align-*` and `place-*` for
+the tracks and the items. A row moves to the next page whole when it fits there, else it breaks inside its items; forced
+breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
+`place-content`, `place-items` and `place-self` also apply to flexbox.
+
 ### Shapes and text boxes of ODT files
 
 - Groups (`draw:g`) are read as a `PositionedArea` with their text, shapes, pictures and form fields; they were dropped.

@@ -616,7 +616,7 @@ internal sealed partial class CssLayout
         }
 
         Paint(slot, style, borderBoxLeft, frame.Top!.Value, borderBoxWidth, bottom);
-        if (ForcedBreaks && (style.FlexContainer ? Breaks(box).After : style.BreakAfter == CssBreak.Page))
+        if (ForcedBreaks && (style.ItemContainer ? Breaks(box).After : style.BreakAfter == CssBreak.Page))
         {
             _breakPending = true;
         }
@@ -718,9 +718,9 @@ internal sealed partial class CssLayout
         {
             Lines(box, contentLeft, contentWidth);
         }
-        else if (box.Style.FlexContainer)
+        else if (box.Style.ItemContainer)
         {
-            Flex(box, contentLeft, contentWidth);
+            Items(box, contentLeft, contentWidth);
         }
         else
         {

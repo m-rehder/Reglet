@@ -58,8 +58,8 @@ internal sealed partial class CssLayout
         public string Align { get; set; } = "stretch";
     }
 
-    /// <summary>The content of a flex container: its items on one line; out-of-flow children stand where the container starts.</summary>
-    private void Flex(CssBlock box, double contentLeft, double contentWidth)
+    /// <summary>The content of a flex or grid container: its items in their places; out-of-flow children stand where the container starts.</summary>
+    private void Items(CssBlock box, double contentLeft, double contentWidth)
     {
         // Taken before anything else is laid out, so that only this container gets it.
         var (stretchedTo, growth) = (_flexDefinite, _flexGrowth);
@@ -97,7 +97,8 @@ internal sealed partial class CssLayout
         var outerFlex = _flexBaseline;
         _flexBaseline = null;
         var range = definite is { } given ? new FlexHeight(given, given, given) : new FlexHeight(null, min, max);
-        var height = style.FlexDirection is "row" or "row-reverse"
+        var height = style.GridContainer ? Grid(box, contentLeft, contentWidth, top, range, growth)
+            : style.FlexDirection is "row" or "row-reverse"
             ? FlexRow(items, style, contentLeft, contentWidth, top, range, reverse, growth)
             : FlexColumn(items, style, contentLeft, contentWidth, top, range, reverse, growth);
         _y = top + height;
@@ -228,29 +229,15 @@ internal sealed partial class CssLayout
             var (highest, ascent, descent) = (0.0, 0.0, 0.0);
             foreach (var item in line)
             {
-                var edges = item.Edges;
-                item.Cross = ContentHeight(item.Box, item.Target, width, edges);
-                item.Clamped = false;
-                if (item.Style.MaxHeight.Kind == CssLengthKind.Points && item.Style.MaxHeight.Value - (item.Style.BorderBox ? edges.Vertical : 0) is var most && item.Cross > most)
+                MeasureItem(item, item.Target, width);
+                if (item.Ascent is { } itemAscent)
                 {
-                    // max-height holds the item, and with it the line (the content overflows or is clipped).
-                    item.Cross = Math.Max(0, most);
-                    item.Clamped = true;
-                }
-
-                var outer = item.Cross + edges.Vertical + edges.MarginTop + edges.MarginBottom;
-                (item.Ascent, item.Natural) = (null, outer);
-                if (item.Align == "baseline" && !item.Style.Margin[0].IsAuto && !item.Style.Margin[2].IsAuto)
-                {
-                    // Its first line's baseline, or its bottom border edge without a line (css-align-3 §9.1).
-                    var first = item.Box.Image is null ? MeasureContent(item.Box, item.Target).First : null;
-                    item.Ascent = edges.MarginTop + edges.Top + (first ?? item.Cross + edges.Bottom);
-                    ascent = Math.Max(ascent, item.Ascent.Value);
-                    descent = Math.Max(descent, outer - item.Ascent.Value);
+                    ascent = Math.Max(ascent, itemAscent);
+                    descent = Math.Max(descent, item.Natural - itemAscent);
                 }
                 else
                 {
-                    highest = Math.Max(highest, outer);
+                    highest = Math.Max(highest, item.Natural);
                 }
             }
 
@@ -390,6 +377,28 @@ internal sealed partial class CssLayout
         Use(EndPage(top + total + shift));
         LayOut(placements, width);
         return total + shift;
+    }
+
+    /// <summary>The height of an item at its width: its content's within its limits, its margin box's, and for an item aligned by its baseline where that lies.</summary>
+    private void MeasureItem(FlexItem item, double contentWidth, double containingWidth)
+    {
+        var (style, edges) = (item.Style, item.Edges);
+        item.Cross = ContentHeight(item.Box, contentWidth, containingWidth, edges);
+        item.Clamped = false;
+        if (style.MaxHeight.Kind == CssLengthKind.Points && style.MaxHeight.Value - (style.BorderBox ? edges.Vertical : 0) is var most && item.Cross > most)
+        {
+            // max-height holds the item, and with it the line (the content overflows or is clipped).
+            item.Cross = Math.Max(0, most);
+            item.Clamped = true;
+        }
+
+        (item.Ascent, item.Natural) = (null, item.Cross + edges.Vertical + edges.MarginTop + edges.MarginBottom);
+        if (item.Align == "baseline" && !style.Margin[0].IsAuto && !style.Margin[2].IsAuto)
+        {
+            // Its first line's baseline, or its bottom border edge without a line (css-align-3 §9.1).
+            var first = item.Box.Image is null ? MeasureContent(item.Box, contentWidth).First : null;
+            item.Ascent = edges.MarginTop + edges.Top + (first ?? item.Cross + edges.Bottom);
+        }
     }
 
     /// <summary>
@@ -611,25 +620,25 @@ internal sealed partial class CssLayout
         else if (box.Inlines is null)
         {
             var children = box.Children.Where(child => !child.OutsideFlex).ToList();
-            if (style.FlexContainer)
+            if (style.ItemContainer)
             {
                 children = [.. children.OrderBy(child => child.Style.Order)];
-                if (style.FlexDirection == "column-reverse" || (style.FlexWrap == "wrap-reverse" && style.FlexDirection is "row" or "row-reverse"))
+                if (style.FlexContainer && (style.FlexDirection == "column-reverse" || (style.FlexWrap == "wrap-reverse" && style.FlexDirection is "row" or "row-reverse")))
                 {
                     children.Reverse();
                 }
             }
 
             // The items of one line break together. Shortcut: which items share the first and last line of a wrapping row
-            // is not known before its layout, so only its first and last item count for the container.
+            // or of a grid is not known before its layout, so only its first and last item count for the container.
             var oneLine = style.FlexContainer && style.FlexWrap == "nowrap" && style.FlexDirection is "row" or "row-reverse";
             for (var index = 0; index < children.Count; index++)
             {
                 var (childBefore, childInside, childAfter) = Breaks(children[index]);
                 var (first, last) = (oneLine || index == 0, oneLine || index == children.Count - 1);
-                before |= style.FlexContainer && first && childBefore;
+                before |= style.ItemContainer && first && childBefore;
                 after |= last && childAfter;
-                inside |= childInside || (childBefore && !(style.FlexContainer && first)) || (childAfter && !last);
+                inside |= childInside || (childBefore && !(style.ItemContainer && first)) || (childAfter && !last);
             }
         }
 
