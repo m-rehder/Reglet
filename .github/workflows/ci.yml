@@ -98,8 +98,8 @@ jobs:
         run: |
           chrome="$(command -v google-chrome || command -v google-chrome-stable || true)"
           if [ -z "$chrome" ]; then
-            npx -y playwright@1.55.0 install --with-deps chromium
-            chrome="$(find ~/.cache/ms-playwright -path '*chrome-linux/chrome' -type f | head -1)"
+            npx -y playwright@1.66.0 install --with-deps chromium
+            chrome="$(find ~/.cache/ms-playwright -path '*/chrome-linux*/chrome' -type f | head -1)"
           fi
           REGLET_CHROME="$chrome" build/run-wasm.sh
 
