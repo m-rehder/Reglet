@@ -231,8 +231,11 @@ public sealed class DocxDocumentReader : IDocumentReader
         /// <summary>The ids of the comments already placed in the text; a reference without a range start places a point comment.</summary>
         public HashSet<string> CommentsPlaced { get; init; } = new(StringComparer.Ordinal);
 
-        /// <summary>The next model id for a tracked change (ADR-0027); every <c>w:ins</c>/<c>w:del</c> element is a change of its own.</summary>
-        public int NextRevisionId { get; set; }
+        /// <summary>
+        /// The next model id for a tracked change (ADR-0027); every <c>w:ins</c>/<c>w:del</c> element is a change of its own.
+        /// A box, so the copies of these resources for notes, headers and footers count on together.
+        /// </summary>
+        public System.Runtime.CompilerServices.StrongBox<int> NextRevisionId { get; } = new();
     }
 
     /// <summary>
@@ -1756,7 +1759,7 @@ public sealed class DocxDocumentReader : IDocumentReader
 
             var kind = change.Name == W + "ins" || change.Name == W + "moveTo" ? TrackedChangeKind.Insertion : TrackedChangeKind.Deletion;
             var author = change.Attribute(W + "author")?.Value;
-            var id = resources.NextRevisionId++;
+            var id = resources.NextRevisionId.Value++;
             _segments[^1].Add(new TrackedChange(id, kind, string.IsNullOrWhiteSpace(author) ? "Unknown" : author)
             {
                 Date = DateTimeOffset.TryParse(

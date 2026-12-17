@@ -27,6 +27,11 @@
   ODT when its document had been read. `ParagraphStyle.TabStops` is now compared by content, so two styles with equal tab
   stops are equal.
 
+### Reading DOCX
+
+- **Fixed:** a tracked change in a footnote, header or footer got the same id as one of the text, so text after such a note
+  could lose its mark when the document was written as RTF.
+
 ### Markdown
 
 - **Fixed:** a line that starts with a digit of another script and a period (`1٢.`) made the reader refuse the whole file.

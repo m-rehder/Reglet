@@ -13,6 +13,7 @@ internal static class RevisionChecks
             ReturnsTheSameDocumentWithoutChanges();
             WritesDocx();
             ReadsDocx();
+            CountsOnInNotes();
             DocxAcrossHyperlinkAndOverlap();
             ReportsWhatItCannotWrite();
             WritesOdt();
@@ -215,6 +216,26 @@ internal static class RevisionChecks
         // Accepting every change leaves plain DOCX without tracked changes.
         var accepted = Part(Write(DocumentRevisions.AcceptAll(read.Document), DocumentFormat.Docx, out _), "word/document.xml");
         Require(!accepted.Contains("<w:ins") && !accepted.Contains("<w:del"), "DOCX: no tracked change after accepting.");
+    }
+
+    /// <summary>A change in a note has an id of its own: with the body's, its end closed the change around the note (RTF lost the mark).</summary>
+    private static void CountsOnInNotes()
+    {
+        var bytes = Write(new PortableDocument(new DocumentMetadata(), new Section(new Paragraph(new Inline[]
+        {
+            new TrackedChange(0, TrackedChangeKind.Deletion, "Ann"), new TextRun("a"), new Footnote([new Paragraph(new TextRun("note"))]), new TextRun("after"), new TrackedChangeEnd(0),
+        }))), DocumentFormat.Docx, out _);
+        var notes = System.Xml.Linq.XDocument.Parse(Part(bytes, "word/footnotes.xml"));
+        System.Xml.Linq.XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        var run = notes.Descendants(w + "r").Single(each => each.Value == "note");
+        run.ReplaceWith(new System.Xml.Linq.XElement(w + "ins", new System.Xml.Linq.XAttribute(w + "author", "Bob"), run));
+        var read = Read(TestPackages.ReplacePart(bytes, "word/footnotes.xml", System.Text.Encoding.UTF8.GetBytes(notes.ToString())), DocumentFormat.Docx).Document;
+        var inlines = read.Sections[0].Blocks.OfType<Paragraph>().Single().Inlines;
+        var inNote = inlines.OfType<Footnote>().Single().Blocks.OfType<Paragraph>().Single().Inlines.OfType<TrackedChange>().Single();
+        Require(inlines.OfType<TrackedChange>().All(change => change.Id != inNote.Id), "DOCX read: a change in a note has its own id.");
+        var rtf = new MemoryStream();
+        new RtfDocumentWriter().WriteAsync(read, rtf).GetAwaiter().GetResult();
+        Require(System.Text.RegularExpressions.Regex.IsMatch(System.Text.Encoding.ASCII.GetString(rtf.ToArray()), @"\\deleted[^ ]* after\}"), "RTF: the text after the note is still deleted.");
     }
 
     private static void DocxAcrossHyperlinkAndOverlap()
