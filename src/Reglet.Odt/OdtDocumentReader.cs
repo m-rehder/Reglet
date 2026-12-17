@@ -2023,7 +2023,7 @@ public sealed class OdtDocumentReader : IDocumentReader
             {
                 blocks.Add(new ColumnBreak());
             }
-            else if (inlines.Count > 0)
+            else if (inlines.Count > 0 || IsEmptyLine(element))
             {
                 var namedStyleName = NamedStyleOf(paragraphStyleName, context);
                 blocks.Add(new Paragraph(inlines)
@@ -2110,7 +2110,7 @@ public sealed class OdtDocumentReader : IDocumentReader
             ReadBlock(context, entry, entryBlocks);
         }
 
-        var entries = entryBlocks.OfType<Paragraph>().Select(paragraph => WithPageReference(paragraph, context.BookmarkNames)).ToList();
+        var entries = entryBlocks.OfType<Paragraph>().Where(paragraph => paragraph.Inlines.Count > 0).Select(paragraph => WithPageReference(paragraph, context.BookmarkNames)).ToList();
         return new TableOfContents
         {
             MaxLevel = maxLevel,
@@ -2521,7 +2521,12 @@ public sealed class OdtDocumentReader : IDocumentReader
         List<ShapePathStep>? steps = null;
         var geometry = element.Element(draw + "enhanced-geometry");
         var type = (string?)geometry?.Attribute(draw + "type");
-        var shapeText = element.Elements().Where(child => child.Name.NamespaceName == OdtNamespaces.Text && child.Value.Length > 0).ToList();
+        var shapeText = element.Elements().Where(child => child.Name.NamespaceName == OdtNamespaces.Text).ToList();
+        if (shapeText.All(child => child.Value.Length == 0))
+        {
+            shapeText.Clear();
+        }
+
         if (shape == "frame" || shapeText.Count > 0 && shape is not ("line" or "connector" or "measure") && place is { Width: > 0, Height: > 0 })
         {
             // A shape with text is a text box, as in DOCX; the model has text in no other outline.
@@ -3192,6 +3197,16 @@ public sealed class OdtDocumentReader : IDocumentReader
 
     /// <summary>Adds a warning if the same message is not already present.</summary>
     private static void Warn(List<ReadWarning> warnings, string message) => ReaderGuard.Warn(warnings, message);
+
+    /// <summary>
+    /// Whether a paragraph is empty in the file and so a line of its own. One whose drawing or field was not mapped is not,
+    /// and neither is the bare paragraph an empty cell, header or footer holds.
+    /// </summary>
+    private static bool IsEmptyLine(XElement p)
+        => p.Value.Length == 0
+            && p.Descendants().All(child => child.Name == Text + "span" || child.Name == Text + "soft-page-break")
+            && (p.Attribute(Text + "style-name") is not null || p.ElementsBeforeSelf().Any() || p.ElementsAfterSelf().Any()
+                || !(p.Parent?.Name == Table + "table-cell" || p.Parent?.Name.Namespace == Style));
 
     private static bool IsPageBreakParagraph(XElement p)
     {

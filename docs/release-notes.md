@@ -11,12 +11,15 @@
   A shape with text becomes a rectangular text box, as from DOCX. Connector labels and arrowheads are not read.
 - Text frames without a fixed height, the usual kind in LibreOffice (frames with a caption, for example), are read; they
   were dropped. Their height is estimated from the text.
+- Empty paragraphs are kept, as from DOCX, also in cells, lists and text boxes: they were dropped, so the text below moved
+  up and floating frames could overlap. The bare paragraph of an empty cell, header or footer is still left out.
 - The border and the background of a text frame are read, and the fill and outline a shape takes from the defaults of the
   document. Lines that rise from left to right keep their direction; shapes moved, turned and scaled in one are placed right.
 
 ### Text boxes of DOCX and ODT files
 
 - A picture in a text box is read, and lists, tables and boxes in it give their paragraphs (reported); they were dropped.
+- An empty numbered paragraph of DOCX keeps its number.
 
 ### PDF
 

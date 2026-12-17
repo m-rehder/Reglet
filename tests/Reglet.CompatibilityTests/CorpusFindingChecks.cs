@@ -32,6 +32,7 @@ internal static class CorpusFindingChecks
             ReadsOdtShapeGroups();
             ReadsOdtOutlines();
             ReadsGrowingOdtFrames();
+            ReadsEmptyOdtParagraphs();
             ReadsLandscapePages();
             Console.WriteLine("Corpus findings: all checks passed.");
             return 0;
@@ -433,6 +434,24 @@ internal static class CorpusFindingChecks
             [new Paragraph([new InlineImage(new ImageBlock(TestImages.RgbPng(4, 4, 255, 0, 0), ImageMediaType.Png)), new TextRun("Figure")])]);
         Require(DocumentReader.Read(new MemoryStream(Write(Lists(caption), DocumentFormat.Odt)), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().Content
             is [Paragraph { Inlines: [InlineImage] }, Paragraph { Inlines: [TextRun { Text: "Figure" }] }], "A picture with a caption.");
+    }
+
+    private static void ReadsEmptyOdtParagraphs()
+    {
+        // An empty paragraph is a line, as from DOCX; one that only holds a drawing that is not mapped and the bare one of an empty cell are not.
+        static string Cell(string content) => "<table:table-cell>" + content + "</table:table-cell>";
+        var blocks = Odt("<text:p>a</text:p><text:p/><text:p text:style-name=\"Standard\"><text:soft-page-break/></text:p><text:p><draw:caption/></text:p><table:table><table:table-column table:number-columns-repeated=\"3\"/><table:table-row>"
+            + Cell("<text:p/>") + Cell("<text:p text:style-name=\"Standard\"/>") + Cell("<text:p>b</text:p><text:p/>") + "</table:table-row></table:table>").Document.Sections[0].Blocks;
+        Require(blocks is [Paragraph, Paragraph { Inlines.Count: 0 }, Paragraph { Inlines.Count: 0 }, TableBlock table]
+            && table.Rows[0].Cells.Select(cell => cell.Blocks.Count).SequenceEqual([0, 1, 2]), "Empty paragraphs of ODT.");
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt })
+        {
+            var again = DocumentReader.Read(new MemoryStream(Write(Lists([.. blocks]), format)), format).Document.Sections[0].Blocks;
+            Require(again.Count == 4 && again.Take(3).All(block => block is Paragraph), "Empty paragraphs through " + format);
+            // An empty numbered paragraph has its number, as in Word.
+            var list = Lists(new ListBlock("N", [new ListItem(new Paragraph(new TextRun("x"))), new ListItem(new Paragraph(Array.Empty<Inline>()))]));
+            Require(Text(DocumentReader.Read(new MemoryStream(Write(list, format)), format).Document) == Text(list), "An empty item through " + format);
+        }
     }
 
     private static void ReadsLandscapePages()

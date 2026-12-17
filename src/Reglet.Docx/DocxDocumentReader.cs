@@ -1372,7 +1372,8 @@ public sealed class DocxDocumentReader : IDocumentReader
             blocks.AddListItem(
                 list.Definition,
                 list.Level,
-                inlines.Count > 0
+                // Word numbers an empty list paragraph too.
+                inlines.Count > 0 || IsEmptyParagraph(p)
                     ? new ListItem(new Paragraph(inlines) { Style = itemStyle })
                     : new ListItem(Array.Empty<Block>()));
             return;

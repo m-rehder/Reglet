@@ -198,7 +198,7 @@ names an unsupported field by its code (`IF`, `SEQ`, …), a comment or a tracke
 embedded object by its OLE program id, and image positions or crops it cannot map; ODT names an
 unsupported ODF field by its element (`text:chapter`, `text:sequence-ref`, …), a comment by its
 author, and a drawing object it cannot map by its element and name, next to images it cannot map. Each message
-appears once per document. Empty paragraphs are not adopted.
+appears once per document. Empty paragraphs are kept as lines of their own.
 
 **Link targets when reading (DOCX, ODT):** only `http`, `https`, `mailto`, `#bookmark` and relative
 paths become a `Hyperlink`. Any other scheme (`javascript:`, `file:`, `smb:`, …) and network paths
