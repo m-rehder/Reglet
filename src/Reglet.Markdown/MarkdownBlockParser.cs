@@ -95,7 +95,7 @@ internal sealed partial class MarkdownBlockParser
     [GeneratedRegex(@"^[*+-]")]
     private static partial Regex BulletListMarker();
 
-    [GeneratedRegex(@"^(\d{1,9})([.)])")]
+    [GeneratedRegex(@"^([0-9]{1,9})([.)])")]
     private static partial Regex OrderedListMarker();
 
     [GeneratedRegex(@"^[#`~*+_=<>0-9|:-]")]

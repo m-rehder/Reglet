@@ -411,7 +411,7 @@ internal sealed partial class MarkdownBuilder(PortableDocument document, Markdow
         return string.Join('\n', lines);
     }
 
-    [GeneratedRegex(@"^(\d{1,9})([.)])")]
+    [GeneratedRegex(@"^([0-9]{1,9})([.)])")]
     private static partial Regex OrderedMarker();
 
     private void Flatten(IEnumerable<Inline> inlines, Hyperlink? link, List<Segment> segments, bool inHeading)

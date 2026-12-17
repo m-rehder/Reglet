@@ -27,6 +27,10 @@
   ODT when its document had been read. `ParagraphStyle.TabStops` is now compared by content, so two styles with equal tab
   stops are equal.
 
+### Markdown
+
+- **Fixed:** a line that starts with a digit of another script and a period (`1٢.`) made the reader refuse the whole file.
+
 ### PDF
 
 - Shapes and text boxes in table cells are drawn (reported and left out before), and turned shapes of a group are turned.

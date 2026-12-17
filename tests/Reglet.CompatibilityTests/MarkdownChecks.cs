@@ -334,6 +334,7 @@ internal static class MarkdownChecks
         Require(Text(((Paragraph)((ListBlock)Blocks("- \\[x\\] done\n")[0]).Items[0].Blocks[0]).Inlines) == "[x] done", "Escaped brackets are not a task.");
         var plain = new TextDocumentReader().Read(new MemoryStream("see www.example.com and a.b@example.com now"u8.ToArray())).Document;
         Require(!Blocks(Write(plain)).OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines).OfType<Hyperlink>().Any(), "Text that looks like a link stays text: " + Write(plain));
+        Require(Blocks("1\u0662. x\n") is [Paragraph], "A digit of another script does not number a list (the file was refused).");
         Require(Blocks("Visit www.example.com.\n").OfType<Paragraph>().Single().Inlines.OfType<Hyperlink>().Any(), "A real autolink still links.");
         Require(Blocks("- a\n- b\n+ c\n").Count == 2 && Blocks(Write(Read("- a\n- b\n+ c\n").Document)).Count == 2, "Two adjacent lists stay two.");
         var link = Blocks(Write(Read("Look\\![link](http://x.com)\n").Document)).OfType<Paragraph>().Single();
