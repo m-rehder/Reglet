@@ -1380,7 +1380,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### PositionedArea
 
-`sealed class PositionedArea : Block` — A block of fixed size in the text flow whose shapes and text boxes are placed by hand (ADR-0048): each item's `DrawingShape.OffsetX` and `DrawingShape.OffsetY` are the position of its top left corner in the area. The area takes exactly its height in the flow; the text of a text box sits at its place without an inset, and what does not fit is clipped. The other placement properties of the items (wrap, anchors, alignment) are not used. A form with a fixed grid is built from such areas, with tables that grow with the data between them.
+`sealed class PositionedArea : Block` — A block of fixed size in the text flow whose shapes and text boxes are placed by hand (ADR-0048): each item's `DrawingShape.OffsetX` and `DrawingShape.OffsetY` are the position of its top left corner in the area. The area takes exactly its height in the flow; the text of a text box sits at its place without an inset, and what does not fit is clipped. The other placement properties of the items (wrap, anchors, alignment) are not used. With a `PositionedArea.Wrap` the whole area floats like a `DrawingShape`. A form with a fixed grid is built from such areas, with tables that grow with the data between them.
 
 - `new PositionedArea(Length width, Length height, IEnumerable<DrawingShape> items)` — Creates a positioned area.
 - `const int MaxItems` — The most items in one area.
@@ -1388,6 +1388,13 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length Height { get; }` — The height of the area; the space it takes in the flow.
 - `IReadOnlyList<DrawingShape> Items { get; }` — The shapes and text boxes, in drawing order.
 - `string? AltText { get; init; }` — Alternative text for accessibility.
+- `ImageWrap Wrap { get; init; }` — Wrapping of the text around a floating area; `ImageWrap.None` stands in the text flow.
+- `HorizontalAnchor HorizontalRelativeTo { get; init; }` — What `PositionedArea.OffsetX` or `PositionedArea.HorizontalAlignment` of a floating area counts from; the column by default.
+- `VerticalAnchor VerticalRelativeTo { get; init; }` — What `PositionedArea.OffsetY` or `PositionedArea.VerticalAlignment` of a floating area counts from; the paragraph by default.
+- `HorizontalFloatAlignment? HorizontalAlignment { get; init; }` — Aligns a floating area within `PositionedArea.HorizontalRelativeTo`; when set, `PositionedArea.OffsetX` is ignored.
+- `VerticalFloatAlignment? VerticalAlignment { get; init; }` — Aligns a floating area within `PositionedArea.VerticalRelativeTo`; when set, `PositionedArea.OffsetY` is ignored.
+- `Length? OffsetX { get; init; }` — Horizontal offset of a floating area; null means 0.
+- `Length? OffsetY { get; init; }` — Vertical offset of a floating area; null means 0.
 
 #### QrErrorCorrection
 
