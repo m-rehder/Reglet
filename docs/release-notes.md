@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.17.0
 
 Faults found by reading about 5,000 real files (the test files of Apache POI, the Open XML SDK and LibreOffice).
 
