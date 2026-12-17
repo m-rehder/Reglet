@@ -977,7 +977,7 @@ placed by their offsets; written on the diagram path.
 - [x] After 14d: forced page breaks inside flex items (blocks and table rows) and those of a container's first and last item passed to the container; `<br>` in a container's text; no empty pages from content clipped by `overflow` (also in the Swift port)
 - [x] 15 (ADR-0053 amendment): grid: `grid-template-columns`/`-rows` (lengths, `%`, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()`, `repeat()` with a count, `auto-fill`, `auto-fit`), named lines, `grid-template-areas`, the shorthands, implicit tracks, `grid-auto-flow` (row, column, dense), placement by line, name and span, the track sizing of css-grid-1 §11, `gap`, `justify-*`, `align-*` (also `baseline`), `place-*`, `order`, `inline-grid`; rows move to the next page whole or break inside their items, forced breaks of items
 - [ ] Grid: `subgrid` and masonry (reported), absolutely positioned children in an area of the grid (they stand where the container starts), percentage rows of a grid without a height (as `auto`)
-- [ ] Swift port of grid
+- [x] Swift port of grid
 - [x] MCP: `convert_document` lays HTML out with CSS for PDF, and `render_page` draws HTML so (other conversions of HTML read it into the model)
 - [x] Swift port (10a to 10e, and the MCP tools)
 
