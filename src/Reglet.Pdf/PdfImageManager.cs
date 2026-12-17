@@ -8,24 +8,27 @@ internal sealed record PdfImageHandle(string ResourceName, double Width, double 
 /// <summary>
 /// embeds images as XObjects: JPEG directly via DCTDecode, PNG decoded via zlib (with a soft
 /// mask for transparency).
-/// unsupported formats are clearly rejected.
+/// unsupported formats are clearly rejected; the place of a PNG with damaged data stays empty (reported).
 /// </summary>
 internal sealed class PdfImageManager
 {
     private readonly PdfFileWriter _file;
     private readonly PdfResourceManager _resources;
     private readonly ResourceLimits _limits;
+    private readonly UnsupportedFeatureHandler _handler;
     private readonly bool _pdfA;
     private readonly Dictionary<ImageBlock, PdfImageHandle> _images = new();
 
-    public PdfImageManager(PdfFileWriter file, PdfResourceManager resources, ResourceLimits limits, bool pdfA = false)
+    public PdfImageManager(PdfFileWriter file, PdfResourceManager resources, ResourceLimits limits, UnsupportedFeatureHandler handler, bool pdfA = false)
     {
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(resources);
         ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(handler);
         _file = file;
         _resources = resources;
         _limits = limits;
+        _handler = handler;
         _pdfA = pdfA;
     }
 
@@ -106,7 +109,19 @@ internal sealed class PdfImageManager
 
     private void WritePng(int objectNumber, ReadOnlySpan<byte> data)
     {
-        var decoded = PdfPngDecoder.Decode(data);
+        PdfImageData decoded;
+        try
+        {
+            decoded = PdfPngDecoder.Decode(data);
+        }
+        catch (ImageException exception)
+        {
+            // One damaged picture does not cost the document: an empty form XObject keeps its place and alternative text.
+            _handler.ReportOnce($"PDF: a damaged PNG image is left out ({exception.Message})");
+            _file.WriteStreamObject(objectNumber, [], "/Type /XObject /Subtype /Form /BBox [0 0 1 1]");
+            return;
+        }
+
         var compressed = PdfStreamCompressor.Compress(decoded.Samples);
 
         // Transparency becomes a soft mask (ISO 32000-1, 11.6.5.3) instead of being laid over

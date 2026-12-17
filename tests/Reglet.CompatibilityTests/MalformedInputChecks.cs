@@ -752,8 +752,23 @@ internal static class MalformedInputChecks
         WriteChunk(png, "IDAT", Convert.FromBase64String(
             "eD9jYOcTlVHWMrSwd/MNiU7KLCiva+2ZPGvhivXb9h45fenmg+fvvv5h5hKUkFfTNbF28gwIj0vNKa5q7OifNnfJ6k07Dxw/d/XO41cff/xn4xWRVtI0MLdz9QmOSszIL6tt6Z40c8HydVv3HD518cZRZ2+//GbiFBCXU9UxtnL08A+LTckuqmxo75s6Z/GqjTv2Hzt75fajlx++/2PlEZZS1NA3s3XxDopMSM8rrWnumjhj/rK1W3YfOnnh+r2nbz7/YuTgF5NV0TaydHD3C41JziqsqG/rnTJ70coN2/cdPXP51sMX77/9ZeEWklRQ2zO1cfYKjIhPyy2pbuqcMH3e0jWbdx08cf7a3SevP/1kIMH/AF2akl8="));
         WriteChunk(png, "IEND", []);
-        Expect<ImageException>(() => Write(new PortableDocument(new DocumentMetadata(), new Section(new ImageBlock(png.ToArray(), ImageMediaType.Png))), DocumentFormat.Pdf),
-            "PDF: a PNG with damaged zlib data is an image error.");
+        Expect<ImageException>(() => PdfPngDecoder.Decode(png.ToArray()), "A PNG with damaged zlib data is an image error.");
+
+        // One damaged PNG stopped the whole PDF: now it is left out and reported, in a document and in HTML with CSS.
+        var damaged = new PortableDocument(new DocumentMetadata(), new Section([new ImageBlock(png.ToArray(), ImageMediaType.Png), new Paragraph(new TextRun("after"))]));
+        using (var pdf = new MemoryStream())
+        {
+            var result = new PdfDocumentWriter().WriteAsync(damaged, pdf).GetAwaiter().GetResult();
+            Require(result.Warnings.Count(warning => warning.Message.Contains("damaged PNG", StringComparison.Ordinal)) == 1, "The damaged PNG is reported once.");
+            pdf.Position = 0;
+            Require(DocumentReader.Read(pdf, DocumentFormat.Pdf).Document.Sections[0].Blocks.Count > 0, "The text after a damaged PNG is written.");
+        }
+
+        Expect<UnsupportedFeatureException>(
+            () => new PdfDocumentWriter().WriteAsync(damaged, new MemoryStream(), new PdfWriteOptions { UnsupportedContent = UnsupportedContentBehavior.Fail }).GetAwaiter().GetResult(),
+            "A damaged PNG fails when unsupported content shall fail.");
+        var css = new HtmlPdfWriter().WriteAsync($"<img src='data:image/png;base64,{Convert.ToBase64String(png.ToArray())}'><p>after</p>", new MemoryStream()).GetAwaiter().GetResult();
+        Require(css.Warnings.Any(warning => warning.Message.Contains("damaged PNG", StringComparison.Ordinal)), "HTML to PDF: the damaged PNG is reported.");
 
         foreach (var source in new[] { "<div>x<a href=\"https://example.com\"><div>in</div></a></div>", "<div>x<a href=\"https://example.com\"><h1>in</h1>after</a></div>" })
         {

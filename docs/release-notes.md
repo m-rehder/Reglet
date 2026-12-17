@@ -39,6 +39,8 @@
 ### PDF
 
 - Shapes and text boxes in table cells are drawn (reported and left out before), and turned shapes of a group are turned.
+- A PNG with damaged data no longer stops the whole PDF (also HTML laid out with CSS, page images and XPS): its place stays
+  empty and a warning names it. `UnsupportedContentBehavior.Fail` refuses it as before, now with `UnsupportedFeatureException`.
 
 ## 1.17.0
 
