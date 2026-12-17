@@ -420,11 +420,27 @@ internal sealed class PdfBlockRenderer
             var shapeHeight = placed.Shape.Height.Points;
             var x = left + placed.X.Points;
             var y = top - placed.Y.Points - shapeHeight;
-            _page.DrawShape(placed.Shape, width, shapeHeight, x, y);
-            if (placed.Shape.Content is { } content)
-            {
-                DrawTextBoxContent(content, width, shapeHeight, x, y, inset);
-            }
+            DrawTurnedShape(placed.Shape, width, shapeHeight, x, y, inset);
+        }
+    }
+
+    /// <summary>A shape with its text, turned about its centre; (x, y) is the lower left corner of the unturned box.</summary>
+    private void DrawTurnedShape(DrawingShape shape, double width, double height, double x, double y, double? inset = null)
+    {
+        if (shape.Rotation != 0)
+        {
+            _page.BeginRotation(x + width / 2, y + height / 2, shape.Rotation);
+        }
+
+        _page.DrawShape(shape, width, height, x, y);
+        if (shape.Content is { } content)
+        {
+            DrawTextBoxContent(content, width, height, x, y, inset ?? 4);
+        }
+
+        if (shape.Rotation != 0)
+        {
+            _page.EndRotation();
         }
     }
 
@@ -598,24 +614,7 @@ internal sealed class PdfBlockRenderer
     private void RenderShape(DrawingShape shape, double indent)
     {
         string? tag = shape.Kind == ShapeKind.TextBox ? "Div" : null;
-        void Draw(double width, double height, double x, double y)
-        {
-            if (shape.Rotation != 0)
-            {
-                _page.BeginRotation(x + width / 2, y + height / 2, shape.Rotation);
-            }
-
-            _page.DrawShape(shape, width, height, x, y);
-            if (shape.Content is { } content)
-            {
-                DrawTextBoxContent(content, width, height, x, y);
-            }
-
-            if (shape.Rotation != 0)
-            {
-                _page.EndRotation();
-            }
-        }
+        void Draw(double width, double height, double x, double y) => DrawTurnedShape(shape, width, height, x, y);
 
         if (shape.Wrap != ImageWrap.None)
         {
@@ -2328,6 +2327,21 @@ internal sealed class PdfBlockRenderer
                         _page.DrawMath(mathBox, x + shift, top - mathBox.Ascent * mathScale, mathScale);
                         _page.EndStructure();
                     }));
+                    break;
+                }
+
+                case DrawingShape shape:
+                {
+                    // In a cell a shape stands in the line, also a floating one, as a picture does.
+                    FlushText();
+                    var shapeScale = Math.Min(1, Math.Min(available / Math.Max(1, shape.Width.Points), maxBoxHeight / Math.Max(1, shape.Height.Points)));
+                    var shapeWidth = shape.Width.Points * shapeScale;
+                    var shapeHeight = shape.Height.Points * shapeScale;
+                    lines.Add(new CellLine(null, shapeWidth, Math.Max(1, shapeHeight), (x, top) => DrawTurnedShape(shape, shapeWidth, shapeHeight, x, top - shapeHeight))
+                    {
+                        Figure = shape.Content is null,
+                        AltText = shape.AltText,
+                    });
                     break;
                 }
 

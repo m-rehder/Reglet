@@ -197,7 +197,7 @@ concretely. Headers/footers, images, nested lists and footnotes/endnotes are rea
 names an unsupported field by its code (`IF`, `SEQ`, …), a comment or a tracked deletion, an
 embedded object by its OLE program id, and image positions or crops it cannot map; ODT names an
 unsupported ODF field by its element (`text:chapter`, `text:sequence-ref`, …), a comment by its
-author, and a drawing object by its element and name, next to images it cannot map. Each message
+author, and a drawing object it cannot map by its element and name, next to images it cannot map. Each message
 appears once per document. Empty paragraphs are not adopted.
 
 **Link targets when reading (DOCX, ODT):** only `http`, `https`, `mailto`, `#bookmark` and relative
@@ -668,6 +668,11 @@ text boxes. Charts, barcodes and equations have their own sections below.
 - [x] ODT writer (`draw:rect`, `draw:ellipse`, `draw:line`, `draw:path`; a text box is a `draw:frame` with `draw:text-box`; graphic styles named from the look, dash definitions in `styles.xml`; rotation as `draw:transform` (`rotate` about the shape's top left corner, then `translate`; measured against LibreOffice), rotated lines carry rotated end points; checked in LibreOffice)
 - [x] DOCX reader (`wps:wsp` inline or anchored, also in `mc:AlternateContent`; preset geometries rect, roundRect, ellipse, line, custom paths, RGB and theme colors (`schemeClr` from `theme1.xml` or the Office defaults, with `lumMod`/`lumOff`/`shade`/`tint`; also the `fillRef`/`lnRef` of `wps:style`), dash, rotation, text box paragraphs; anything else is reported and left out)
 - [x] ODT reader (`draw:rect`, `draw:ellipse`, `draw:line`, `draw:path` with absolute M/L/C/Z, text box frames; solid fill and outline, dash, rotation from `draw:transform`; a rotated line comes back as an unrotated line between its end points; other drawing objects are reported)
+- [x] ODT reader: custom shapes (`draw:enhanced-geometry` with equations, modifiers and arcs), polygons, polylines, connectors, relative path commands, growing text frames, frame borders, default fill and outline (`OdtShapeGeometry`, 2026-12-17)
+- [x] Readers: pictures in text boxes; lists, tables and boxes in them as paragraphs (reported; 2026-12-17)
+- [x] PDF: shapes in table cells, turned shapes in groups (2026-12-17)
+- [ ] Not read from ODT: the Office Open XML arc command `G`, stretch points, text of connectors, arrowheads, single-sided frame borders
+- [x] Swift port of the ODT custom shapes and the text box content (2026-12-17)
 - [x] Tests per format and a LibreOffice check per shape kind (Word checked by eye, 2026-11-13)
 - [x] Swift port (DOCX, ODT, PDF; cross-parity document `shapes`)
 
@@ -749,7 +754,8 @@ placed by their offsets; written on the diagram path.
 - [x] Swift port (2026-12-02, Reglet-Swift 1.11.0)
 - [x] Floating areas (wrap, offsets, anchors, alignments) in PDF, DOCX (also in headers and footers) and ODT; groups and canvases of DOCX read as areas (2026-12-16)
 - [x] Swift port of the floating areas and of reading groups (2026-12-16)
-- [ ] Reading `draw:g` from ODT (reported)
+- [x] `draw:g` of ODT read as an area: the box around the members, nested groups flattened, pictures and controls as boxes (2026-12-17)
+- [x] Swift port of reading `draw:g` (2026-12-17)
 
 ## Equations
 

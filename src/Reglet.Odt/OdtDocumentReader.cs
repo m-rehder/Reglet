@@ -2064,12 +2064,9 @@ public sealed class OdtDocumentReader : IDocumentReader
         {
             blocks.Add(ReadTable(context, element));
         }
-        else if (element.Name == DrawFrame)
+        else if (IsDrawing(element))
         {
-            if (ReadFrame(context, element) is { } frameBlock)
-            {
-                blocks.Add(frameBlock);
-            }
+            ReadDrawing(context, element, blocks);
         }
     }
 
@@ -2196,20 +2193,26 @@ public sealed class OdtDocumentReader : IDocumentReader
         "illustration-index", "table-index", "object-index", "user-index", "alphabetical-index", "bibliography",
     };
 
-    private static readonly HashSet<XName> BasicShapes =
-    [
-        XName.Get("rect", OdtNamespaces.Draw), XName.Get("ellipse", OdtNamespaces.Draw),
-        XName.Get("line", OdtNamespaces.Draw), XName.Get("path", OdtNamespaces.Draw),
-    ];
+    private static readonly HashSet<string> BasicShapes = new(StringComparer.Ordinal)
+    {
+        "rect", "ellipse", "circle", "line", "path", "polygon", "polyline", "connector", "measure", "custom-shape",
+    };
+
+    private static readonly XName DrawGroup = XName.Get("g", OdtNamespaces.Draw);
+
+    private static bool IsShape(XElement element) => element.Name.Namespace == OdtNamespaces.Draw && BasicShapes.Contains(element.Name.LocalName);
+
+    /// <summary>A frame, a shape or a group of them.</summary>
+    private static bool IsDrawing(XElement element) => element.Name == DrawFrame || element.Name == DrawGroup || IsShape(element);
 
     /// <summary>
     /// images and shapes are anchored to paragraphs in ODT; they are read as block-level images and
-    /// shapes. A frame or shape inside another one, or inside a group (a diagram, ADR-0030), belongs to it and is not read on its own.
+    /// shapes. A frame or shape inside another one, or inside a group, belongs to it and is not read on its own.
     /// </summary>
     private static void ReadFrames(ReadContext context, XElement paragraph, List<Block> blocks)
     {
         // ADR-0024: a form control placed in the paragraph becomes a form field block.
-        foreach (var control in paragraph.Descendants(XName.Get("control", OdtNamespaces.Draw)))
+        foreach (var control in paragraph.Descendants(XName.Get("control", OdtNamespaces.Draw)).Where(control => !control.Ancestors().TakeWhile(ancestor => ancestor != paragraph).Any(IsDrawing)))
         {
             if (OdtForms.ToField(control, context.Controls) is { } formField)
             {
@@ -2221,116 +2224,255 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
         }
 
-        foreach (var frame in paragraph.Descendants().Where(element =>
-            (element.Name == DrawFrame || BasicShapes.Contains(element.Name))
-            && !element.Ancestors().TakeWhile(ancestor => ancestor != paragraph)
-                .Any(ancestor => ancestor.Name == DrawFrame || BasicShapes.Contains(ancestor.Name) || ancestor.Name == XName.Get("g", OdtNamespaces.Draw))))
+        foreach (var drawing in paragraph.Descendants().Where(element =>
+            IsDrawing(element) && !element.Ancestors().TakeWhile(ancestor => ancestor != paragraph).Any(IsDrawing)))
         {
-            if (frame.Name != DrawFrame || frame.Element(XName.Get("text-box", OdtNamespaces.Draw)) is not null)
-            {
-                if (ReadShape(context, frame) is { } shape)
-                {
-                    blocks.Add(shape);
-                }
-            }
-            else if (ReadFrame(context, frame) is { } frameBlock)
-            {
-                blocks.Add(frameBlock);
-            }
+            ReadDrawing(context, drawing, blocks);
         }
     }
 
+    /// <summary>Reads a frame, a shape or a group.</summary>
+    private static void ReadDrawing(ReadContext context, XElement drawing, List<Block> blocks)
+    {
+        var block = drawing.Name == DrawGroup ? ReadGroup(context, drawing)
+            : drawing.Name != DrawFrame || drawing.Element(XName.Get("text-box", OdtNamespaces.Draw)) is not null ? ReadShape(context, drawing)
+            : ReadFrame(context, drawing);
+        if (block is not null)
+        {
+            blocks.Add(block);
+        }
+    }
+
+    private const int MaxGroupDepth = 32;
+
     /// <summary>
-    /// Reads a shape or text box (ADR-0022): <c>draw:rect</c>, <c>draw:ellipse</c>, <c>draw:line</c>,
-    /// <c>draw:path</c> and a frame with a text box. Solid fill and outline are mapped; a rotated
-    /// line comes back as an unrotated line between its end points.
+    /// Reads a group (<c>draw:g</c>) as a <see cref="PositionedArea"/> (ADR-0048). A group has no place or size of its own:
+    /// the area is the box around its members, whose offsets hold the place of a floating group.
     /// </summary>
-    private static DrawingShape? ReadShape(ReadContext context, XElement element)
+    private static PositionedArea? ReadGroup(ReadContext context, XElement group)
+    {
+        var warnings = context.Warnings;
+        var members = new List<(XElement Element, (double X, double Y, double Width, double Height, double Rotation) Place)>();
+        Collect(group, 0);
+        if (members.Count > PositionedArea.MaxItems)
+        {
+            Warn(warnings, $"ODT: only the first {PositionedArea.MaxItems} shapes of a shape group are mapped when reading.");
+            members.RemoveRange(PositionedArea.MaxItems, members.Count - PositionedArea.MaxItems);
+        }
+
+        double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        foreach (var (_, place) in members)
+        {
+            // A turned shape keeps the offset of its unturned box, so the area holds both.
+            double cx = place.X + (place.Width / 2), cy = place.Y + (place.Height / 2);
+            foreach (var (x, y) in new[] { (place.X, place.Y), (place.X + place.Width, place.Y), (place.X + place.Width, place.Y + place.Height), (place.X, place.Y + place.Height) })
+            {
+                var (turnedX, turnedY) = OdtShapes.Rotate(x, y, cx, cy, place.Rotation);
+                (left, right) = (Math.Min(left, Math.Min(x, turnedX)), Math.Max(right, Math.Max(x, turnedX)));
+                (top, bottom) = (Math.Min(top, Math.Min(y, turnedY)), Math.Max(bottom, Math.Max(y, turnedY)));
+            }
+        }
+
+        var items = new List<DrawingShape>();
+        foreach (var (element, place) in members)
+        {
+            if (ReadMember(element, place with { X = place.X - left, Y = place.Y - top }) is { } item)
+            {
+                items.Add(item);
+            }
+        }
+
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        var (wrap, placement) = ReadWrap(context, group);
+        return new PositionedArea(Length.FromPoints(Math.Max(1, right - left)), Length.FromPoints(Math.Max(1, bottom - top)), items)
+        {
+            AltText = group.Element(XName.Get("title", OdtNamespaces.Svg))?.Value,
+            Wrap = wrap,
+            OffsetX = wrap == ImageWrap.None ? null : Length.FromPoints(left),
+            OffsetY = wrap == ImageWrap.None ? null : Length.FromPoints(top),
+            HorizontalRelativeTo = placement.HorizontalRelativeTo,
+            VerticalRelativeTo = placement.VerticalRelativeTo,
+            HorizontalAlignment = placement.HorizontalAlignment,
+            VerticalAlignment = placement.VerticalAlignment,
+        };
+
+        void Collect(XElement parent, int depth)
+        {
+            foreach (var member in parent.Elements().Where(element => element.Name.Namespace == OdtNamespaces.Draw))
+            {
+                if (member.Name == DrawGroup || member.Name.LocalName == "a")
+                {
+                    if (depth < MaxGroupDepth)
+                    {
+                        Collect(member, depth + 1);
+                    }
+                    else
+                    {
+                        Warn(warnings, "ODT: shape groups nested too deep are not mapped when reading.");
+                    }
+                }
+                else if (!IsDrawing(member) && member.Name.LocalName != "control")
+                {
+                    if (member.Name.LocalName != "glue-point")
+                    {
+                        WarnUnmapped(warnings, member);
+                    }
+                }
+                else if (ReadPlace(member, warnings) is { } place)
+                {
+                    members.Add((member, place));
+                }
+                else
+                {
+                    WarnUnmapped(warnings, member);
+                }
+            }
+        }
+
+        DrawingShape? ReadMember(XElement element, (double X, double Y, double Width, double Height, double Rotation) place)
+        {
+            Block? content;
+            if (element.Name.LocalName == "control")
+            {
+                content = OdtForms.ToField(element, context.Controls);
+                if (content is null)
+                {
+                    Warn(warnings, "ODT: a form control that is not a text, check box, list box or radio button is not mapped when reading.");
+                }
+            }
+            else if (element.Name != DrawFrame || element.Element(XName.Get("text-box", OdtNamespaces.Draw)) is not null)
+            {
+                return ReadShape(context, element, place);
+            }
+            else
+            {
+                var read = ReadFrame(context, element);
+                content = read is ImageBlock image ? new Paragraph([new InlineImage(image)]) : null;
+                if (read is not (null or ImageBlock))
+                {
+                    Warn(warnings, "ODT: a chart, formula or other object in a shape group is not mapped when reading.");
+                }
+            }
+
+            // A picture or a form field is the content of a text box.
+            return content is null || place.Width <= 0 || place.Height <= 0 ? null
+                : new DrawingShape(ShapeKind.TextBox, Length.FromPoints(place.Width), Length.FromPoints(place.Height), [content])
+                {
+                    OffsetX = Length.FromPoints(place.X),
+                    OffsetY = Length.FromPoints(place.Y),
+                    Rotation = place.Rotation,
+                };
+        }
+    }
+
+    private static void WarnUnmapped(List<ReadWarning> warnings, XElement element)
+    {
+        var name = element.Attribute(XName.Get("name", OdtNamespaces.Draw))?.Value;
+        Warn(warnings, string.IsNullOrWhiteSpace(name)
+            ? $"ODT: the drawing object 'draw:{element.Name.LocalName}' is not mapped when reading."
+            : $"ODT: the drawing object 'draw:{element.Name.LocalName}' ('{name}') is not mapped when reading.");
+    }
+
+    private static XElement? GraphicProperties(ReadContext context, XElement element)
+    {
+        var styles = element.Ancestors(Office + "document-styles").Any() ? context.BandGraphicStyles : context.GraphicStyles;
+        return (string?)element.Attribute(XName.Get("style-name", OdtNamespaces.Draw)) is { } name && styles.TryGetValue(name, out var graphic) ? graphic : null;
+    }
+
+    /// <summary>The wrapping and the anchors of a shape or group; none for one that stands in the line.</summary>
+    private static (ImageWrap Wrap, FloatPlacement Placement) ReadWrap(ReadContext context, XElement element)
+    {
+        if ((string?)element.Attribute(Text + "anchor-type") is null or "as-char")
+        {
+            return (ImageWrap.None, default);
+        }
+
+        var properties = GraphicProperties(context, element);
+        return ((string?)properties?.Attribute(Style + "wrap") switch
+        {
+            "none" => ImageWrap.TopAndBottom,
+            "run-through" => (string?)properties.Attribute(Style + "run-through") == "foreground" ? ImageWrap.InFront : ImageWrap.Behind,
+            _ => ImageWrap.Square,
+        }, ReadFramePlacement(properties, context.Warnings));
+    }
+
+    private static double? Least(XElement? box, string attribute) => ParseLength((string?)box?.Attribute(Fo + attribute))?.Points;
+
+    private static readonly string[] EndPoints = ["x1", "y1", "x2", "y2"];
+
+    /// <summary>The unturned box of a shape, in points, and its clockwise rotation; null without a size or end points.</summary>
+    private static (double X, double Y, double Width, double Height, double Rotation)? ReadPlace(XElement element, List<ReadWarning> warnings)
+    {
+        double? Number(string attribute) => ReadImageLength((string?)element.Attribute(XName.Get(attribute, OdtNamespaces.Svg)), positive: false, warnings)?.Points;
+        if (element.Name.LocalName is "line" or "connector" or "measure")
+        {
+            return OdtShapeGeometry.Connector(element) is { } route ? route.Place
+                : EndPoints.Select(Number).ToArray() is [{ } x1, { } y1, { } x2, { } y2] ? (Math.Min(x1, x2), Math.Min(y1, y2), Math.Abs(x2 - x1), Math.Abs(y2 - y1), 0)
+                : null;
+        }
+
+        // A text frame that grows with its text states the least size in the text box; ReadShape makes it fit.
+        var box = element.Element(XName.Get("text-box", OdtNamespaces.Draw));
+        if ((Number("width") ?? Least(box, "min-width")) is not (>= 0 and { } width) || (Number("height") ?? Least(box, "min-height")) is not (>= 0 and { } height))
+        {
+            return null;
+        }
+
+        var place = (X: Number("x") ?? 0, Y: Number("y") ?? 0, Width: width, Height: height, Rotation: 0.0);
+        if ((string?)element.Attribute(XName.Get("transform", OdtNamespaces.Draw)) is { } transform)
+        {
+            if (OdtShapeGeometry.Transform(transform, width, height, value => ReadImageLength(value, positive: false, warnings)?.Points, out var exact) is { } turned)
+            {
+                place = turned;
+            }
+            else
+            {
+                exact = false;
+            }
+
+            if (!exact)
+            {
+                Warn(warnings, "ODT: a shape transform other than move, turn and scale is not mapped when reading.");
+            }
+        }
+
+        return place;
+    }
+
+    /// <summary>
+    /// Reads a shape or text box (ADR-0022): the drawing objects of <see cref="BasicShapes"/> and a frame with a text box.
+    /// Solid fill and outline are mapped; a rotated line comes back as an unrotated line between its end points. The
+    /// member of a group has the place worked out for it and no wrapping.
+    /// </summary>
+    private static DrawingShape? ReadShape(
+        ReadContext context, XElement element, (double X, double Y, double Width, double Height, double Rotation)? inGroup = null)
     {
         XNamespace draw = OdtNamespaces.Draw;
         XNamespace svg = OdtNamespaces.Svg;
         var warnings = context.Warnings;
-        var name = (string?)element.Attribute(draw + "style-name");
-        var graphicStyles = element.Ancestors(Office + "document-styles").Any() ? context.BandGraphicStyles : context.GraphicStyles;
-        var properties = name is not null && graphicStyles.TryGetValue(name, out var graphic) ? graphic : null;
-        var anchored = (string?)element.Attribute(Text + "anchor-type") is not (null or "as-char");
-        var placement = anchored ? ReadFramePlacement(properties, warnings) : default;
-        var wrap = (string?)properties?.Attribute(Style + "wrap");
-        var runThrough = (string?)properties?.Attribute(Style + "run-through");
-        var shapeWrap = !anchored
-            ? ImageWrap.None
-            : wrap switch
-            {
-                "none" => ImageWrap.TopAndBottom,
-                "run-through" => runThrough == "foreground" ? ImageWrap.InFront : ImageWrap.Behind,
-                _ => ImageWrap.Square,
-            };
-
-        Length? width, height;
-        double x = 0, y = 0;
-        var isLine = element.Name.LocalName == "line";
-        if (isLine)
+        var properties = GraphicProperties(context, element);
+        if ((inGroup ?? ReadPlace(element, warnings)) is not { } place)
         {
-            var points = new[] { "x1", "y1", "x2", "y2" }
-                .Select(attribute => ReadImageLength((string?)element.Attribute(svg + attribute), positive: false, warnings)?.Points).ToArray();
-            if (points.Any(point => point is null))
-            {
-                Warn(warnings, "ODT: a line without end points is not mapped when reading.");
-                return null;
-            }
-
-            width = Length.FromPoints(Math.Abs(points[2]!.Value - points[0]!.Value));
-            height = Length.FromPoints(Math.Abs(points[3]!.Value - points[1]!.Value));
-            x = Math.Min(points[0]!.Value, points[2]!.Value);
-            y = Math.Min(points[1]!.Value, points[3]!.Value);
-            if ((points[2]!.Value - points[0]!.Value) * (points[3]!.Value - points[1]!.Value) < 0)
-            {
-                Warn(warnings, "ODT: a line that rises from left to right is approximated when reading.");
-            }
-        }
-        else
-        {
-            width = ReadImageLength((string?)element.Attribute(svg + "width"), positive: true, warnings);
-            height = ReadImageLength((string?)element.Attribute(svg + "height"), positive: true, warnings);
-            x = ReadImageLength((string?)element.Attribute(svg + "x"), positive: false, warnings)?.Points ?? 0;
-            y = ReadImageLength((string?)element.Attribute(svg + "y"), positive: false, warnings)?.Points ?? 0;
-        }
-
-        if (width is null || height is null)
-        {
-            var drawingName = (string?)element.Attribute(draw + "name");
-            Warn(warnings, string.IsNullOrWhiteSpace(drawingName)
-                ? $"ODT: the drawing object 'draw:{element.Name.LocalName}' is not mapped when reading."
-                : $"ODT: the drawing object 'draw:{element.Name.LocalName}' ('{drawingName}') is not mapped when reading.");
+            WarnUnmapped(warnings, element);
             return null;
         }
 
-        // "rotate (a) translate (tx ty)": the shape turns about its top left corner, then moves by t.
-        var rotation = 0.0;
-        if (!isLine && (string?)element.Attribute(draw + "transform") is { } transform)
-        {
-            var match = System.Text.RegularExpressions.Regex.Match(
-                transform, @"^\s*rotate\s*\(\s*(\S+?)\s*\)\s*translate\s*\(\s*(\S+)\s+(\S+?)\s*\)\s*$");
-            if (match.Success
-                && double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var radians) && double.IsFinite(radians)
-                && ReadImageLength(match.Groups[2].Value, positive: false, warnings) is { } tx
-                && ReadImageLength(match.Groups[3].Value, positive: false, warnings) is { } ty)
-            {
-                rotation = -radians * 180.0 / Math.PI;
-                double halfWidth = width.Value.Points / 2, halfHeight = height.Value.Points / 2;
-                var (rx, ry) = OdtShapes.Rotate(halfWidth, halfHeight, 0, 0, rotation);
-                x = tx.Points + rx - halfWidth;
-                y = ty.Points + ry - halfHeight;
-            }
-            else
-            {
-                Warn(warnings, "ODT: a shape transform other than rotate and translate is not mapped when reading.");
-            }
-        }
+        var (wrap, placement) = inGroup is null ? ReadWrap(context, element) : default;
+        var hasOffset = inGroup is not null || wrap != ImageWrap.None;
+        var (width, height) = (Length.FromPoints(place.Width), Length.FromPoints(place.Height));
 
-        var fillKind = (string?)properties?.Attribute(draw + "fill");
+        // LibreOffice states the colours of a shape among the defaults and leaves out that it is filled and outlined.
+        var shape = element.Name.LocalName;
+        var defaults = shape == "frame" ? null : context.GraphicStyles.GetValueOrDefault(string.Empty);
+        string? Look(XName name) => (string?)properties?.Attribute(name) ?? (string?)defaults?.Attribute(name);
+        var fillText = Look(draw + "fill-color");
+        var fillKind = Look(draw + "fill") ?? (defaults is not null && fillText is not null ? "solid" : null);
         Color? fill = null;
-        if (fillKind == "solid" && Color.TryParseHex((string?)properties?.Attribute(draw + "fill-color"), out var fillColor))
+        if (fillKind == "solid" && Color.TryParseHex(fillText, out var fillColor))
         {
             fill = fillColor;
         }
@@ -2339,21 +2481,22 @@ public sealed class OdtDocumentReader : IDocumentReader
             Warn(warnings, $"ODT: the shape fill '{fillKind}' is not mapped when reading.");
         }
 
-        var strokeKind = (string?)properties?.Attribute(draw + "stroke");
+        var strokeText = Look(svg + "stroke-color");
+        var strokeKind = Look(draw + "stroke") ?? (defaults is not null && strokeText is not null ? "solid" : null);
         Color? outline = null;
         var dash = ShapeDash.Solid;
         var outlineWidth = Length.FromPoints(1);
         if (strokeKind is "solid" or "dash")
         {
-            outline = Color.TryParseHex((string?)properties?.Attribute(svg + "stroke-color"), out var strokeColor) ? strokeColor : Color.Black;
-            if (ParseLength((string?)properties?.Attribute(svg + "stroke-width")) is { Points: > 0 } strokeWidth)
+            outline = Color.TryParseHex(strokeText, out var strokeColor) ? strokeColor : Color.Black;
+            if (ParseLength(Look(svg + "stroke-width")) is { Points: > 0 } strokeWidth)
             {
                 outlineWidth = strokeWidth;
             }
 
             if (strokeKind == "dash")
             {
-                dash = ((string?)properties?.Attribute(draw + "stroke-dash") ?? string.Empty).Contains("dot", StringComparison.OrdinalIgnoreCase)
+                dash = (Look(draw + "stroke-dash") ?? string.Empty).Contains("dot", StringComparison.OrdinalIgnoreCase)
                     ? ShapeDash.Dot : ShapeDash.Dash;
             }
         }
@@ -2362,68 +2505,147 @@ public sealed class OdtDocumentReader : IDocumentReader
             Warn(warnings, $"ODT: the shape outline '{strokeKind}' is not mapped when reading.");
         }
 
+        // A text frame has a border and a background like a paragraph.
+        if (shape == "frame")
+        {
+            fill ??= fillKind is null && Color.TryParseHex((string?)properties?.Attribute(Fo + "background-color"), out var background) ? background : null;
+            if (outline is null && ParseBorder((string?)properties?.Attribute(Fo + "border")) is { Style: not BorderStyle.None } border)
+            {
+                (outline, outlineWidth) = (border.Color, border.Width);
+                dash = border.Style switch { BorderStyle.Dotted => ShapeDash.Dot, BorderStyle.Dashed => ShapeDash.Dash, _ => ShapeDash.Solid };
+            }
+        }
+
         ShapeKind kind;
         List<Block>? content = null;
         List<ShapePathStep>? steps = null;
+        var geometry = element.Element(draw + "enhanced-geometry");
+        var type = (string?)geometry?.Attribute(draw + "type");
         var shapeText = element.Elements().Where(child => child.Name.NamespaceName == OdtNamespaces.Text && child.Value.Length > 0).ToList();
-        if (shapeText.Count > 0 && element.Name.LocalName != "rect")
+        if (shape == "frame" || shapeText.Count > 0 && shape is not ("line" or "connector" or "measure") && place is { Width: > 0, Height: > 0 })
         {
-            Warn(warnings, "ODT: the text in a drawing object other than a rectangle is not mapped when reading.");
+            // A shape with text is a text box, as in DOCX; the model has text in no other outline.
+            kind = ShapeKind.TextBox;
+            if (type?.StartsWith("fontwork", StringComparison.Ordinal) == true || (string?)geometry?.Attribute(draw + "text-path") == "true")
+            {
+                Warn(warnings, "ODT: the text of a Fontwork object is read as plain text.");
+                (fill, outline) = (null, null); // they belong to the letters
+            }
+            else if (shape is not ("frame" or "rect") && type is not ("rectangle" or "ooxml-rect" or "round-rectangle" or "ooxml-roundRect" or "flowchart-process") && (fill ?? outline) is not null)
+            {
+                Warn(warnings, "ODT: a shape with text is read as a rectangular text box.");
+            }
+
+            var blocks = new List<Block>();
+            foreach (var child in element.Element(draw + "text-box")?.Elements() ?? shapeText)
+            {
+                var read = new List<Block>();
+                ReadBlock(context, child, read);
+                // A picture at the start of a paragraph, as in a frame with a caption, stands above the text.
+                var above = child.Nodes().FirstOrDefault() is XElement first && (IsDrawing(first) || first.Name.LocalName == "a" && first.Name.Namespace == OdtNamespaces.Draw);
+                blocks.AddRange(above ? read.OrderBy(block => block is ImageBlock ? 0 : 1) : read);
+            }
+
+            content = TextBoxContent.Flatten(blocks, out var simplified);
+            if (simplified)
+            {
+                Warn(warnings, "ODT: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
+            }
+
+            if (shape == "frame" && element.Attribute(svg + "width") is null)
+            {
+                var longest = content.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines.OfType<InlineImage>()).Max(picture => picture.Image.Width?.Points) ?? 0;
+                width = Length.FromPoints(Math.Min(context.AvailableWidth, Math.Max(Math.Max(width.Points, longest), content.OfType<Paragraph>()
+                    .Select(paragraph => paragraph.Inlines.OfType<TextRun>().Sum(run => run.Text.Length * (run.FontSize ?? paragraph.Style.FontSize ?? context.DefaultFontSize).Points * 0.6)).DefaultIfEmpty().Max())));
+            }
+
+            if (shape == "frame" && element.Attribute(svg + "height") is null)
+            {
+                height = Length.FromPoints(Math.Max(height.Points, TextBoxContent.EstimateHeight(content, width.Points, context.DefaultFontSize)));
+            }
         }
-
-        switch (element.Name.LocalName)
+        else
         {
-            // A rectangle with text is a text box, as in DOCX.
-            case "rect" when shapeText.Count > 0:
-            case "frame":
-                kind = ShapeKind.TextBox;
-                content = [];
-                foreach (var child in element.Element(draw + "text-box")?.Elements() ?? shapeText)
-                {
-                    var read = new List<Block>();
-                    ReadBlock(context, child, read);
-                    content.AddRange(read.Where(block => block is Paragraph or Heading));
-                    if (read.Any(block => block is not (Paragraph or Heading)))
+            if (shapeText.Count > 0)
+            {
+                Warn(warnings, "ODT: the text of a line is not mapped when reading.");
+            }
+
+            switch (shape)
+            {
+                case "ellipse" or "circle":
+                    kind = ShapeKind.Ellipse;
+                    break;
+                case "connector" when OdtShapeGeometry.Connector(element) is { Steps.Count: > 2 } route && place is { Width: > 0, Height: > 0 }:
+                    kind = ShapeKind.Freeform;
+                    steps = route.Steps;
+                    fill = null;
+                    break;
+                case "line" or "connector" or "measure":
+                    if (shape == "connector" && (string?)element.Attribute(draw + "type") != "line" && place is { Width: > 0, Height: > 0 })
                     {
-                        Warn(warnings, "ODT: a text box holds only paragraphs when read; other content in it is not mapped.");
+                        Warn(warnings, "ODT: a connector is read as a straight line.");
                     }
-                }
 
-                break;
-            case "ellipse":
-                kind = ShapeKind.Ellipse;
-                break;
-            case "line":
-                kind = ShapeKind.Line;
-                break;
-            case "path":
-                kind = ShapeKind.Freeform;
-                steps = ReadShapePath(element, width.Value, height.Value);
-                if (steps is null)
-                {
-                    Warn(warnings, "ODT: a path other than absolute M, L, C and Z commands is not mapped when reading.");
-                    return null;
-                }
+                    double Signed(string from, string to)
+                        => (ParseLength((string?)element.Attribute(svg + to))?.Points ?? 0) - (ParseLength((string?)element.Attribute(svg + from))?.Points ?? 0);
 
-                break;
-            default:
-                kind = element.Attribute(draw + "corner-radius") is { } radius && ParseLength(radius.Value) is { Points: > 0 }
-                    ? ShapeKind.RoundRectangle : ShapeKind.Rectangle;
-                break;
+                    // A line of the model falls to the right; one that rises is a path.
+                    var rises = Signed("x1", "x2") * Signed("y1", "y2") < 0;
+                    kind = rises ? ShapeKind.Freeform : ShapeKind.Line;
+                    steps = rises ? [new(ShapePathCommand.MoveTo, Length.Zero, height), new(ShapePathCommand.LineTo, width, Length.Zero)] : null;
+                    break;
+                case "rect":
+                    kind = element.Attribute(draw + "corner-radius") is { } radius && ParseLength(radius.Value) is { Points: > 0 }
+                        ? ShapeKind.RoundRectangle : ShapeKind.Rectangle;
+                    break;
+                case "custom-shape" when place.Width == 0 || place.Height == 0:
+                    kind = ShapeKind.Line;
+                    break;
+                case "custom-shape" when type is "rectangle" or "ooxml-rect" or "flowchart-process":
+                    kind = ShapeKind.Rectangle;
+                    break;
+                case "custom-shape" when type is "round-rectangle" or "ooxml-roundRect" or "flowchart-alternate-process":
+                    kind = ShapeKind.RoundRectangle;
+                    break;
+                case "custom-shape" when type is "ellipse" or "circle" or "ooxml-ellipse" or "flowchart-connector":
+                    kind = ShapeKind.Ellipse;
+                    break;
+                default:
+                    kind = ShapeKind.Freeform;
+                    if (shape != "custom-shape")
+                    {
+                        steps = OdtShapeGeometry.Path(element, width, height);
+                        fill = shape == "polyline" ? null : fill;
+                    }
+                    else if (geometry is not null && OdtShapeGeometry.Enhanced(geometry, width, height) is { } path)
+                    {
+                        steps = path.Steps;
+                        fill = path.Filled ? fill : null;
+                    }
+
+                    if (steps is null)
+                    {
+                        Warn(warnings, $"ODT: the outline of a shape ('{type ?? "draw:" + shape}') is not mapped when reading.");
+                        return null;
+                    }
+
+                    break;
+            }
         }
 
         try
         {
-            return new DrawingShape(kind, width.Value, height.Value, content, steps)
+            return new DrawingShape(kind, width, height, content, steps)
             {
                 Fill = fill,
                 Outline = outline,
                 OutlineWidth = outlineWidth,
                 Dash = dash,
-                Rotation = rotation,
-                Wrap = shapeWrap,
-                OffsetX = anchored ? Length.FromPoints(x) : null,
-                OffsetY = anchored ? Length.FromPoints(y) : null,
+                Rotation = place.Rotation,
+                Wrap = wrap,
+                OffsetX = hasOffset ? Length.FromPoints(place.X) : null,
+                OffsetY = hasOffset ? Length.FromPoints(place.Y) : null,
                 HorizontalRelativeTo = placement.HorizontalRelativeTo,
                 VerticalRelativeTo = placement.VerticalRelativeTo,
                 HorizontalAlignment = placement.HorizontalAlignment,
@@ -2436,63 +2658,6 @@ public sealed class OdtDocumentReader : IDocumentReader
             Warn(warnings, "ODT: a shape with an invalid size or path is not mapped when reading.");
             return null;
         }
-    }
-
-    /// <summary>The steps of <c>svg:d</c> (absolute M, L, C, Z), scaled from the view box to the shape's size.</summary>
-    private static List<ShapePathStep>? ReadShapePath(XElement element, Length width, Length height)
-    {
-        XNamespace svg = OdtNamespaces.Svg;
-        var box = ((string?)element.Attribute(svg + "viewBox") ?? string.Empty)
-            .Split([' ', ',', '\t'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(part => double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN).ToArray();
-        if (box.Length != 4 || box.Any(value => !double.IsFinite(value)) || box[2] <= 0 || box[3] <= 0)
-        {
-            return null;
-        }
-
-        var tokens = System.Text.RegularExpressions.Regex.Matches((string?)element.Attribute(svg + "d") ?? string.Empty, @"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
-            .Select(match => match.Value).ToList();
-        double scaleX = width.Points / box[2], scaleY = height.Points / box[3];
-        var steps = new List<ShapePathStep>();
-        var index = 0;
-        bool Take(int count, out Length[] values)
-        {
-            values = new Length[count];
-            for (var i = 0; i < count; i++)
-            {
-                if (index >= tokens.Count || !double.TryParse(tokens[index], NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-                    || !double.IsFinite(number))
-                {
-                    return false;
-                }
-
-                index++;
-                values[i] = Length.FromPoints((i % 2 == 0 ? (number - box[0]) * scaleX : (number - box[1]) * scaleY));
-            }
-
-            return true;
-        }
-
-        while (index < tokens.Count)
-        {
-            var command = tokens[index++];
-            switch (command)
-            {
-                case "M" or "L" when Take(2, out var p):
-                    steps.Add(new ShapePathStep(command == "M" ? ShapePathCommand.MoveTo : ShapePathCommand.LineTo, p[0], p[1]));
-                    break;
-                case "C" when Take(6, out var c):
-                    steps.Add(new ShapePathStep(ShapePathCommand.CubicTo, c[4], c[5], c[0], c[1], c[2], c[3]));
-                    break;
-                case "Z" or "z":
-                    steps.Add(new ShapePathStep(ShapePathCommand.Close, Length.Zero, Length.Zero));
-                    break;
-                default:
-                    return null;
-            }
-        }
-
-        return steps.Count > 0 ? steps : null;
     }
 
     /// <summary>The break before a paragraph is represented by a separate page break block.</summary>
@@ -2698,6 +2863,13 @@ public sealed class OdtDocumentReader : IDocumentReader
             var properties = resolved[name];
             if (properties is not null) result[name] = properties;
         }
+
+        // Under the empty name, which no style has: the defaults of shapes.
+        if (styles?.Descendants(Style + "default-style").FirstOrDefault(style => (string?)style.Attribute(Style + "family") == "graphic")?.Element(Style + "graphic-properties") is { } defaults)
+        {
+            result[string.Empty] = defaults;
+        }
+
         return result;
     }
 
@@ -3005,7 +3177,7 @@ public sealed class OdtDocumentReader : IDocumentReader
     /// <summary>Whether an element of the body carries content (instead of, e.g., variable declarations).</summary>
     private static bool IsContent(XElement element)
         => element.Name == Text + "p" || element.Name == Text + "h" || element.Name == Text + "list"
-            || element.Name == Table + "table" || element.Name == DrawFrame || element.Name == Text + "table-of-content"
+            || element.Name == Table + "table" || IsDrawing(element) || element.Name == Text + "table-of-content"
             || (element.Name.Namespace == Text && OtherIndexes.Contains(element.Name.LocalName));
 
     /// <summary>Outline level of a heading (1–6); missing or invalid values yield 1.</summary>
@@ -3068,7 +3240,7 @@ public sealed class OdtDocumentReader : IDocumentReader
     {
         ReaderGuard.EnsureStack();
         var result = new List<Block>();
-        var depth = list.Ancestors().TakeWhile(ancestor => ancestor.Name != Table + "table-cell" && ancestor.Name != XName.Get("text-box", OdtNamespaces.Draw))
+        var depth = list.Ancestors().TakeWhile(ancestor => ancestor.Name != Table + "table-cell" && !IsDrawing(ancestor))
             .Count(ancestor => ancestor.Name == Text + "list");
         // A nested list without a style name continues the list of its parent.
         var styleName = list.Attribute(Text + "style-name")?.Value
@@ -3518,20 +3690,13 @@ public sealed class OdtDocumentReader : IDocumentReader
                         inlines.AddRange(inner);
                     }
                 }
-                else if (element.Name == XName.Get("frame", OdtNamespaces.Draw))
+                else if (IsDrawing(element) || element.Name == XName.Get("control", OdtNamespaces.Draw))
                 {
-                    // read as a block-level image by ReadBlock.
-                }
-                else if (BasicShapes.Contains(element.Name) || element.Name == XName.Get("control", OdtNamespaces.Draw))
-                {
-                    // read as a block-level shape or form field by ReadBlock.
+                    // read as a block-level image, shape, group or form field by ReadBlock.
                 }
                 else if (element.Name.Namespace == OdtNamespaces.Draw)
                 {
-                    var drawingName = element.Attribute(XName.Get("name", OdtNamespaces.Draw))?.Value;
-                    Warn(context.Warnings, string.IsNullOrWhiteSpace(drawingName)
-                        ? $"ODT: the drawing object 'draw:{element.Name.LocalName}' is not mapped when reading."
-                        : $"ODT: the drawing object 'draw:{element.Name.LocalName}' ('{drawingName}') is not mapped when reading.");
+                    WarnUnmapped(context.Warnings, element);
                 }
                 else if (element.Name == Text + "note")
                 {

@@ -1,5 +1,27 @@
 # Reglet – Release notes
 
+## Unreleased
+
+### Shapes and text boxes of ODT files
+
+- Groups (`draw:g`) are read as a `PositionedArea` with their text, shapes, pictures and form fields; they were dropped.
+  A group from DOCX now survives DOCX to ODT and back.
+- Custom shapes (the shapes of LibreOffice's drawing toolbar) are read with their outline, equations included; so are
+  polygons, polylines, connectors with their bends, and paths with relative commands. They were dropped, with their text.
+  A shape with text becomes a rectangular text box, as from DOCX. Connector labels and arrowheads are not read.
+- Text frames without a fixed height, the usual kind in LibreOffice (frames with a caption, for example), are read; they
+  were dropped. Their height is estimated from the text.
+- The border and the background of a text frame are read, and the fill and outline a shape takes from the defaults of the
+  document. Lines that rise from left to right keep their direction; shapes moved, turned and scaled in one are placed right.
+
+### Text boxes of DOCX and ODT files
+
+- A picture in a text box is read, and lists, tables and boxes in it give their paragraphs (reported); they were dropped.
+
+### PDF
+
+- Shapes and text boxes in table cells are drawn (reported and left out before), and turned shapes of a group are turned.
+
 ## 1.17.0
 
 Faults found by reading about 5,000 real files (the test files of Apache POI, the Open XML SDK and LibreOffice).

@@ -29,6 +29,9 @@ internal static class CorpusFindingChecks
             KeepsOdtPartsWithoutMediaType();
             ReadsOdtTextInShapesAndNoteLists();
             ReadsShapeGroups();
+            ReadsOdtShapeGroups();
+            ReadsOdtOutlines();
+            ReadsGrowingOdtFrames();
             ReadsLandscapePages();
             Console.WriteLine("Corpus findings: all checks passed.");
             return 0;
@@ -264,17 +267,7 @@ internal static class CorpusFindingChecks
     {
         const string Shape = "<draw:rect svg:width=\"90pt\" svg:height=\"60pt\"><text:p>in shape</text:p></draw:rect>";
         const string Note = "<text:note text:note-class=\"footnote\"><text:note-citation>1</text:note-citation><text:note-body><text:list><text:list-item><text:p>in list</text:p></text:list-item></text:list></text:note-body></text:note>";
-        var content = "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\""
-            + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\">"
-            + "<office:body><office:text><text:p>x" + Shape + Note + "</text:p></office:text></office:body></office:document-content>";
-        using var package = new MemoryStream();
-        using (var zip = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            using var writer = new StreamWriter(zip.CreateEntry("content.xml").Open());
-            writer.Write(content);
-        }
-
-        var read = DocumentReader.Read(new MemoryStream(package.ToArray()), DocumentFormat.Odt);
+        var read = Odt("<text:p>x" + Shape + Note + "</text:p>");
         var blocks = read.Document.Sections[0].Blocks;
         Require(blocks.OfType<DrawingShape>().Single() is { Kind: ShapeKind.TextBox, Content: [Paragraph { Inlines: [TextRun { Text: "in shape" }] }] }, "The text of a rectangle.");
         var note = blocks.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines).OfType<Footnote>().Single();
@@ -341,6 +334,107 @@ internal static class CorpusFindingChecks
             && Near(vml.OffsetX, 10) && Near(vml.OffsetY, 20) && At(old, 50, 50, 50, 25, "old"), "A VML group.");
     }
 
+    private static void ReadsOdtShapeGroups()
+    {
+        static bool Near(double? value, double points) => Math.Abs((value ?? 0) - points) < 0.1;
+        static bool At(DrawingShape shape, double x, double y) => Near(shape.OffsetX?.Points, x) && Near(shape.OffsetY?.Points, y);
+        const string Members = "<draw:custom-shape draw:style-name=\"s\" svg:x=\"30pt\" svg:y=\"50pt\" svg:width=\"90pt\" svg:height=\"40pt\"><text:p>one</text:p>"
+            + "<draw:enhanced-geometry draw:type=\"rectangle\" draw:enhanced-path=\"M 0 0\"/></draw:custom-shape>"
+            + "<draw:g><draw:line svg:x1=\"10pt\" svg:y1=\"90pt\" svg:x2=\"40pt\" svg:y2=\"20pt\"/>"
+            + "<draw:rect svg:width=\"20pt\" svg:height=\"10pt\" draw:transform=\"rotate (-1.5707963) translate (110pt 60pt)\"/></draw:g>";
+        static string Group(string anchor) => "<text:p>x</text:p><text:p><draw:g draw:style-name=\"g\" text:anchor-type=\"" + anchor + "\"><svg:title>alt</svg:title>" + Members + "</draw:g></text:p>";
+
+        // The area is the box around the members (10 to 120 pt, 20 to 90 pt); the nested group is flattened.
+        static bool Holds(PositionedArea area) => Near(area.Width.Points, 110) && Near(area.Height.Points, 70) && area.AltText == "alt"
+            && area.Items is [{ Kind: ShapeKind.TextBox, Content: [Paragraph { Inlines: [TextRun { Text: "one" }] }] } one, { Kind: ShapeKind.Freeform } line, { Kind: ShapeKind.Rectangle } turned]
+            && At(one, 20, 30) && one.Fill?.ToString() == "#FF0000" && At(line, 0, 0) && At(turned, 85, 45) && Near(turned.Rotation, 90);
+        Require(Odt(Group("as-char")).Document.Sections[0].Blocks is [Paragraph, PositionedArea { Wrap: ImageWrap.None } inline] && Holds(inline), "A group in the line of ODT.");
+        var read = Odt(Group("paragraph"));
+        Require(read.Document.Sections[0].Blocks is [Paragraph, PositionedArea { Wrap: ImageWrap.InFront, HorizontalRelativeTo: HorizontalAnchor.Page } floating]
+            && Holds(floating) && Near(floating.OffsetX?.Points, 10) && Near(floating.OffsetY?.Points, 20) && read.Warnings.Count == 0, "A floating group of ODT.");
+
+        // The same group through every format that has groups, and a control and a picture in an area.
+        var area = read.Document.Sections[0].Blocks[1];
+        var picture = new Paragraph([new InlineImage(new ImageBlock(TestImages.RgbPng(4, 4, 255, 0, 0), ImageMediaType.Png))]);
+        var mixed = new PositionedArea(Length.FromPoints(100), Length.FromPoints(50),
+        [
+            new DrawingShape(ShapeKind.TextBox, Length.FromPoints(40), Length.FromPoints(20), [new FormField(FormFieldKind.Text, "name")]),
+            new DrawingShape(ShapeKind.TextBox, Length.FromPoints(40), Length.FromPoints(20), [picture]) { OffsetX = Length.FromPoints(60), OffsetY = Length.FromPoints(30) },
+        ]);
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt })
+        {
+            var package = Write(Lists(new Paragraph(new TextRun("x")), area, mixed), format);
+            Valid(package, "An ODT group as " + format);
+            var again = DocumentReader.Read(new MemoryStream(package), format).Document.Sections[0].Blocks.OfType<PositionedArea>().ToList();
+            Require(again.Count == 2 && Holds(again[0]) && again[1].Items.Count == 2, "An ODT group through " + format);
+        }
+    }
+
+    private static void ReadsOdtOutlines()
+    {
+        static DrawingShape Shape(string element) => Odt("<text:p>" + element + "</text:p>").Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        static DrawingShape Custom(string path, string more = "", string equations = "")
+            => Shape("<draw:custom-shape draw:style-name=\"s\" svg:width=\"100pt\" svg:height=\"50pt\"><draw:enhanced-geometry svg:viewBox=\"0 0 200 100\" " + more + " draw:enhanced-path=\"" + path + "\">" + equations + "</draw:enhanced-geometry></draw:custom-shape>");
+        static string Steps(DrawingShape shape) => string.Join(' ', shape.Path!.Select(step => step.Command switch
+        {
+            ShapePathCommand.Close => "Z",
+            ShapePathCommand.CubicTo => FormattableString.Invariant($"C{step.X1.Points:0},{step.Y1.Points:0},{step.X2.Points:0},{step.Y2.Points:0},{step.X.Points:0},{step.Y.Points:0}"),
+            _ => FormattableString.Invariant($"{step.Command.ToString()[0]}{step.X.Points:0},{step.Y.Points:0}"),
+        }));
+        static void Same(string actual, string expected) => Require(actual == expected, "An outline of ODT: " + actual);
+
+        const string Equations = "<draw:equation draw:name=\"a\" draw:formula=\"$0 *2+-(right-190)\"/><draw:equation draw:name=\"b\" draw:formula=\"if(?a -50,min(?a ,80),0)/2\"/>";
+        Same(Steps(Custom("M ?a 0 L right ?b left bottom Z N", "draw:modifiers=\"40\"", Equations)), "M35,0 L100,18 L0,50 Z");
+        Same(Steps(Custom("M 0 0 L 40 20 N", "draw:mirror-horizontal=\"true\"")), "M100,0 L80,10");
+        Same(Steps(Custom("M 0 100 X 100 0 N")), "M0,50 C28,50,50,28,50,0");
+        Same(Steps(Custom("U 100 50 100 50 0 90 N")), "M100,25 C100,39,78,50,50,50");
+        Same(Steps(Custom("V 0 0 200 100 200 50 100 100 N")), "M100,25 C100,39,78,50,50,50");
+        Require(Custom("M 0 0 L 40 20 N").Fill is not null && Custom("M 0 0 L 40 20 F N").Fill is null, "An outline that is not filled.");
+        Same(Steps(Shape("<draw:path svg:width=\"10pt\" svg:height=\"10pt\" svg:viewBox=\"0 0 10 10\" svg:d=\"m1 1l2 0h1v2c0 1 1 2 2 2s1-1 1-2z\"/>")), "M1,1 L3,1 L4,1 L4,3 C4,4,5,5,6,5 C7,5,7,4,7,3 Z");
+        Same(Steps(Shape("<draw:polygon svg:width=\"10pt\" svg:height=\"10pt\" svg:viewBox=\"0 0 100 100\" draw:points=\"0,0 100,0 50,100\"/>")), "M0,0 L10,0 L5,10 Z");
+
+        // The way of a connector counts in hundredths of a millimetre from its start (1 pt = 35.28).
+        var connector = Odt("<text:p><draw:connector text:anchor-type=\"paragraph\" svg:x1=\"100pt\" svg:y1=\"50pt\" svg:x2=\"60pt\" svg:y2=\"90pt\" svg:d=\"M3528 1764v706h-1411v705\"/></text:p>").Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Same(Steps(connector), "M40,0 L40,20 L0,20 L0,40");
+        Require(Math.Abs(connector.OffsetX!.Value.Points - 60) < 0.1 && Math.Abs(connector.OffsetY!.Value.Points - 50) < 0.1, "The place of a connector.");
+
+        // An equation that refers to itself and a path with an unknown command are reported, not followed.
+        foreach (var (path, formula) in new[] { ("M ?a 0 L 1 1 N", "?a +1"), ("M 0 0 G 1 1 1 1 N", "1"), ("M ?a 0 L 1 1 N", new string('(', 100_000)) })
+        {
+            var read = Odt("<text:p>x<draw:custom-shape svg:width=\"100pt\" svg:height=\"50pt\"><draw:enhanced-geometry svg:viewBox=\"0 0 200 100\" draw:enhanced-path=\"" + path + "\"><draw:equation draw:name=\"a\" draw:formula=\"" + formula + "\"/></draw:enhanced-geometry></draw:custom-shape></text:p>");
+            Require(read.Document.Sections[0].Blocks is [Paragraph] && read.Warnings.Any(warning => warning.Message.Contains("outline of a shape", StringComparison.Ordinal)), "An outline that cannot be read is reported.");
+        }
+    }
+
+    private static void ReadsGrowingOdtFrames()
+    {
+        // A frame of LibreOffice states its least height; a list and a table in it give their paragraphs.
+        var words = string.Join(' ', Enumerable.Repeat("word", 40));
+        var read = Odt("<text:p>x<draw:frame svg:width=\"100pt\"><draw:text-box fo:min-height=\"20pt\"><text:p>" + words + "</text:p>"
+            + "<table:table><table:table-column/><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"
+            + "</draw:text-box></draw:frame></text:p><text:p>y<draw:frame><draw:text-box fo:min-height=\"90pt\" fo:min-width=\"1pt\"><text:p>short</text:p></draw:text-box></draw:frame></text:p>");
+        Require(read.Document.Sections[0].Blocks is [Paragraph, DrawingShape { Kind: ShapeKind.TextBox, Width.Points: > 99.9 and < 100.1, Height.Points: > 100 and < 200, Content: [Paragraph, Paragraph { Inlines: [TextRun { Text: "cell" }] }] },
+            Paragraph, DrawingShape { Width.Points: > 25 and < 60, Height.Points: > 89.9 and < 90.1 }], "A frame that grows with its text.");
+        Require(read.Warnings.Any(warning => warning.Message.Contains("give their paragraphs", StringComparison.Ordinal)), "The table in the frame is reported.");
+
+        // The border and the background of a frame; the colours of a shape among the defaults.
+        var frame = Odt("<text:p><draw:frame draw:style-name=\"f\" svg:width=\"50pt\" svg:height=\"50pt\"><draw:text-box><text:p>x</text:p></draw:text-box></draw:frame></text:p>").Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(frame.Fill?.ToString() == "#00FF00" && frame.Outline?.ToString() == "#0000FF" && frame.OutlineWidth.Points == 2 && frame.Dash == ShapeDash.Dash, "The border of a frame.");
+        var plain = Odt("<text:p><draw:rect svg:width=\"50pt\" svg:height=\"50pt\"/></text:p>", "<style:default-style style:family=\"graphic\"><style:graphic-properties draw:fill-color=\"#123456\" svg:stroke-color=\"#654321\"/></style:default-style>").Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(plain.Fill?.ToString() == "#123456" && plain.Outline?.ToString() == "#654321", "The default colours of a shape.");
+
+        // Shapes in a table cell and turned shapes in a group are drawn in the PDF.
+        var pdf = (DrawingShape shape, bool inCell) => Write(Lists(inCell ? new TableBlock([new TableRow([new TableCell([shape])])]) : new PositionedArea(Length.FromPoints(90), Length.FromPoints(90), [shape])), DocumentFormat.Pdf).Length;
+        static DrawingShape Box(double rotation) => new(ShapeKind.TextBox, Length.FromPoints(50), Length.FromPoints(20), [new Paragraph(new TextRun("turned"))]) { Rotation = rotation, Outline = Color.Black };
+        Require(pdf(Box(0), true) > pdf(new DrawingShape(ShapeKind.Rectangle, Length.FromPoints(50), Length.FromPoints(20)), true) && pdf(Box(30), false) > pdf(Box(0), false), "Shapes in cells and turned shapes in groups.");
+
+        // The picture of a frame with a caption stands above its text, also after a write.
+        var caption = new DrawingShape(ShapeKind.TextBox, Length.FromPoints(90), Length.FromPoints(60),
+            [new Paragraph([new InlineImage(new ImageBlock(TestImages.RgbPng(4, 4, 255, 0, 0), ImageMediaType.Png)), new TextRun("Figure")])]);
+        Require(DocumentReader.Read(new MemoryStream(Write(Lists(caption), DocumentFormat.Odt)), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().Content
+            is [Paragraph { Inlines: [InlineImage] }, Paragraph { Inlines: [TextRun { Text: "Figure" }] }], "A picture with a caption.");
+    }
+
     private static void ReadsLandscapePages()
     {
         // The page lies in the file as it is printed; the model keeps it upright with an orientation.
@@ -381,6 +475,17 @@ internal static class CorpusFindingChecks
     private static string Body(string body) => $"<w:document xmlns:w='{W}'><w:body>{body}</w:body></w:document>";
 
     private static PortableDocument Docx(string body) => DocumentReader.Read(new MemoryStream(Package(("word/document.xml", Body(body)))), DocumentFormat.Docx).Document;
+
+    private static ReadResult Odt(string body, string defaults = "")
+    {
+        const string Styles = "<office:automatic-styles><style:style style:name=\"g\" style:family=\"graphic\"><style:graphic-properties style:wrap=\"run-through\" style:run-through=\"foreground\" style:horizontal-pos=\"from-left\" style:horizontal-rel=\"page\"/></style:style>"
+            + "<style:style style:name=\"s\" style:family=\"graphic\"><style:graphic-properties draw:fill=\"solid\" draw:fill-color=\"#ff0000\"/></style:style>"
+            + "<style:style style:name=\"f\" style:family=\"graphic\"><style:graphic-properties fo:border=\"2pt dashed #0000ff\" fo:background-color=\"#00ff00\"/></style:style></office:automatic-styles>";
+        return DocumentReader.Read(new MemoryStream(Package(("styles.xml", "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\""
+            + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\"><office:styles>" + defaults + "</office:styles></office:document-styles>"), ("content.xml", "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\""
+            + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\">"
+            + Styles + "<office:body><office:text>" + body + "</office:text></office:body></office:document-content>"))), DocumentFormat.Odt);
+    }
 
     private static byte[] Package(params (string Name, string Xml)[] parts)
     {

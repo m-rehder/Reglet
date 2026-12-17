@@ -138,16 +138,9 @@ internal static class DiagramChecks
         foreach (var (bytes, format) in new[] { (docx, DocumentFormat.Docx), (odt, DocumentFormat.Odt) })
         {
             var read = DocumentReader.Read(new MemoryStream(bytes), format);
-            // The parts of the group do not turn into loose shapes or paragraphs: DOCX reads it as one area, ODT reports it.
+            // The parts of the group do not turn into loose shapes or paragraphs: it is read as one area.
             var blocks = read.Document.Sections[0].Blocks;
-            if (format == DocumentFormat.Docx)
-            {
-                Require(blocks.Count == 3 && blocks.OfType<PositionedArea>().Single().Items.Count == document_shapes(), "docx reads the group as an area");
-                continue;
-            }
-
-            Require(blocks.Count == 2, $"{format} reads {blocks.Count} blocks");
-            Require(read.Warnings.Any(w => w.Message.Contains("not mapped", StringComparison.Ordinal)), $"{format} reports the group");
+            Require(blocks.Count == 3 && blocks.OfType<PositionedArea>().Single().Items.Count == document_shapes(), $"{format} reads the group as an area");
         }
 
         var pdf = Write(document, DocumentFormat.Pdf);

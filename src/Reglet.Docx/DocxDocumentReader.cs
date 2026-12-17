@@ -2867,11 +2867,10 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ParseBodyElement(child, collector, new Dictionary<string, NumberingDefinition>(), resources, warnings);
             }
 
-            var all = collector.ToList();
-            var blocks = all.Where(block => block is Paragraph or Heading).ToList();
-            if (blocks.Count != all.Count)
+            var blocks = TextBoxContent.Flatten(collector.ToList(), out var simplified);
+            if (simplified)
             {
-                Warn(warnings, "DOCX: a text box holds only paragraphs when read; other content in it is not mapped.");
+                Warn(warnings, "DOCX: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
             }
 
             return blocks;

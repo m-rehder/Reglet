@@ -51,4 +51,12 @@ other and everything after them; a grid cannot be built from them.
 - The DOCX reader reads groups (`wpg:wgp`), canvases (`wpc:wpc`) and the text boxes of VML groups as areas; nested groups
   are flattened, a picture becomes the content of a text box. A `Diagram` written to DOCX therefore comes back as an area.
   Not mapped (reported): rotation and flip of a whole group, charts and ink in it.
-- ODT reading is unchanged: a `draw:g` is still reported.
+- ODT reading is unchanged: a `draw:g` is still reported (until the addition below).
+
+## Addition (2026-12-17): groups read from ODT
+
+- The ODT reader reads a `draw:g` as an area. The group states no size and no place of its own in ODF, so the area is the
+  box around its members and, for a floating group, the offset is the upper left corner of that box. An area written to
+  ODT therefore comes back without the empty margin around its items, which LibreOffice does not show either.
+- A turned member keeps the offset of its unturned box (as in the model), so the area holds both boxes; it can be larger
+  than what is seen.
