@@ -12,7 +12,7 @@ namespace Reglet;
 /// </summary>
 internal static class OdtComments
 {
-    private const string LibreOfficeExtension = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
+    private const string LibreOfficeExtension = OdtNamespaces.LibreOffice;
 
     private static readonly XNamespace Office = OdtNamespaces.Office;
     private static readonly XNamespace Text = OdtNamespaces.Text;

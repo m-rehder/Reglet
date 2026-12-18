@@ -1392,8 +1392,10 @@ internal static class OdtContentWriter
                 writer.WriteStartElement("text", "list-level-style-number", OdtNamespaces.Text);
                 writer.WriteAttributeString("text", "level", OdtNamespaces.Text, OdtListStyles.Number(level));
                 // ODF has no free label pattern: the text before the first number, the text after the last, and how many
-                // levels' numbers are shown (joined by dots) keep most of one ("Section %1.%2", "(%3)", "%1.%2.%3").
-                var label = OdtListStyles.Label(properties.Label ?? ListNumbers.DefaultPattern(level - 1));
+                // levels' numbers are shown (joined by dots) keep most of one ("Section %1.%2", "(%3)", "%1.%2.%3"); the rest
+                // ("%1/%2", "%1)" on level 2) goes into LibreOffice's num-list-format.
+                var pattern = properties.Label ?? ListNumbers.DefaultPattern(level - 1);
+                var label = OdtListStyles.Label(pattern);
                 writer.WriteAttributeString(
                     "style", "num-format", OdtNamespaces.Style, label.Levels == 0 ? string.Empty : OdtListStyles.NumberedFormat(properties.Format));
                 if (label.Prefix.Length > 0)
@@ -1409,6 +1411,16 @@ internal static class OdtContentWriter
                 if (label.Levels > 1)
                 {
                     writer.WriteAttributeString("text", "display-levels", OdtNamespaces.Text, OdtListStyles.Number(label.Levels));
+                }
+
+                if (OdtListStyles.ListFormat(pattern, level) is { } listFormat)
+                {
+                    writer.WriteAttributeString("loext", "num-list-format", OdtNamespaces.LibreOffice, listFormat);
+                }
+
+                if (properties.LegalNumbering)
+                {
+                    writer.WriteAttributeString("loext", "is-legal", OdtNamespaces.LibreOffice, "true");
                 }
                 if (properties.Start != 1)
                 {

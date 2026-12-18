@@ -20,6 +20,7 @@ public sealed class OdtDocumentReader : IDocumentReader
     private static readonly XNamespace Text = OdtNamespaces.Text;
     private static readonly XNamespace Table = OdtNamespaces.Table;
     private static readonly XNamespace Style = OdtNamespaces.Style;
+    private static readonly XNamespace Loext = OdtNamespaces.LibreOffice;
     private static readonly XNamespace Fo = OdtNamespaces.Fo;
     private static readonly XNamespace RegletNs = OdtNamespaces.Reglet;
     private static readonly XNamespace Dc = OdtNamespaces.DublinCore;
@@ -985,6 +986,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                     "nothing" => ListSuffix.Nothing,
                     _ => ListSuffix.Tab,
                 },
+                LegalNumbering = !isBullet && level.Attribute(Loext + "is-legal")?.Value == "true",
                 NumberColor = color is not null && Color.TryParseHex(color, out var parsedColor) ? parsedColor : null,
                 NumberBold = IsBold(properties?.Attribute(Fo + "font-weight")?.Value),
             };
@@ -1025,6 +1027,13 @@ public sealed class OdtDocumentReader : IDocumentReader
         if (around.Length > 0 && string.IsNullOrEmpty(level.Attribute(Style + "num-format")?.Value))
         {
             return around; // an empty format shows no number, only the text around it
+        }
+
+        // LibreOffice keeps the whole pattern ("%1%/%2%"); one with levels past 9 or a literal % falls back to the attributes.
+        if (level.Attribute(Loext + "num-list-format")?.Value is { } listFormat
+            && !System.Text.RegularExpressions.Regex.Replace(listFormat, "%[1-9]%", string.Empty).Contains('%', StringComparison.Ordinal))
+        {
+            return System.Text.RegularExpressions.Regex.Replace(listFormat, "%([1-9])%", "%$1");
         }
 
         var numbers = string.Join(".", Enumerable.Range(number - shown + 1, shown).Select(at => "%" + at.ToString(CultureInfo.InvariantCulture)));

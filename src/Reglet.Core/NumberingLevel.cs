@@ -84,7 +84,8 @@ public sealed record NumberingLevel
     /// of levels 1 to 9, each in its own level's format: <c>"%1.%2"</c>, <c>"(%3)"</c>, <c>"Section %1.%2"</c>,
     /// <c>"ARTICLE %1."</c>. For a bullet level the bullet character. Null (default) means the level's number with a
     /// dot (<c>"%N."</c>), or the writer's own bullet. DOCX (<c>w:lvlText</c>) and RTF (<c>\leveltext</c>) keep any
-    /// pattern; ODT keeps the text before and after the numbers and how many levels are shown.
+    /// pattern; ODT keeps the text before and after the numbers and how many levels are shown, and any other pattern in
+    /// LibreOffice's <c>loext:num-list-format</c>.
     /// </summary>
     public string? Label { get; init; }
 
@@ -92,7 +93,7 @@ public sealed record NumberingLevel
     /// the numbers of the levels above this one in <see cref="Label"/> are written as Arabic numerals, whatever their own
     /// format; this level's own number keeps its format, as Word shows it (Word's legal numbering, <c>w:isLgl</c>:
     /// "Section 1.01" under "ARTICLE I", the 01 being this level's zero-padded number). False (default) uses each level's
-    /// format.
+    /// format. ODT keeps it in LibreOffice's <c>loext:is-legal</c>.
     /// </summary>
     public bool LegalNumbering { get; init; }
 

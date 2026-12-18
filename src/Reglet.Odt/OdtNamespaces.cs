@@ -20,6 +20,9 @@ internal static class OdtNamespaces
     public const string Config = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";
     public const string Number = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
 
+    /// <summary>LibreOffice's extensions (loext), which LibreOffice writes and reads.</summary>
+    public const string LibreOffice = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
+
     /// <summary>
     /// Reglet's own attributes, for values ODF has no place for but the reader reads back (the table's border and cell
     /// padding). Foreign attributes keep a document an extended conforming one; other programs ignore them.

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### List labels in ODT
+
+A numbered level whose label ODF cannot keep in its prefix, suffix and levels shown, such as "%1/%2" or "%1)" on the second
+level, is written with LibreOffice's `loext:num-list-format` as well, and legal numbering (`NumberingLevel.LegalNumbering`) with
+`loext:is-legal`; the ODT reader reads both. They came back as "1.1", as the level's own number, and without legal numbering;
+LibreOffice shows them as written. Documents whose labels ODF keeps are written as before.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

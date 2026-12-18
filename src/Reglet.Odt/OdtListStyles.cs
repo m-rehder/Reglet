@@ -52,6 +52,19 @@ internal static class OdtListStyles
         return count == 0 ? (string.Empty, pattern, 0) : (pattern[..first], pattern[(last + 2)..], count);
     }
 
+    /// <summary>
+    /// a label pattern as LibreOffice's loext:num-list-format ("%1%/%2%"), or null when num-prefix, display-levels and
+    /// num-suffix keep it (the numbers of the last levels up to this one, joined by dots).
+    /// </summary>
+    public static string? ListFormat(string pattern, int level)
+    {
+        var (prefix, suffix, levels) = Label(pattern);
+        var kept = levels == 0
+            ? suffix
+            : prefix + string.Join(".", Enumerable.Range(level - levels + 1, levels).Select(at => "%" + Number(at))) + suffix;
+        return kept == pattern ? null : System.Text.RegularExpressions.Regex.Replace(pattern, "%([1-9])", "%$1%");
+    }
+
     /// <summary>The bullet character of a level (three characters in rotation, as in DOCX).</summary>
     public static string BulletChar(int level) => ((level - 1) % 3) switch
     {

@@ -105,9 +105,27 @@ internal static class ListLabelChecks
 
         Require(content.Contains("style:num-format=\"01, 02, 03, ...\"", StringComparison.Ordinal), "zero-padded numbers");
 
-        // ODF has no legal numbering: the pattern stays, the article's number keeps its own format.
-        SameLabels(read, "ODT", keepsLegal: false, keepsZero: true);
-        RequireInOrder(Text(read), ["ARTICLE I.", "Section I.01", "(a)", "ARTICLE II.", "Section II.01", "\u27A2"], "ODT read back");
+        // ODF has no legal numbering; LibreOffice's loext:is-legal keeps it. A pattern that prefix, display levels and suffix
+        // keep gets no loext:num-list-format ("Section %1.%2"); levels 4 to 9 repeat "(%3)", which shows level 3's number
+        // there and needs one.
+        var sectionLevel = Regex.Match(content, "<text:list-level-style-number text:level=\"2\"[^>]*>").Value;
+        Require(sectionLevel.Contains("loext:is-legal=\"true\"", StringComparison.Ordinal) && !sectionLevel.Contains("num-list-format", StringComparison.Ordinal),
+            "legal numbering as loext:is-legal, no list format where ODF keeps the pattern: " + sectionLevel);
+        SameLabels(read, "ODT", keepsLegal: true, keepsZero: true);
+        RequireInOrder(Text(read), Expected, "ODT read back");
+
+        // Other separators between the numbers, and a level that shows only its parent's number, need LibreOffice's
+        // loext:num-list-format ("%1%/%2%"); they came back as "1.1" and "%2)".
+        var slashes = new PortableDocument(new DocumentMetadata(), new Section([new ListBlock("Slash", [Item("One", new ListBlock("Slash", [Item("Two")]))])]))
+        {
+            Numbering = [new NumberingDefinition("Slash", [new NumberingLevel { Label = "%1/" }, new NumberingLevel { Label = "%1/%2" }, new NumberingLevel { Label = "%2)" }])],
+        };
+        var slashPackage = Write(new OdtDocumentWriter(), slashes);
+        Require(Entry(slashPackage, "content.xml").Contains("loext:num-list-format=\"%1%/%2%\"", StringComparison.Ordinal), "the list format of %1/%2");
+        var slashBack = new OdtDocumentReader().Read(new MemoryStream(slashPackage)).Document.Numbering.Single(definition => definition.Name == "Slash");
+        Require(slashBack.Levels[0].Label is null or "%1/" && slashBack.Levels[1].Label == "%1/%2" && slashBack.Levels[2].Label == "%2)",
+            "the patterns come back: " + string.Join(" | ", slashBack.Levels.Take(3).Select(level => level.Label)));
+        RequireInOrder(Text(new OdtDocumentReader().Read(new MemoryStream(slashPackage)).Document), ["1/", "One", "1/1", "Two"], "ODT read back with slashes");
     }
 
     private static void ReadsWordRtfLabels()
