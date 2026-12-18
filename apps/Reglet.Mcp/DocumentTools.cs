@@ -322,7 +322,7 @@ public sealed class DocumentTools(PathPolicy paths)
     }
 
     /// <summary>The <c>render_page</c> tool; see its description.</summary>
-    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, DOC, ODT, HTML (laid out with CSS), Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images, shadings, patterns, transparency, forms and annotations. JPEG 2000 and JBIG2 images are not drawn yet; the result lists what was left out.")]
+    [McpServerTool(Name = "render_page", OpenWorld = false), Description("Draws one page of a PDF, or of a DOCX, DOC, ODT, HTML (laid out with CSS), Markdown, RTF or text file laid out as Reglet writes it as PDF, as a PNG image with Reglet's own renderer: shapes, text (embedded fonts, and installed fonts for fonts a PDF does not embed), images (also JPEG 2000 and JBIG2), shadings, patterns, transparency, forms and annotations; the result lists what was left out.")]
     public string RenderPage(
         [Description("The file to read (.pdf, .docx, .xml, .odt, .html, .md, .rtf, .doc or .txt).")] string input_path,
         [Description("The PNG to write (.png).")] string output_path,
