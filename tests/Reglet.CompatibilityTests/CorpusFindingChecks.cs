@@ -13,6 +13,7 @@ internal static class CorpusFindingChecks
         try
         {
             ReadsRowsAndCellsInContentControls();
+            ReadsOdtWithDamagedMeta();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -507,6 +508,22 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void ReadsOdtWithDamagedMeta()
+    {
+        // LibreOffice's tdf112122.odt: a meta.xml cut off after its first tag refused the whole document.
+        using var changed = new MemoryStream(Write(Lists(Item("kept", 1)), DocumentFormat.Odt));
+        using (var zip = new ZipArchive(changed, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            zip.GetEntry("meta.xml")!.Delete();
+            using var writer = new StreamWriter(zip.CreateEntry("meta.xml").Open());
+            writer.Write("<office:document-meta");
+        }
+
+        var read = DocumentReader.Read(new MemoryStream(changed.ToArray()), DocumentFormat.Odt);
+        Require(System.Text.Encoding.UTF8.GetString(Write(read.Document, DocumentFormat.Text)).Contains("kept", StringComparison.Ordinal), "An ODT with a damaged meta.xml is read.");
+        Require(read.Warnings.Any(warning => warning.Message.Contains("meta.xml", StringComparison.Ordinal)), "The damaged meta.xml is reported.");
     }
 
     private static void KeepsOdtPartsWithoutMediaType()

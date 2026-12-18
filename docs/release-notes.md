@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Text boxes in RTF, damaged ODT metadata, wrap polygons
+
+The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,
+outline and blocks in `\shptxt`, anchored in the next paragraph; it used to leave it out and report it, which caused most text
+lost in RTF round trips of the corpus. Other shapes with text are written as text boxes (reported once). The ODT reader reads a
+document whose `meta.xml` is damaged, without its properties, and reports it; it used to refuse the document. The DOCX writer
+wrote the closing point of the wrap polygon of an image or shape that wraps through as a second `wp:start`, which the schema
+does not allow.
+
 ### Faster headers and footers in PDF
 
 A header or footer that holds links, form fields, comments, tables of contents or indexes, or fields whose value is the same

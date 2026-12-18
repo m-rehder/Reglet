@@ -203,6 +203,29 @@ internal static class RtfReadChecks
         var anchor = boxed.Document.Sections[0].Blocks.OfType<Paragraph>().Single();
         Require(string.Concat(anchor.Inlines.OfType<TextRun>().Select(run => run.Text)) == "Before After", "the text around it, without the fallback");
         Require(boxed.Document.Sections[0].Blocks[0] is DrawingShape && !boxed.Warnings.Any(), "the box before its paragraph, nothing reported");
+
+        // The writer writes a text box the same way (it was left out and reported: most RTF round-trip losses of the corpus).
+        var written = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new DrawingShape(ShapeKind.TextBox, Length.FromPoints(144), Length.FromPoints(72), [new Paragraph(new TextRun("Boxed")), new Paragraph(new TextRun("Twice"))])
+            {
+                Fill = Color.FromRgb(255, 0, 0), Outline = Color.FromRgb(0, 0, 255), OutlineWidth = Length.FromPoints(2), Wrap = ImageWrap.TopAndBottom,
+                OffsetX = Length.FromPoints(72), OffsetY = Length.FromPoints(36), HorizontalRelativeTo = HorizontalAnchor.Page,
+            },
+            new Paragraph(new TextRun("Anchor")),
+        }));
+        var output = new MemoryStream();
+        var writeResult = new RtfDocumentWriter().WriteAsync(written, output).GetAwaiter().GetResult();
+        Require(!writeResult.Warnings.Any(), "a text box is written without a report: " + string.Join("; ", writeResult.Warnings.Select(warning => warning.Message)));
+        var back = Read(output.ToArray());
+        var again = back.Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(again.Width.Points == 144 && again.Height.Points == 72 && again.OffsetX?.Points == 72 && again.OffsetY?.Points == 36
+            && again.HorizontalRelativeTo == HorizontalAnchor.Page && again.Wrap == ImageWrap.TopAndBottom, "a written text box keeps its place");
+        Require(again.Fill == Color.FromRgb(255, 0, 0) && again.Outline == Color.FromRgb(0, 0, 255) && again.OutlineWidth.Points == 2, "and its colours");
+        Require(again.Content!.OfType<Paragraph>().Select(paragraph => string.Concat(paragraph.Inlines.OfType<TextRun>().Select(run => run.Text))).SequenceEqual(["Boxed", "Twice"]),
+            "and its text");
+        Require(back.Document.Sections[0].Blocks is [DrawingShape, Paragraph anchorBack] && string.Concat(anchorBack.Inlines.OfType<TextRun>().Select(run => run.Text)) == "Anchor",
+            "and stands before its anchor paragraph, which gets no empty paragraph");
     }
 
     private static void RefusesWhatIsNotRtf()

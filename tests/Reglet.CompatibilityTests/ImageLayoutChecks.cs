@@ -147,6 +147,9 @@ internal static class ImageLayoutChecks
             Require(body.Contains(wrap == ImageWrap.Behind ? "behindDoc=\"1\"" : "behindDoc=\"0\"", StringComparison.Ordinal),
                 $"DOCX: {wrap} writes its layer.");
             Require(!body.Contains("<wp:wrapTopAndBottom", StringComparison.Ordinal), $"DOCX: {wrap} is no top-and-bottom wrap.");
+            // The closing point of the wrap polygon was written as a second wp:start (invalid; seen in RTF corpus files).
+            var errors = new DocumentValidator().Validate(new MemoryStream(docxBuffer.ToArray())).Errors.Select(error => error.Message).ToList();
+            Require(errors.Count == 0, $"DOCX: {wrap} is valid: " + string.Join("; ", errors));
 
             using var odtBuffer = new MemoryStream();
             new OdtDocumentWriter().WriteAsync(document, odtBuffer).GetAwaiter().GetResult();

@@ -51,6 +51,9 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     private bool _inBody = true;
     private string? _pendingBreak;
 
+    // Text boxes wait for the next paragraph, which anchors them as in Word.
+    private readonly List<DrawingShape> _pendingShapes = [];
+
     // Where the last paragraph's \par ends, so a cell's last paragraph can end with \cell instead.
     private int _lastParagraphEnd = -1;
 
@@ -500,6 +503,14 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                 Paragraph(ParagraphStyle.Default, [new Field(tocCode, string.Empty)], compact: false, null);
                 Notice("a table of contents is written as a field without entries; Word fills it when the fields are updated.");
                 break;
+            case DrawingShape { Content.Count: > 0 } shape:
+                if (shape.Kind != ShapeKind.TextBox)
+                {
+                    Notice("a shape with text is written as a text box.");
+                }
+
+                _pendingShapes.Add(shape);
+                break;
             case PageBreak:
                 FlushBreak();
                 _pendingBreak = @"\page";
@@ -517,7 +528,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     /// <summary>A break the model holds as a block is written at the start of the next paragraph, as Word does.</summary>
     private void FlushBreak()
     {
-        if (_pendingBreak is not null)
+        if (_pendingBreak is not null || _pendingShapes.Count > 0)
         {
             Paragraph(ParagraphStyle.Default with { SpaceAfter = Length.Zero }, [], compact: true, null);
         }
@@ -615,6 +626,16 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         {
             _out.Append(_pendingBreak).Append(' ');
             _pendingBreak = null;
+        }
+
+        if (_pendingShapes.Count > 0)
+        {
+            var shapes = _pendingShapes.ToArray();
+            _pendingShapes.Clear();
+            foreach (var shape in shapes)
+            {
+                Shape(shape);
+            }
         }
 
         // (before and after: the start and end of a field whose result runs over several paragraphs)
@@ -1080,6 +1101,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
 
         // A break left at the end of the note has no paragraph after it in the note; it must not move into the text.
         (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak) = (depth, inBody, last, null);
+        if (_pendingShapes.Count > 0)
+        {
+            Report("a text box at the end of a note");
+            _pendingShapes.Clear();
+        }
         _out.Append('}');
     }
 
@@ -1160,6 +1186,71 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     {
         var date = value.UtcDateTime;
         return (long)date.Minute | ((long)date.Hour << 6) | ((long)date.Day << 11) | ((long)date.Month << 16) | ((long)(date.Year - 1900) << 20) | ((long)date.DayOfWeek << 29);
+    }
+
+    // ---- text boxes ----
+
+    /// <summary>
+    /// A text box as Word writes it: a shape group with its position, wrap, fill and outline, and its blocks in \shptxt.
+    /// The RTF reader reads it back as a floating text box.
+    /// </summary>
+    private void Shape(DrawingShape shape)
+    {
+        var left = Twips(shape.OffsetX ?? Length.Zero);
+        var top = Twips(shape.OffsetY ?? Length.Zero);
+        _out.Append(@"{\shp{\*\shpinst\shpleft").Append(left).Append(@"\shptop").Append(top)
+            .Append(@"\shpright").Append(left + Twips(shape.Width)).Append(@"\shpbottom").Append(top + Twips(shape.Height))
+            .Append(shape.HorizontalRelativeTo switch
+            {
+                HorizontalAnchor.Page => @"\shpbxpage",
+                HorizontalAnchor.Margin => @"\shpbxmargin",
+                _ => @"\shpbxcolumn",
+            })
+            .Append(shape.VerticalRelativeTo switch
+            {
+                VerticalAnchor.Page => @"\shpbypage",
+                VerticalAnchor.Margin => @"\shpbymargin",
+                _ => @"\shpbypara",
+            })
+            .Append(@"\shpwr").Append(shape.Wrap switch
+            {
+                ImageWrap.TopAndBottom => 1,
+                ImageWrap.Through => 4,
+                ImageWrap.Behind or ImageWrap.InFront => 3,
+                _ => 2,
+            })
+            .Append(@"\shpfblwtxt").Append(shape.Wrap == ImageWrap.Behind ? 1 : 0);
+        if (shape.HorizontalAlignment is not null || shape.VerticalAlignment is not null)
+        {
+            Notice("the alignment of a text box is written as its offset.");
+        }
+
+        // Colours are 0x00BBGGRR.
+        static int Bgr(Color color) => color.Red | (color.Green << 8) | (color.Blue << 16);
+        void Property(string name, long value) => _out.Append(@"{\sp{\sn ").Append(name).Append(@"}{\sv ").Append(value).Append("}}");
+        Property("shapeType", 202);
+        Property("fFilled", shape.Fill is null ? 0 : 1);
+        if (shape.Fill is { } fill)
+        {
+            Property("fillColor", Bgr(fill));
+        }
+
+        Property("fLine", shape.Outline is null ? 0 : 1);
+        if (shape.Outline is { } outline)
+        {
+            Property("lineColor", Bgr(outline));
+            Property("lineWidth", (long)Math.Round(shape.OutlineWidth.Points * 12700));
+        }
+
+        _out.Append(@"{\shptxt ");
+
+        // The box's paragraphs are not in the table or list around its anchor.
+        var (depth, inBody, last, pendingBreak) = (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak);
+        (_tableDepth, _pendingBreak) = (0, null);
+        Blocks(shape.Content!, shape.Width.Points);
+        FlushBreak();
+        (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak) = (depth, inBody, last, pendingBreak);
+        _out.Append("}}}");
     }
 
     // ---- pictures ----

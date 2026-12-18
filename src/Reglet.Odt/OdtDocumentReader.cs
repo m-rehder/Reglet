@@ -87,7 +87,18 @@ public sealed class OdtDocumentReader : IDocumentReader
         ReadOnlyMemory<byte> sourcePackage,
         CancellationToken cancellationToken)
     {
-        var metadata = ReadMetadata(zip);
+        DocumentMetadata metadata;
+        try
+        {
+            metadata = ReadMetadata(zip);
+        }
+        catch (System.Xml.XmlException)
+        {
+            // LibreOffice opens a document whose meta.xml is damaged; only the properties are lost.
+            ReaderGuard.Warn(warnings, "ODT: meta.xml is damaged; the document properties are not read.");
+            metadata = new DocumentMetadata();
+        }
+
         var content = ReadXml(zip, "content.xml")
             ?? throw new DocumentValidationException("The ODT package contains no content.xml.");
         metadata = metadata with { Variables = ReadUserFields(content) };

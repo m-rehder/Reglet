@@ -4791,9 +4791,12 @@ internal static class DocxPackageBuilder
                 writer.WriteAttributeString("wrapText", "bothSides");
                 writer.WriteStartElement("wp", "wrapPolygon", DocxConstants.DrawingWordprocessingNamespace);
                 writer.WriteAttributeString("edited", "0");
-                foreach (var (x, y) in new[] { (0, 0), (21600, 0), (21600, 21600), (0, 21600), (0, 0) })
+                // The polygon closes on its start point: only the first point is wp:start.
+                var points = new[] { (0, 0), (21600, 0), (21600, 21600), (0, 21600), (0, 0) };
+                for (var index = 0; index < points.Length; index++)
                 {
-                    writer.WriteStartElement(x == 0 && y == 0 ? "wp" : "wp", x == 0 && y == 0 ? "start" : "lineTo", DocxConstants.DrawingWordprocessingNamespace);
+                    var (x, y) = points[index];
+                    writer.WriteStartElement("wp", index == 0 ? "start" : "lineTo", DocxConstants.DrawingWordprocessingNamespace);
                     writer.WriteAttributeString("x", x.ToString(CultureInfo.InvariantCulture));
                     writer.WriteAttributeString("y", y.ToString(CultureInfo.InvariantCulture));
                     writer.WriteEndElement();
