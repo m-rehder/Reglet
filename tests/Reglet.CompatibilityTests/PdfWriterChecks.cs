@@ -842,6 +842,22 @@ internal static class PdfWriterChecks
         // Right limit = 10 + 180 = 190; ffff (4 characters = 24 pt) ends there, so it starts
         Require(Math.Abs(ffffX - 166) < 0.01, "Line 1 is justified up to the right limit.");
         Require(Math.Abs(ggggX - 10) < 0.01, "The last line remains left-aligned.");
+
+        // As in Word, a line with a tab widens only the gaps after it, from the tab stop (36 pt from the margin) to the limit:
+        // "aa", a tab to 46, then six words of 18 pt and five gaps of 6 pt, 1.2 pt wider each.
+        var tabbed = new PortableDocument(
+            new DocumentMetadata(),
+            new Section(new Paragraph(new TextRun("aa\tbbb ccc ddd eee fff ggg hhh iii") { FontFamily = "Courier New", FontSize = Length.FromPoints(10) }) { Style = style })
+            {
+                PageSize = new PageSize(Length.FromPoints(200), Length.FromPoints(200)),
+                Margins = new PageMargins(Length.FromPoints(10)),
+            });
+        using var tabbedBuffer = new MemoryStream();
+        new PdfDocumentWriter().WriteAsync(tabbed, tabbedBuffer).GetAwaiter().GetResult();
+        var tabbedContent = PdfStreams.Decompress(tabbedBuffer.ToArray());
+        double At(string word) => double.Parse(System.Text.RegularExpressions.Regex.Match(tabbedContent, "([0-9.]+) [0-9.]+ Td\\n\\(" + word + "\\) Tj").Groups[1].Value, CultureInfo.InvariantCulture);
+        Require(Math.Abs(At("bbb") - 46) < 0.01 && Math.Abs(At("ggg") + 18 - 190) < 0.01 && Math.Abs(At("hhh") - 10) < 0.01,
+            $"A justified line with a tab ends at the limit: bbb {At("bbb")}, ggg {At("ggg")}, hhh {At("hhh")}");
     }
 
 

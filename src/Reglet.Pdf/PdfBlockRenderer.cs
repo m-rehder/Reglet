@@ -1571,8 +1571,7 @@ internal sealed class PdfBlockRenderer
             // the extra width is distributed evenly across the word gaps.
             if (style.Alignment == TextAlignment.Justify && lineIndex < lines.Count - 1 && line.Count > 0)
             {
-                var gaps = CountSpaceGaps(line);
-                var extra = gaps > 0 ? Math.Max(0, lineAvailable - lineWidth) / gaps : 0;
+                var extra = Justification(line, lineStart, lineStart + lineAvailable, style.TabStops, _page.ContentLeft);
                 WriteAtoms(line, lineStart, baseline, extra, style.TabStops, currentMirrorAxis, _page.ContentLeft);
             }
             else
@@ -2808,8 +2807,7 @@ internal sealed class PdfBlockRenderer
                     var justifyExtra = 0.0;
                     if (alignment == TextAlignment.Justify && !line.LastOfParagraph)
                     {
-                        var gaps = CountSpaceGaps(atoms);
-                        justifyExtra = gaps > 0 ? Math.Max(0, lineAvailable - lineWidth) / gaps : 0;
+                        justifyExtra = Justification(atoms, lineX, lineX + lineAvailable, line.TabStops, cellX + cell.PadX);
                     }
 
                     // Right to left the line is mirrored inside the cell's inner box.
@@ -4086,9 +4084,54 @@ internal sealed class PdfBlockRenderer
     private static double LineWidth(List<TextAtom> line)
         => line.Take(TextEnd(line)).Sum(MeasureAtom);
 
-    /// <summary>The number of word gaps of a line: its spaces before the trailing ones.</summary>
-    private static int CountSpaceGaps(IReadOnlyList<TextAtom> line)
-        => line.Take(TextEnd(line)).Count(atom => atom.Text.Length > 0 && IsWhiteSpace(atom.Text));
+    /// <summary>
+    /// What each word gap of a justified line widens by so that it ends at <paramref name="end"/>. As in Word, only the gaps after
+    /// the line's last tab widen, from where that tab leads; text after a right, centre or decimal tab keeps its place.
+    /// </summary>
+    private static double Justification(IReadOnlyList<TextAtom> line, double x, double end, IReadOnlyList<TabStop>? tabStops, double tabOrigin)
+    {
+        var stop = TextEnd(line);
+        var lastTab = LastTab(line);
+        for (var i = 0; i <= lastTab; i++)
+        {
+            if (!line[i].IsTab)
+            {
+                x += MeasureAtom(line[i]);
+                continue;
+            }
+
+            var (stopX, _, alignment) = NextTab(tabStops, tabOrigin, x, line[i].FontSize * MinTabGapEm);
+            if (alignment != TabStopAlignment.Left)
+            {
+                return 0;
+            }
+
+            x = Math.Max(x, stopX);
+        }
+
+        var gaps = 0;
+        for (var i = lastTab + 1; i < stop; i++)
+        {
+            x += MeasureAtom(line[i]);
+            gaps += line[i].Text.Length > 0 && IsWhiteSpace(line[i].Text) ? 1 : 0;
+        }
+
+        return gaps > 0 ? Math.Max(0, end - x) / gaps : 0;
+    }
+
+    /// <summary>The index of the last tab of a line before its trailing spaces, -1 without one.</summary>
+    private static int LastTab(IReadOnlyList<TextAtom> line)
+    {
+        for (var i = TextEnd(line) - 1; i >= 0; i--)
+        {
+            if (line[i].IsTab)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>The index after the last atom of a line that is not a trailing space.</summary>
     private static int TextEnd(IReadOnlyList<TextAtom> line)
@@ -4157,6 +4200,9 @@ internal sealed class PdfBlockRenderer
         }
 
         atoms = VisualOrder(atoms, rightToLeft: mirrorAxis is not null);
+
+        // Only the gaps after the last tab widen (see Justification).
+        var justifyFrom = justifyExtra > 0 ? LastTab(atoms) : -1;
         double X(double left, double width) => mirrorAxis is { } axis ? axis - left - width : left;
         var lineStart = tabOrigin ?? x;
         var underlineStart = 0.0;
@@ -4358,7 +4404,7 @@ internal sealed class PdfBlockRenderer
                 atom.Font, atom.Text, atom.FontSize, atom.Color, X(x, width), atomBaseline,
                 atom.CharacterSpacing, atom.HorizontalScaling, atom.BidiLevels);
             x += width;
-            if (justifyExtra > 0 && atom.Text.Length > 0 && IsWhiteSpace(atom.Text))
+            if (justifyExtra > 0 && atom.Text.Length > 0 && IsWhiteSpace(atom.Text) && atomIndex > justifyFrom)
             {
                 x += justifyExtra;
             }

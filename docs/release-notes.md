@@ -12,6 +12,13 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Justified lines with tabs, tagged PDF
+
+- **Fixed:** a justified line with a tab ran over the right margin: the width up to the tab stop was not counted. As in Word,
+  only the word gaps after the line's last tab widen now, from its stop to the margin.
+- The structure elements of a tagged PDF stand in the file in the order they were made, also when a form field that was not
+  written took its element back; the same document gave another PDF in Reglet for Java.
+
 ### JPEGs the PDF cannot take as they are
 
 - A CMYK JPEG in PDF/A no longer stops the PDF: it is written as RGB, the colours as the pages are drawn (PDF/A's sRGB output
