@@ -895,21 +895,24 @@ internal static class MalformedInputChecks
 
     private static void BandWithLinksAndFieldsIsLaidOutOnce()
     {
-        // A link or a form field in a header made it page-dependent: it was laid out again on every page.
-        var header = new HeaderFooter(new Block[]
-        {
-            new FormField(FormFieldKind.Text, "name") { Value = "value" },
-            new Paragraph(new Inline[] { new Hyperlink("https://example.org/", "Link"), new TextRun(" HEAD " + string.Concat(Enumerable.Repeat("ab ", 10_000))) }),
-        });
-        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 400)
-            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = header });
+        // A link or a form field in a header made it page-dependent: it was laid out again on every page. Measured against
+        // the same header without them, which was cached before (a fixed limit fails on slow runners): now about as long,
+        // before about six times as long.
+        var text = " HEAD " + string.Concat(Enumerable.Repeat("ab ", 10_000));
+        PortableDocument WithHeader(params Block[] blocks) => new(new DocumentMetadata(), new Section(Enumerable.Range(0, 400)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = new HeaderFooter(blocks) });
+        var plainStart = System.Diagnostics.Stopwatch.StartNew();
+        Write(WithHeader(new Paragraph(new TextRun(text))), DocumentFormat.Pdf);
+        var plain = plainStart.Elapsed;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var pdf = Write(document, DocumentFormat.Pdf);
-        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a header with a link and a form field is laid out once ({watch.Elapsed}).");
-        var text = System.Text.Encoding.Latin1.GetString(pdf);
+        var pdf = Write(WithHeader(
+            new FormField(FormFieldKind.Text, "name") { Value = "value" },
+            new Paragraph(new Inline[] { new Hyperlink("https://example.org/", "Link"), new TextRun(text) })), DocumentFormat.Pdf);
+        Require(watch.Elapsed < plain * 3, $"PDF: a header with a link and a form field is laid out once ({watch.Elapsed}, without them {plain}).");
+        var raw = System.Text.Encoding.Latin1.GetString(pdf);
         var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf)).Count;
-        var links = System.Text.RegularExpressions.Regex.Matches(text, @"/Subtype\s*/Link\b").Count;
-        var widgets = System.Text.RegularExpressions.Regex.Matches(text, @"/Subtype\s*/Widget\b").Count;
+        var links = System.Text.RegularExpressions.Regex.Matches(raw, @"/Subtype\s*/Link\b").Count;
+        var widgets = System.Text.RegularExpressions.Regex.Matches(raw, @"/Subtype\s*/Widget\b").Count;
         Require(pages >= 400 && links == pages && widgets == pages, $"PDF: the cached header keeps its link and its field on each of the {pages} pages ({links} links, {widgets} widgets).");
     }
 
@@ -932,16 +935,24 @@ internal static class MalformedInputChecks
     private static void LongPageNumberFooterStopsAtTheClip()
     {
         // A footer with a page number is laid out on every page; a long text in it was wrapped whole, twice a page, in
-        // every layout pass: fuzzed documents of 2,700 pages took 35 s (200 pages here: 30 s before, 2 s after).
-        var footer = new HeaderFooter(new Paragraph(new Inline[]
+        // every layout pass: fuzzed documents of 2,700 pages took 35 s. Measured against the same document with a short
+        // footer, as a fixed limit fails on slow runners: now about 50 times as long, before about 1,300 times.
+        PortableDocument WithFooter(string text) => new(new DocumentMetadata(), new Section(Enumerable.Range(0, 200)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() }))
         {
-            new PageNumberField(), new TextRun(" FOOT " + string.Concat(Enumerable.Repeat("ab ", 20_000)) + "TAIL"), new PageCountField(),
-        }));
-        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 200)
-            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Footer = footer });
+            Footer = new HeaderFooter(new Paragraph(new Inline[] { new PageNumberField(), new TextRun(text), new PageCountField() })),
+        });
+        var shortFooter = TimeSpan.MaxValue;
+        for (var round = 0; round < 3; round++)
+        {
+            var start = System.Diagnostics.Stopwatch.StartNew();
+            Write(WithFooter(" FOOT"), DocumentFormat.Pdf);
+            shortFooter = TimeSpan.FromTicks(Math.Min(shortFooter.Ticks, start.Elapsed.Ticks));
+        }
+
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var pdf = Write(document, DocumentFormat.Pdf);
-        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a long footer with a page number stops at the clip ({watch.Elapsed}).");
+        var pdf = Write(WithFooter(" FOOT " + string.Concat(Enumerable.Repeat("ab ", 20_000)) + "TAIL"), DocumentFormat.Pdf);
+        Require(watch.Elapsed < shortFooter * 300, $"PDF: a long footer with a page number stops at the clip ({watch.Elapsed}, a short one {shortFooter}).");
         var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
         Require(pages.Count >= 200 && pages.All(page => page.Contains("FOOT", StringComparison.Ordinal) && !page.Contains("TAIL", StringComparison.Ordinal)),
             "PDF: a long footer shows its top on every page and draws nothing below the clip.");
