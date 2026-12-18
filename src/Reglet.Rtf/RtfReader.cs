@@ -502,6 +502,12 @@ internal sealed class RtfReader
             return;
         }
 
+        if (closing.ShapeOwner && closing.Shape is { } shape)
+        {
+            FinishShape(shape);
+            return;
+        }
+
         if (closing.Field is { } field && closing.Destination == Destination.FieldGroup)
         {
             FinishField(field);
@@ -601,6 +607,12 @@ internal sealed class RtfReader
             case Destination.AnnotationId:
                 _annotationInitials = text.Trim();
                 break;
+            case Destination.ShapeName when closing.Shape is { } named:
+                named.Name = text.Trim();
+                break;
+            case Destination.ShapeValue when closing.Shape is { Name: { } property } valued:
+                valued.Properties[property] = text.Trim();
+                break;
             case Destination.AnnotationAuthor:
                 _annotationAuthor = text.Trim();
                 break;
@@ -689,7 +701,7 @@ internal sealed class RtfReader
             value = 6;
         }
 
-        if (Picture(word, value) || HeaderWord(word, value) || CharacterWord(word, value, on) || ParagraphWord(word, value) || TableWord(word, value) || SectionWord(word, value))
+        if (ShapeWord(word, value) || Picture(word, value) || HeaderWord(word, value) || CharacterWord(word, value, on) || ParagraphWord(word, value) || TableWord(word, value) || SectionWord(word, value))
         {
             return;
         }
@@ -902,8 +914,13 @@ internal sealed class RtfReader
                 Warn("RTF: an embedded object is read as its picture.");
                 return true;
             case "shp":
-                Warn("RTF: a floating picture is read in line; shapes and text boxes are left out.");
+                // Finished in FinishShape: a text box becomes a DrawingShape, a picture stays in line.
+                _state.Shape = new ShapeBuilder();
+                _state.ShapeOwner = true;
+                _state.Opened = true;
                 return true;
+            case "sn" when _state.Shape is not null: Open(Destination.ShapeName); return true;
+            case "sv" when _state.Shape is not null: Open(Destination.ShapeValue); return true;
             case "shpinst":
                 _state.Destination = Destination.ShapeInstance;
                 return true;
@@ -948,6 +965,9 @@ internal sealed class RtfReader
                 or "operator" or "comment" or "doccomm" or "company" or "manager" or "category" or "hlinkbase" or "revtim"
                 or "printim" or "buptim" or "private" or "atnparent" or "atntime" or "atnicn" or "mmathPr" or "generator":
                 _state.Destination = Destination.Skip;
+                return true;
+            case "shptxt" when _state.Shape is { Content: null } && _state.Destination == Destination.ShapeInstance:
+                OpenTextBox();
                 return true;
             case "shptxt":
                 Warn("RTF: a text box is left out.");
@@ -1160,6 +1180,34 @@ internal sealed class RtfReader
         return true;
     }
 
+    /// <summary>The place and wrapping of a shape (<c>\shpinst</c>), in twips.</summary>
+    private bool ShapeWord(string word, int value)
+    {
+        if (_state.Destination != Destination.ShapeInstance || _state.Shape is not { } shape)
+        {
+            return false;
+        }
+
+        switch (word)
+        {
+            case "shpleft": shape.Left = value; break;
+            case "shptop": shape.Top = value; break;
+            case "shpright": shape.Right = value; break;
+            case "shpbottom": shape.Bottom = value; break;
+            case "shpwr": shape.Wrap = value; break;
+            case "shpfblwtxt": shape.Behind = value != 0; break;
+            case "shpbxpage": shape.Horizontal = HorizontalAnchor.Page; break;
+            case "shpbxmargin": shape.Horizontal = HorizontalAnchor.Margin; break;
+            case "shpbxcolumn": shape.Horizontal = HorizontalAnchor.Column; break;
+            case "shpbypage": shape.Vertical = VerticalAnchor.Page; break;
+            case "shpbymargin": shape.Vertical = VerticalAnchor.Margin; break;
+            case "shpbypara": shape.Vertical = VerticalAnchor.Paragraph; break;
+            default: return false;
+        }
+
+        return true;
+    }
+
     private bool Picture(string word, int value)
     {
         if (_state.Destination != Destination.Picture || _state.Picture is not { } picture)
@@ -1342,7 +1390,8 @@ internal sealed class RtfReader
             case Destination.StyleSheet or Destination.InfoText or Destination.PropertyName or Destination.PropertyValue
                 or Destination.Part or Destination.LevelText or Destination.FieldInstruction or Destination.BookmarkStart
                 or Destination.BookmarkEnd or Destination.IndexEntry or Destination.AnnotationId or Destination.AnnotationAuthor
-                or Destination.AnnotationReference or Destination.AnnotationDate or Destination.RangeStart or Destination.RangeEnd:
+                or Destination.AnnotationReference or Destination.AnnotationDate or Destination.RangeStart or Destination.RangeEnd
+                or Destination.ShapeName or Destination.ShapeValue:
                 if (_state.Text is { } collected && collected.Length < ReaderGuard.MaxTextLength)
                 {
                     collected.Append(text);
@@ -2413,11 +2462,94 @@ internal sealed class RtfReader
         _state.Para = default;
     }
 
+    /// <summary>The text of a text box (<c>\shptxt</c>): a context of its own, like a note.</summary>
+    private void OpenTextBox()
+    {
+        FlushRun(_state.Context);
+        var context = new Context(ContextKind.TextBox);
+        _row = null;
+        _state.Context = context;
+        _state.OpenedContext = context;
+        _state.Opened = true;
+        _state.Destination = Destination.Body;
+        _state.Para = default;
+    }
+
+    /// <summary>
+    /// A text box becomes a floating <see cref="DrawingShape"/> before the paragraph it is anchored in, as in DOCX; a
+    /// shape without text (a picture, a line) stays as before.
+    /// </summary>
+    private void FinishShape(ShapeBuilder shape)
+    {
+        if (shape.Content is not { } content)
+        {
+            Warn("RTF: a floating picture is read in line; shapes and text boxes are left out.");
+            return;
+        }
+
+        var width = (shape.Right - shape.Left) / 20.0;
+        var height = (shape.Bottom - shape.Top) / 20.0;
+        var blocks = new List<Block>();
+        foreach (var block in content)
+        {
+            switch (block)
+            {
+                case Paragraph or Heading or FormField:
+                    blocks.Add(block);
+                    break;
+                case ListBlock list:
+                    blocks.AddRange(list.Items.SelectMany(item => item.Blocks).Where(inner => inner is Paragraph or Heading));
+                    break;
+                default:
+                    Warn("RTF: a table or picture block in a text box is left out.");
+                    break;
+            }
+        }
+
+        if (width <= 0 || height <= 0)
+        {
+            Warn("RTF: a text box without a size is left out.");
+            return;
+        }
+
+        int? Number(string name) => shape.Properties.TryGetValue(name, out var value)
+            && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
+
+        // Colours are 0x00BBGGRR; a shape is filled white and outlined black unless fFilled or fLine say 0 (Word's defaults).
+        static Color Bgr(int value) => Color.FromRgb((byte)(value & 0xFF), (byte)((value >> 8) & 0xFF), (byte)((value >> 16) & 0xFF));
+        var level = _state.Para.InTable ? Math.Clamp(_state.Para.Depth == 0 ? 1 : _state.Para.Depth, 1, MaxTableDepth) : 0;
+        Align(_state.Context, level).Add(new DrawingShape(ShapeKind.TextBox, Length.FromPoints(width), Length.FromPoints(height),
+            blocks.Count > 0 ? blocks : [new Paragraph([])])
+        {
+            Fill = Number("fFilled") == 0 ? null : Bgr(Number("fillColor") ?? 0xFFFFFF),
+            Outline = Number("fLine") == 0 ? null : Bgr(Number("lineColor") ?? 0),
+            OutlineWidth = Length.FromPoints(Number("lineWidth") is > 0 and var emu ? emu / 12700.0 : 0.75),
+            Wrap = shape.Wrap switch
+            {
+                1 => ImageWrap.TopAndBottom,
+                2 => ImageWrap.Square,
+                3 => shape.Behind ? ImageWrap.Behind : ImageWrap.InFront,
+                4 or 5 => ImageWrap.Through,
+                _ => ImageWrap.Square,
+            },
+            OffsetX = Length.FromPoints(shape.Left / 20.0),
+            OffsetY = Length.FromPoints(shape.Top / 20.0),
+            HorizontalRelativeTo = shape.Horizontal,
+            VerticalRelativeTo = shape.Vertical,
+        });
+    }
+
     private void CloseContext(State closing, Context context)
     {
         _row = null;
         Align(context, 0);
         var blocks = context.Blocks.ToList();
+        if (context.Kind == ContextKind.TextBox)
+        {
+            closing.Shape!.Content = blocks;
+            return;
+        }
+
         if (context.Kind == ContextKind.Note)
         {
             Inline(new Footnote(blocks.Count > 0 ? blocks : [new Paragraph([])]) { Kind = closing.Endnote ? NoteKind.Endnote : NoteKind.Footnote });
@@ -2669,6 +2801,8 @@ internal sealed class RtfReader
         FieldInstruction,
         Picture,
         ShapeInstance,
+        ShapeName,
+        ShapeValue,
         NestTableProperties,
         BookmarkStart,
         BookmarkEnd,
@@ -2688,6 +2822,7 @@ internal sealed class RtfReader
         Body,
         Note,
         Band,
+        TextBox,
     }
 
     private enum BorderTarget
@@ -2726,10 +2861,15 @@ internal sealed class RtfReader
         public PictureBuilder? Picture;
         public AnnotationBuilder? Annotation;
 
+        // The shape a \shp group builds; ShapeOwner marks the group that finishes it.
+        public ShapeBuilder? Shape;
+        public bool ShapeOwner;
+
         public State Clone()
         {
             var clone = (State)MemberwiseClone();
             clone.Opened = false;
+            clone.ShapeOwner = false;
             clone.Entry = false;
             clone.Starred = false;
             clone.OpenedContext = null;
@@ -2859,6 +2999,32 @@ internal sealed class RtfReader
         public int Paragraphs { get; } = paragraphs;
 
         public StringBuilder Instruction { get; } = new();
+    }
+
+    /// <summary>A shape (<c>\shp</c>): its place in twips, wrapping, properties (<c>\sp</c>) and the text of a text box.</summary>
+    private sealed class ShapeBuilder
+    {
+        public int Left { get; set; }
+
+        public int Top { get; set; }
+
+        public int Right { get; set; }
+
+        public int Bottom { get; set; }
+
+        public int Wrap { get; set; } = 2;
+
+        public bool Behind { get; set; }
+
+        public HorizontalAnchor Horizontal { get; set; } = HorizontalAnchor.Column;
+
+        public VerticalAnchor Vertical { get; set; } = VerticalAnchor.Paragraph;
+
+        public string? Name { get; set; }
+
+        public Dictionary<string, string> Properties { get; } = new(StringComparer.Ordinal);
+
+        public List<Block>? Content { get; set; }
     }
 
     private sealed class PictureBuilder

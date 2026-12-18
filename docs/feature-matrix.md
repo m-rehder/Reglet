@@ -1019,7 +1019,8 @@ placed by their offsets; written on the diagram path.
 - [x] Checked in Word (2026-12-07)
 - [x] Read: code pages and Unicode, character and paragraph formatting, headings, lists (list table and WordPad's `\pn`), tables with merged and nested cells, PNG and JPEG pictures, links, fields, bookmarks, footnotes, comments, tracked changes, headers and footers, sections, metadata (`RtfReadChecks`: Reglet's, LibreOffice's and macOS's RTF, damaged files)
 - [x] WMF/EMF pictures read as SVG (phase 6)
-- [ ] Not read (reported): shapes and text boxes, embedded objects (their picture is read), a table of contents with entries (read as text)
+- [x] Text boxes (`\shp` with `\shptxt`) read as floating `DrawingShape`s: size, place, wrapping, fill, outline, paragraphs (2026-12-18)
+- [ ] Not read (reported): other shapes, a table or picture inside a text box, embedded objects (their picture is read), a table of contents with entries (read as text)
 - [x] Swift port (written and read, 2026-12-07)
 
 ## MCP server

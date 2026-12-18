@@ -12,6 +12,14 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Text boxes from RTF
+
+The RTF reader reads a text box (`\shp` with `\shptxt`, as Word and LibreOffice write it) as a floating `DrawingShape` of
+kind `TextBox` before the paragraph it is anchored in: its size, place (`\shpleft`, `\shptop`, the page, margin, column or
+paragraph it is measured from), wrapping (`\shpwr`, `\shpfblwtxt`), fill and outline (`fillColor`, `lineColor`,
+`lineWidth`, `fFilled`, `fLine`) and its paragraphs. It used to be left out with a warning. A table or picture in a text box
+is still left out and reported; other shapes are read as before. The RTF writer still leaves shapes out.
+
 ### Justified lines with tabs, tagged PDF
 
 - **Fixed:** a justified line with a tab ran over the right margin: the width up to the tab stop was not counted. As in Word,

@@ -188,6 +188,21 @@ internal static class RtfReadChecks
         Require(((Paragraph)binary.Document.Sections[0].Blocks[0]).Inlines.OfType<InlineImage>().Any(), "a picture in \\bin");
         var metafile = Read(@"{\rtf1{\pict\wmetafile8 0102}\par}");
         Require(metafile.Warnings.Any(warning => warning.Message.Contains("damaged picture", StringComparison.Ordinal)), "a damaged metafile is reported");
+
+        // A text box (\shp with \shptxt, as Word writes it): a floating DrawingShape before its paragraph.
+        var boxed = Read(@"{\rtf1\ansi\pard Before{\shp{\*\shpinst\shpleft1440\shptop720\shpright4320\shpbottom2160\shpbxpage\shpbypara\shpwr1"
+            + @"{\sp{\sn shapeType}{\sv 202}}{\sp{\sn fillColor}{\sv 255}}{\sp{\sn lineWidth}{\sv 25400}}{\sp{\sn fLine}{\sv 1}}"
+            + @"{\shptxt \pard In the {\b box}\par Second}}{\shprslt fallback text}} After\par}");
+        var box = boxed.Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(box.Kind == ShapeKind.TextBox && box.Width.Points == 144 && box.Height.Points == 72, "the text box and its size");
+        Require(box.OffsetX?.Points == 72 && box.OffsetY?.Points == 36 && box.HorizontalRelativeTo == HorizontalAnchor.Page
+            && box.VerticalRelativeTo == VerticalAnchor.Paragraph && box.Wrap == ImageWrap.TopAndBottom, "its place and wrapping");
+        Require(box.Fill == Color.FromRgb(255, 0, 0) && box.Outline == Color.FromRgb(0, 0, 0) && box.OutlineWidth.Points == 2, "fill and outline");
+        var boxText = box.Content!.OfType<Paragraph>().Select(paragraph => string.Concat(paragraph.Inlines.OfType<TextRun>().Select(run => run.Text))).ToList();
+        Require(boxText.SequenceEqual(["In the box", "Second"]), "the text of the box: " + string.Join("|", boxText));
+        var anchor = boxed.Document.Sections[0].Blocks.OfType<Paragraph>().Single();
+        Require(string.Concat(anchor.Inlines.OfType<TextRun>().Select(run => run.Text)) == "Before After", "the text around it, without the fallback");
+        Require(boxed.Document.Sections[0].Blocks[0] is DrawingShape && !boxed.Warnings.Any(), "the box before its paragraph, nothing reported");
     }
 
     private static void RefusesWhatIsNotRtf()
