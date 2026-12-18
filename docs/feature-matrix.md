@@ -672,9 +672,9 @@ text boxes. Charts, barcodes and equations have their own sections below.
 - [x] Readers: pictures in text boxes; lists, tables and boxes in them as paragraphs (reported; 2026-12-17)
 - [x] PDF: shapes in table cells, turned shapes in groups (2026-12-17)
 - [x] Arrowheads (`DrawingShape.StartArrow`/`EndArrow`, `ShapeArrow`: triangle, stealth, diamond, oval, open) of lines and open paths: DOCX `a:headEnd`/`a:tailEnd` read and written (a line flipped horizontally swaps its ends), ODT `draw:marker-start`/`-end` read by the marker's name and written with LibreOffice's names, PDF drawn in the outline colour at three times the line width, at least 0.2 cm (2026-12-18)
-- [x] Labels of lines and open paths (`DrawingShape.Content` of a `Line` or `Freeform`): the text of an ODT line, connector, measure line, path, polyline or polygon and of a DOCX line or custom path read and written, PDF drawn centred on the middle of the bounding box (2026-12-18)
+- [x] Labels of lines and open paths (`DrawingShape.Content` of a `Line` or `Freeform`): the text of an ODT line, connector, measure line, path, polyline or polygon and of a DOCX line or custom path read and written, PDF drawn centred on the middle of the bounding box as wide as its longest line, HTML as a centred box beside the line in a positioned area (2026-12-18)
 - [ ] Not read from ODT: the Office Open XML arc command `G`, stretch points, single-sided frame borders
-- [ ] Labels: the PDF estimates the label box (at least 144 pt wide), the label of a bent connector stands at the middle of its box rather than of its path, HTML clips the label of a line in a positioned area
+- [ ] Labels: ODT `draw:textarea-horizontal-align`/`-vertical-align` and the padding that move the text of a connector away from the middle of its box are not read (checked against LibreOffice: with the default alignment it centres the text on the box, also on a bent connector)
 - [ ] Arrowheads: no sizes (`w`/`len`), the line is not shortened under a filled head, VML arrows (`v:stroke`) are not read, HTML leaves them out (reported)
 - [x] Swift port of the ODT custom shapes and the text box content (2026-12-17)
 - [x] Tests per format and a LibreOffice check per shape kind (Word checked by eye, 2026-11-13)

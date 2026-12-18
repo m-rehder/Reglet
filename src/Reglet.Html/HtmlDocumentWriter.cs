@@ -440,6 +440,7 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
                     break;
                 case ShapeKind.Line or ShapeKind.Freeform:
                     Report("A slanted line or a freeform shape in a positioned area");
+                    WriteLabel(item);
                     continue;
                 default:
                     if (border is not null)
@@ -462,15 +463,32 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
             }
 
             _out.Append("<div style=\"").Append(css).Append("\">");
-            if (item.Content is { } content)
+            if (item is { Kind: ShapeKind.TextBox, Content: { } content })
             {
                 _out.Append('\n');
                 Blocks(content);
             }
 
             _out.Append("</div>\n");
+            WriteLabel(item);
         }
 
+        _out.Append("</div>\n");
+    }
+
+    /// <summary>The label of a line or freeform in a positioned area: centred on the middle of its box, outside the box so that it is not clipped.</summary>
+    private void WriteLabel(DrawingShape item)
+    {
+        if (item.Kind == ShapeKind.TextBox || item.Content is not { } content)
+        {
+            return;
+        }
+
+        _out.Append("<div style=\"position:absolute;transform:translate(-50%,-50%);white-space:nowrap;left:")
+            .Append(Pt(Length.FromPoints((item.OffsetX?.Points ?? 0) + (item.Width.Points / 2))))
+            .Append(";top:").Append(Pt(Length.FromPoints((item.OffsetY?.Points ?? 0) + (item.Height.Points / 2))))
+            .Append("\">\n");
+        Blocks(content);
         _out.Append("</div>\n");
     }
 

@@ -336,8 +336,21 @@ internal static class DrawingShapeChecks
             Require(!read.Warnings.Any(), $"{format}: no warning: " + string.Join("|", read.Warnings.Select(warning => warning.Message)));
         }
 
-        var text = string.Join("\n", DocumentReader.ReadPdfPages(new MemoryStream(Write(document, new PdfDocumentWriter()))));
-        Require(text.Contains("Yes", StringComparison.Ordinal) && text.Contains("No", StringComparison.Ordinal), "PDF: the labels are drawn: " + text);
+        const string Long = "A label that is much longer than the line it belongs to";
+        var labelled = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            document.Sections[0].Blocks[0], document.Sections[0].Blocks[1],
+            new DrawingShape(ShapeKind.Line, Pt(0), Pt(30), new Block[] { new Paragraph(new TextRun(Long)) }) { Outline = Color.Black },
+        }));
+        var text = string.Join("\n", DocumentReader.ReadPdfPages(new MemoryStream(Write(labelled, new PdfDocumentWriter()))));
+        Require(text.Contains("Yes", StringComparison.Ordinal) && text.Contains("No", StringComparison.Ordinal) && text.Contains(Long, StringComparison.Ordinal),
+            "PDF: the labels are drawn whole: " + text);
+
+        // In HTML the label of the bent path stands on the middle of its box, not clipped by it.
+        var bent = (DrawingShape)document.Sections[0].Blocks[1];
+        var area = new PositionedArea(Pt(100), Pt(50), new[] { new DrawingShape(ShapeKind.Freeform, bent.Width, bent.Height, bent.Content, bent.Path) { Outline = Color.Black, OffsetX = Pt(10), OffsetY = Pt(5) } });
+        var html = System.Text.Encoding.UTF8.GetString(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { area })), new HtmlDocumentWriter()));
+        Require(html.Contains("left:40pt;top:20pt", StringComparison.Ordinal) && html.Contains(">No<", StringComparison.Ordinal), "HTML: the label on the middle of the box: " + html);
     }
 
     private static byte[] Write(PortableDocument document, IDocumentWriter writer)

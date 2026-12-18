@@ -439,10 +439,8 @@ internal sealed class PdfBlockRenderer
         }
         else if (shape.Content is { } content)
         {
-            // The label of a line: a box around the middle, wide enough for a short label beside a vertical line.
-            // shortcut: the box is at least 144 pt wide and its height estimated; measure the text when long labels are cut off.
-            var labelWidth = Math.Max(width, 144);
-            var labelHeight = TextBoxContent.EstimateHeight(content, labelWidth - 4, _defaults.FontSize) + 4;
+            // The label of a line, as wide as its longest line, centred on the middle of the box as LibreOffice centres it (also on a bent connector).
+            var (labelWidth, labelHeight) = MeasureLabel(content, 2);
             DrawTextBoxContent(content, labelWidth, labelHeight, x + ((width - labelWidth) / 2), y + ((height - labelHeight) / 2), 2);
         }
 
@@ -710,6 +708,29 @@ internal sealed class PdfBlockRenderer
         DrawRowSlice(rows[0], x, y + height, height, [0], [cell.Lines.Count], atPageTop: false, tagged: true, "Div", default);
         _page.EndClip();
         _page.EndContainer();
+    }
+
+    /// <summary>The size a label needs: its lines laid out at most as wide as the column, the longest one and the padding.</summary>
+    private (double Width, double Height) MeasureLabel(IReadOnlyList<Block> content, double padding)
+    {
+        var available = Math.Max(1, _page.ContentWidth);
+        var table = new TableBlock([new TableRow(new TableCell(content) { Padding = Length.FromPoints(padding) })])
+        {
+            ColumnWidths = [Length.FromPoints(available)],
+            Border = new ParagraphBorder(BorderStyle.None),
+        };
+        var headingIndex = _headingIndex;
+        var rows = LayoutTable(table, available, depth: 0);
+        _headingIndex = headingIndex;
+        if (rows is not [var row, ..])
+        {
+            return (1, 1);
+        }
+
+        var cell = row.Cells[0];
+        var width = cell.Lines.Select(line => line.Indent + (line.Atoms is { } atoms ? LineWidth(atoms) : line.Width)).DefaultIfEmpty(0).Max();
+        // A point to spare so that the same lines come out again at this width.
+        return (Math.Min(available, width + (2 * cell.PadX) + 1), cell.Lines.Sum(row.HeightOf) + (2 * cell.PadY) + 1);
     }
 
     /// <summary>Draws an image into a frame; a crop scales the kept region up to the frame and clips the rest.</summary>
