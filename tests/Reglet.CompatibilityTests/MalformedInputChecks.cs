@@ -40,6 +40,8 @@ internal static class MalformedInputChecks
             ChartPointsAreBudgeted();
             PdfPagesAreBounded();
             RepeatedBandIsLaidOutOnce();
+            BandWithLinksAndFieldsIsLaidOutOnce();
+            TallBandTableStopsAtTheClip();
             WritersRaiseNoRawExceptions();
             EncryptedOdtIsBounded();
             InvalidCharactersInNamesAreReplaced();
@@ -888,6 +890,42 @@ internal static class MalformedInputChecks
         Require(watch.Elapsed < onePage * 200, $"PDF: a repeated header is laid out once ({watch.Elapsed} for 400 pages, {onePage} for one).");
         var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
         Require(pages.Count >= 400 && pages.All(page => page.Contains("HEAD", StringComparison.Ordinal)), $"PDF: every one of the {pages.Count} pages has the header.");
+    }
+
+    private static void BandWithLinksAndFieldsIsLaidOutOnce()
+    {
+        // A link or a form field in a header made it page-dependent: it was laid out again on every page.
+        var header = new HeaderFooter(new Block[]
+        {
+            new FormField(FormFieldKind.Text, "name") { Value = "value" },
+            new Paragraph(new Inline[] { new Hyperlink("https://example.org/", "Link"), new TextRun(" HEAD " + string.Concat(Enumerable.Repeat("ab ", 10_000))) }),
+        });
+        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 400)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = header });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pdf = Write(document, DocumentFormat.Pdf);
+        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a header with a link and a form field is laid out once ({watch.Elapsed}).");
+        var text = System.Text.Encoding.Latin1.GetString(pdf);
+        var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf)).Count;
+        var links = System.Text.RegularExpressions.Regex.Matches(text, @"/Subtype\s*/Link\b").Count;
+        var widgets = System.Text.RegularExpressions.Regex.Matches(text, @"/Subtype\s*/Widget\b").Count;
+        Require(pages >= 400 && links == pages && widgets == pages, $"PDF: the cached header keeps its link and its field on each of the {pages} pages ({links} links, {widgets} widgets).");
+    }
+
+    private static void TallBandTableStopsAtTheClip()
+    {
+        // A table in a header taller than its third of the page was drawn whole on every page and clipped: a fuzzed
+        // document wrote 1.4 MB per page and took 180 s.
+        var cell = new TableCell("HEAD " + string.Concat(Enumerable.Repeat("ab ", 20_000)) + "TAIL");
+        var header = new HeaderFooter(new TableBlock([new TableRow(cell), new TableRow(new TableCell("LASTROW"))]));
+        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 400)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Header = header });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pdf = Write(document, DocumentFormat.Pdf);
+        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a tall table in a header stops at the clip ({watch.Elapsed}).");
+        var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
+        Require(pages.Count >= 400 && pages.All(page => page.Contains("HEAD", StringComparison.Ordinal) && !page.Contains("TAIL", StringComparison.Ordinal) && !page.Contains("LASTROW", StringComparison.Ordinal)),
+            "PDF: a header table shows its top on every page and draws nothing below the clip.");
     }
 
     private static void PdfPagesAreBounded()

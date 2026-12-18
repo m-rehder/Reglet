@@ -1908,6 +1908,12 @@ internal sealed class PdfBlockRenderer
                 await pause.PauseIfDueAsync().ConfigureAwait(false);
             }
 
+            // A band is clipped there: the rows below it would be drawn on every page for nothing.
+            if (_page.IsBelowBand)
+            {
+                break;
+            }
+
             if (rows[index].KeepHeight > _page.CursorY - _page.ContentBottom && !_page.IsAtPageTop)
             {
                 NewTablePage(repeatHeader && index >= headerCount ? header : null);
@@ -2824,7 +2830,7 @@ internal sealed class PdfBlockRenderer
 
             var y = top - band - cell.PadY - verticalOffset;
             var innerWidth = cell.Width - 2 * cell.PadX;
-            for (var lineIndex = from[index]; lineIndex < to[index]; lineIndex++)
+            for (var lineIndex = from[index]; lineIndex < to[index] && y >= _page.BandBottom; lineIndex++)
             {
                 var line = cell.Lines[lineIndex];
                 if (!_repeatingTableHeader && !_band && line.Heading is { } heading)

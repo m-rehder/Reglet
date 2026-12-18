@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Reglet;
 
@@ -7,7 +8,7 @@ namespace Reglet;
 /// manages pages, the vertical cursor, page changes and reserved headers/footers.
 /// writes text lines into the content stream of the current page.
 /// </summary>
-internal sealed class PdfPageRenderer
+internal sealed partial class PdfPageRenderer
 {
     private const double FootnoteFontSize = 8;
 
@@ -94,6 +95,12 @@ internal sealed class PdfPageRenderer
 
     /// <summary>The height a header or footer being drawn is clipped to.</summary>
     internal double BandMaxHeight => _bandMaxHeight;
+
+    /// <summary>Where a header or footer being drawn is clipped (negative infinity outside a band).</summary>
+    internal double BandBottom => _inBand ? _contentTop - _bandMaxHeight : double.NegativeInfinity;
+
+    /// <summary>Whether a header or footer being drawn has reached the height it is clipped to.</summary>
+    internal bool IsBelowBand => _cursorY < BandBottom;
 
     public PdfPageRenderer(
         PdfFileWriter file,
@@ -2111,12 +2118,15 @@ internal sealed class PdfPageRenderer
         // A band without page-dependent content looks the same on every page: lay it out once (a large header
         // repeated on thousands of pages cost most of the writing time).
         var cacheable = IsPageIndependent(band);
+
         var key = (top, maxHeight, measureOnly, _fullContentLeft, _fullContentWidth, _pageHeight);
         if (cacheable && _bandCache.TryGetValue(band, out var cached) && cached.FirstOrDefault(entry => entry.Key == key) is { Bytes: not null } hit)
         {
             if (!measureOnly)
             {
                 _content.AppendBytes(hit.Bytes);
+                _annotations.AddRange(hit.Links);
+                ReplayWidgets(hit.Widgets);
             }
 
             return hit.Height;
@@ -2130,6 +2140,8 @@ internal sealed class PdfPageRenderer
 
         double height;
         byte[] drawn = [];
+        var firstLink = _annotations.Count;
+        var firstWidget = _widgets.Count;
         try
         {
             height = RenderBandCore(band, top, maxHeight, measureOnly, render);
@@ -2152,25 +2164,58 @@ internal sealed class PdfPageRenderer
                 _bandCache[band] = entries;
             }
 
-            entries.Add(new BandCacheEntry(key, drawn, height));
+            // The links of the band (no structure element: a band is an artifact) are added again with its bytes, and its
+            // form fields get a widget on each page, tagged where the page's reading order stands.
+            entries.Add(new BandCacheEntry(key, drawn, height, _annotations.Skip(firstLink).ToArray(),
+                _widgets.Skip(firstWidget).Select(widget => (widget.Field, widget.X, widget.Y, widget.Width, widget.Height)).ToArray()));
         }
 
         return height;
     }
 
-    private sealed record BandCacheEntry((double, double, bool, double, double, double) Key, byte[]? Bytes, double Height);
+    private sealed record BandCacheEntry(
+        (double, double, bool, double, double, double) Key, byte[]? Bytes, double Height,
+        (string Target, double X1, double Y1, double X2, double Y2, int StructKey)[] Links,
+        (FormField Field, double X, double Y, double Width, double Height)[] Widgets);
+
+    private void ReplayWidgets((FormField Field, double X, double Y, double Width, double Height)[] widgets)
+    {
+        var inBand = _inBand;
+        _inBand = true;
+        try
+        {
+            foreach (var (field, x, y, width, height) in widgets)
+            {
+                AddFormWidget(field, x, y, width, height);
+            }
+        }
+        finally
+        {
+            _inBand = inBand;
+        }
+    }
 
     private readonly Dictionary<HeaderFooter, List<BandCacheEntry>> _bandCache = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
-    /// Whether a band draws the same on every page: only text, notes written as text, tabs, constant fields, images
-    /// and charts; page numbers, page references, links, bookmarks and form fields differ per page or register
-    /// something per page.
+    /// Whether a band draws the same on every page of a layout pass (the renderer, and so the cache, lives for one pass):
+    /// text, notes written as text, tabs, images, charts, links (their annotations are cached with the bytes), bookmarks
+    /// (only the first page records one), comments (a band gets no note), form fields (their widgets are cached and
+    /// placed again), and fields whose value is the same on every page of the pass: dates, properties, variables, the page
+    /// count, page references, fields with a stored result and calculated fields other than PAGE, NUMPAGES, SECTIONPAGES
+    /// and SEQ. Blocks a band does not draw (breaks, tables of contents and indexes) do not count. Page numbers and other
+    /// blocks and inlines differ per page or are not known to be the same.
     /// </summary>
     private static bool IsPageIndependent(HeaderFooter band)
     {
-        static bool Inlines(IEnumerable<Inline> inlines) => inlines.All(inline => inline is TextRun or Footnote or AlignmentTab or IndexEntry
-            or DateField or DocPropertyField or DocVariableField);
+        static bool Inlines(IEnumerable<Inline> inlines) => inlines.All(inline => inline switch
+        {
+            Hyperlink link => Inlines(link.Inlines),
+            Field field => field.Result is not null || !PageDependentField().IsMatch(field.Instruction),
+            Comment or CommentEnd or TextRun or Footnote or AlignmentTab or IndexEntry or DateField or DocPropertyField or DocVariableField
+                or PageCountField or PageRefField or Bookmark or BookmarkEnd or InlineImage or TrackedChange or TrackedChangeEnd => true,
+            _ => false,
+        });
 
         static bool Blocks(IEnumerable<Block> blocks) => blocks.All(block => block switch
         {
@@ -2178,12 +2223,16 @@ internal sealed class PdfPageRenderer
             Heading heading => Inlines(heading.Inlines),
             ListBlock list => Blocks(list.Items.SelectMany(item => item.Blocks)),
             TableBlock table => Blocks(table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Blocks)),
-            ImageBlock or Chart => true,
+            ImageBlock or Chart or FormField or PageBreak or ColumnBreak or TableOfContents or TableOfFigures or AlphabeticalIndex => true,
             _ => false,
         });
 
         return Blocks(band.Blocks);
     }
+
+    // PAGE, NUMPAGES and SECTIONPAGES change with the page or the pass; SEQ counts on.
+    [GeneratedRegex("PAGE|SEQ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PageDependentField();
 
     private double RenderBandCore(HeaderFooter band, double top, double maxHeight, bool measureOnly, Func<IReadOnlyList<Block>, double> render)
     {

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Faster headers and footers in PDF
+
+A header or footer that holds links, form fields, comments, tables of contents or indexes, or fields whose value is the same
+on every page (dates, properties, page count, page references, fields with a stored result) is now laid out once per layout
+pass and reused on every page. Its link annotations and form field widgets are added again on each page. Only page numbers,
+`SECTIONPAGES` and `SEQ` still lay a band out per page. A band taller than its third of the page no longer draws the table
+rows and cell lines below the cut, which were invisible but were written on every page. A bookmark or link in that hidden
+part is no longer recorded, as was already the case for a whole block below the cut. A fuzzed document with a large header
+went from 180 s to 3 s for 2,550 pages.
+
 ### Grid in HTML to PDF
 
 `HtmlPdfWriter` lays out `display: grid` and `inline-grid` as css-grid-1 says instead of as blocks: tracks in lengths,
