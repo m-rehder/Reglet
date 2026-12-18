@@ -269,6 +269,13 @@ internal static class PdfFormChecks
         var form = System.Text.RegularExpressions.Regex.Match(cell, @"(\d+) 0 obj\n<</Type /StructElem /S /Form /P (\d+) 0 R");
         var parentObject = System.Text.RegularExpressions.Regex.Match(cell, form.Groups[2].Value + @" 0 obj\n<</Type /StructElem [^\n]*");
         Require(form.Success && parentObject.Value.Contains(form.Groups[1].Value + " 0 R", StringComparison.Ordinal), "the Form element is reachable: " + parentObject.Value);
+
+        // The elements stand in the file in the order they were made, also after a skipped field took its element back.
+        var order = System.Text.RegularExpressions.Regex.Matches(Encoding.Latin1.GetString(Pdf(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new FormField(FormFieldKind.Text, "name"), new FormField(FormFieldKind.Text, "name"), Text("After"), new PageBreak(), Text("Next page"),
+        })))), @"\n(\d+) 0 obj\n<</Type /StructElem").Select(match => int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Require(order.Count > 2 && order.SequenceEqual(order.Order()), "structure elements in the order they were made: " + string.Join(" ", order));
     }
 
     private static void FillsLegacyEncryptionForPoppler()

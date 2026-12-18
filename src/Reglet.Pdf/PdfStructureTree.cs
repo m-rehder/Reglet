@@ -252,7 +252,8 @@ internal sealed class PdfStructureTree
     /// <summary>Writes structure elements, parent tree and root.</summary>
     public void Write()
     {
-        foreach (var element in _elements.Values)
+        // In the order they were made: a removed element leaves a gap that the dictionary would fill with a later one.
+        foreach (var element in _elements.Values.OrderBy(element => element.Object))
         {
             _file.WriteObject(element.Object, tokens => WriteElement(tokens, element));
         }
