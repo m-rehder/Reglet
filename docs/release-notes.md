@@ -10,7 +10,9 @@ pass and reused on every page. Its link annotations and form field widgets are a
 `SECTIONPAGES` and `SEQ` still lay a band out per page. A band taller than its third of the page no longer draws the table
 rows and cell lines below the cut, which were invisible but were written on every page. A bookmark or link in that hidden
 part is no longer recorded, as was already the case for a whole block below the cut. A fuzzed document with a large header
-went from 180 s to 3 s for 2,550 pages.
+went from 180 s to 3 s for 2,550 pages. A paragraph in a band (also one with a page number, which is laid out on every page)
+is wrapped only as far as it can show: a footer with a page number and 60,000 characters of text on 200 pages went from 30 s
+to 2 s.
 
 ### Grid in HTML to PDF
 

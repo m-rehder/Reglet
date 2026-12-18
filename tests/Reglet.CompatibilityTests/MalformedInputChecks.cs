@@ -42,6 +42,7 @@ internal static class MalformedInputChecks
             RepeatedBandIsLaidOutOnce();
             BandWithLinksAndFieldsIsLaidOutOnce();
             TallBandTableStopsAtTheClip();
+            LongPageNumberFooterStopsAtTheClip();
             WritersRaiseNoRawExceptions();
             EncryptedOdtIsBounded();
             InvalidCharactersInNamesAreReplaced();
@@ -926,6 +927,24 @@ internal static class MalformedInputChecks
         var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
         Require(pages.Count >= 400 && pages.All(page => page.Contains("HEAD", StringComparison.Ordinal) && !page.Contains("TAIL", StringComparison.Ordinal) && !page.Contains("LASTROW", StringComparison.Ordinal)),
             "PDF: a header table shows its top on every page and draws nothing below the clip.");
+    }
+
+    private static void LongPageNumberFooterStopsAtTheClip()
+    {
+        // A footer with a page number is laid out on every page; a long text in it was wrapped whole, twice a page, in
+        // every layout pass: fuzzed documents of 2,700 pages took 35 s (200 pages here: 30 s before, 2 s after).
+        var footer = new HeaderFooter(new Paragraph(new Inline[]
+        {
+            new PageNumberField(), new TextRun(" FOOT " + string.Concat(Enumerable.Repeat("ab ", 20_000)) + "TAIL"), new PageCountField(),
+        }));
+        var document = new PortableDocument(new DocumentMetadata(), new Section(Enumerable.Range(0, 200)
+            .SelectMany(index => new Block[] { new Paragraph(new TextRun("page " + index)), new PageBreak() })) { Footer = footer });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pdf = Write(document, DocumentFormat.Pdf);
+        Require(watch.Elapsed < TimeSpan.FromSeconds(4), $"PDF: a long footer with a page number stops at the clip ({watch.Elapsed}).");
+        var pages = new PdfDocumentReader().ReadPageTexts(new MemoryStream(pdf));
+        Require(pages.Count >= 200 && pages.All(page => page.Contains("FOOT", StringComparison.Ordinal) && !page.Contains("TAIL", StringComparison.Ordinal)),
+            "PDF: a long footer shows its top on every page and draws nothing below the clip.");
     }
 
     private static void PdfPagesAreBounded()

@@ -1357,10 +1357,11 @@ internal sealed class PdfBlockRenderer
             }
 
             var firstLineWidth = Math.Max(1, available - firstLineOffset);
+            var visible = _band ? BandVisibleAtoms(atoms, available, ScaledLineHeight) : atoms;
             if (_floatZones.Count == 0)
             {
                 lineMargins = null;
-                lines = WrapAtoms(atoms, available, style.TabStops, firstLineWidth, tabOffset: indent + leftIndent, firstTabOffset: indent + leftIndent + firstLineOffset);
+                lines = WrapAtoms(visible, available, style.TabStops, firstLineWidth, tabOffset: indent + leftIndent, firstTabOffset: indent + leftIndent + firstLineOffset);
             }
             else
             {
@@ -1368,7 +1369,7 @@ internal sealed class PdfBlockRenderer
                 var limit = _page.ContentBottom;
                 var maximumHeight = atoms.Count == 0 ? ScaledLineHeight(Array.Empty<TextAtom>()) : ScaledLineHeight(atoms);
                 lineMargins = [];
-                lines = WrapAtoms(atoms, available, style.TabStops, firstLineWidth, WidthForLine, indent + leftIndent, indent + leftIndent + firstLineOffset);
+                lines = WrapAtoms(visible, available, style.TabStops, firstLineWidth, WidthForLine, indent + leftIndent, indent + leftIndent + firstLineOffset);
 
                 double WidthForLine(IReadOnlyList<List<TextAtom>> completed)
                 {
@@ -1517,6 +1518,13 @@ internal sealed class PdfBlockRenderer
         var breakAt = PlanBreak(0);
         for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
+            // A band is clipped there: the lines below it would be drawn on every page for nothing (its height still counts).
+            if (_page.IsBelowBand)
+            {
+                _page.Advance(lineHeights.Skip(lineIndex).Sum());
+                break;
+            }
+
             if (lineIndex == breakAt)
             {
                 CloseSegment();
@@ -4813,6 +4821,46 @@ internal sealed class PdfBlockRenderer
                 },
             };
         }
+    }
+
+    /// <summary>
+    /// The atoms of a band paragraph that can show above its clip: as many as fill the lines that fit at the smallest line
+    /// height of the text, and two more lines; the text after them would be wrapped on every page for nothing. What is kept
+    /// still fills at least that many lines, so the band stays taller than its clip and is reported.
+    /// </summary>
+    private List<TextAtom> BandVisibleAtoms(List<TextAtom> atoms, double width, Func<IReadOnlyList<TextAtom>, double> lineHeight)
+    {
+        var smallest = atoms.Where(atom => atom.Text.Length > 0).MinBy(atom => atom.FontSize);
+        var minLine = smallest is null ? 0 : lineHeight([smallest]);
+        if (minLine <= 0)
+        {
+            return atoms;
+        }
+
+        var budget = (Math.Ceiling(Math.Max(0, _page.CursorY - _page.BandBottom) / minLine) + 2) * width;
+        var used = 0.0;
+        for (var index = 0; index < atoms.Count; index++)
+        {
+            var atom = atoms[index];
+            var atomWidth = Math.Max(0, atom.Font.Measure(atom.Text, atom.FontSize) * atom.HorizontalScaling / 100 + atom.CharacterSpacing * atom.Text.Length);
+            if (used + atomWidth > budget)
+            {
+                // A run is one atom: keep the share of its text that fills the budget, and a little more.
+                var cut = Math.Min(atom.Text.Length, (int)Math.Ceiling(atom.Text.Length * (budget - used) / atomWidth) + 16);
+                if (cut < atom.Text.Length && char.IsHighSurrogate(atom.Text[cut - 1]))
+                {
+                    cut++;
+                }
+
+                var kept = atoms.GetRange(0, index);
+                kept.Add(cut == atom.Text.Length ? atom : atom with { Text = atom.Text[..cut], BidiLevels = atom.BidiLevels?[..Math.Min(cut, atom.BidiLevels.Length)] });
+                return kept;
+            }
+
+            used += atomWidth;
+        }
+
+        return atoms;
     }
 
     private sealed record TextAtom(
