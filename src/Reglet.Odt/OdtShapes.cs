@@ -75,8 +75,9 @@ internal static class OdtShapes
         var kind = shape.Kind == ShapeKind.TextBox ? "B" : "G";
         // Arrowheads only add to the name, so a shape without them keeps the name it always had.
         var arrows = HasArrows(shape) ? $"_A{(int)shape.StartArrow}{(int)shape.EndArrow}" : string.Empty;
+        // Whole numbers, so that an offset rounding to zero from below gives "0" as in Swift and Java, not "-0".
         var label = HasLabelPlacement(shape)
-            ? FormattableString.Invariant($"_L{(int)shape.LabelHorizontalAlignment}{(int)shape.LabelVerticalAlignment}_{Math.Round(shape.LabelOffsetX.Points * 100)}_{Math.Round(shape.LabelOffsetY.Points * 100)}")
+            ? FormattableString.Invariant($"_L{(int)shape.LabelHorizontalAlignment}{(int)shape.LabelVerticalAlignment}_{(long)Math.Round(shape.LabelOffsetX.Points * 100)}_{(long)Math.Round(shape.LabelOffsetY.Points * 100)}")
             : string.Empty;
         return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + (centered ? "_M" : string.Empty);
     }
