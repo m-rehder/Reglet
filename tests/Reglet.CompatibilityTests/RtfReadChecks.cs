@@ -241,6 +241,16 @@ internal static class RtfReadChecks
         var boxes = Read(output.ToArray()).Document.Sections[0].Blocks.OfType<DrawingShape>().ToList();
         Require(boxes.Select(item => string.Concat(item.Content!.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines.OfType<TextRun>()).Select(run => run.Text))).SequenceEqual(["Left", "Right"])
             && boxes[1].OffsetX?.Points == 120 && boxes[1].OffsetY?.Points == 10, "the text boxes of a positioned area, at their place");
+
+        // RTF form fields are not written; the value of a text field stays as text (it was dropped).
+        output = new MemoryStream();
+        new RtfDocumentWriter().WriteAsync(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new FormField(FormFieldKind.Text, "name") { Value = "Filled in" },
+            new FormField(FormFieldKind.CheckBox, "agree"),
+        })), output).GetAwaiter().GetResult();
+        var fieldText = Read(output.ToArray()).Document.Sections[0].Blocks.OfType<Paragraph>().Select(paragraph => string.Concat(paragraph.Inlines.OfType<TextRun>().Select(run => run.Text))).ToList();
+        Require(fieldText.Contains("Filled in"), "the value of a text form field: " + string.Join("|", fieldText));
     }
 
     private static void RefusesWhatIsNotRtf()

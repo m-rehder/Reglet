@@ -1903,7 +1903,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 if (name == W + "fldChar")
                 {
                     Flush();
-                    HandleFieldChar(child.Attribute(W + "fldCharType")?.Value);
+                    HandleFieldChar(child.Attribute(W + "fldCharType")?.Value, child.Attribute(W + "fldLock")?.Value is "1" or "true" or "on");
                     continue;
                 }
 
@@ -2063,12 +2063,12 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
         }
 
-        private void HandleFieldChar(string? type)
+        private void HandleFieldChar(string? type, bool locked)
         {
             switch (type)
             {
                 case "begin":
-                    _fields.Push(new FieldState());
+                    _fields.Push(new FieldState { Locked = locked });
                     break;
                 case "separate" when _fields.TryPeek(out var field):
                     FinishInstruction(field);
@@ -2085,9 +2085,14 @@ public sealed class DocxDocumentReader : IDocumentReader
                         && segment < _segments.Count && index < _segments[segment].Count)
                     {
                         var result = field.InResult ? field.Result.ToString() : null;
-                        _segments[segment][index] = _segments[segment][index] is PageRefField pageRef
-                            ? new PageRefField(pageRef.BookmarkName) { Result = string.IsNullOrEmpty(result) ? null : result }
-                            : new Field(field.Instruction.ToString().Trim(), result);
+                        _segments[segment][index] = _segments[segment][index] switch
+                        {
+                            PageRefField pageRef => new PageRefField(pageRef.BookmarkName) { Result = string.IsNullOrEmpty(result) ? null : result },
+                            // DATE is today's date when Word opens the document; a locked one, and the creation and save dates,
+                            // keep the date they show (a date field has no stored value of its own).
+                            DateField date when string.IsNullOrEmpty(result) || !(field.Locked || KeepsDate(field.Instruction.ToString())) => date,
+                            _ => new Field(field.Instruction.ToString().Trim(), result),
+                        };
                     }
 
                     break;
@@ -2106,8 +2111,8 @@ public sealed class DocxDocumentReader : IDocumentReader
             if (FieldFor(instruction) is { } inline)
             {
                 field.Mapped = true;
-                // (a page reference keeps its cached page number as well)
-                field.General = inline is Field or PageRefField;
+                // (a page reference keeps its cached page number as well, a date field the date it shows)
+                field.General = inline is Field or PageRefField or DateField;
                 // When called, the field itself is not yet in the result part (or already removed);
                 // InMappedFieldResult therefore only affects enclosing fields.
                 if (!InMappedFieldResult)
@@ -2231,6 +2236,11 @@ public sealed class DocxDocumentReader : IDocumentReader
                 ? $"DOCX: the embedded object '{programId}' is not mapped when reading."
                 : $"DOCX: the embedded object 'w:{element.Name.LocalName}' is not mapped when reading.";
         }
+
+        /// <summary>A creation or save date shows a date of the document, not today's.</summary>
+        private static bool KeepsDate(string instruction)
+            => instruction.TrimStart().StartsWith("CREATEDATE", StringComparison.OrdinalIgnoreCase)
+                || instruction.TrimStart().StartsWith("SAVEDATE", StringComparison.OrdinalIgnoreCase);
 
         private static Inline? FieldFor(string? instruction)
         {
@@ -3402,6 +3412,9 @@ public sealed class DocxDocumentReader : IDocumentReader
 
             /// <summary>Whether the field is a general field whose cached result is collected.</summary>
             public bool General { get; set; }
+
+            /// <summary>Whether the field is locked (w:fldLock): Word does not update it.</summary>
+            public bool Locked { get; init; }
 
             /// <summary>The collected cached result of a general field.</summary>
             public StringBuilder Result { get; } = new();

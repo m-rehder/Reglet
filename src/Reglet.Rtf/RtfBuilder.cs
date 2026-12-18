@@ -527,6 +527,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                 }
 
                 break;
+            case FormField { Kind: FormFieldKind.Text or FormFieldKind.DropDown, Value: { Length: > 0 } value }:
+                // RTF form fields are not written: the value a text or choice field shows stays as text, as in plain text.
+                Notice("a text or choice form field is written as the text of its value.");
+                Paragraph(ParagraphStyle.Default, [new TextRun(value)], _spacing.IsCompact(Probe), null);
+                break;
             case PageBreak:
                 FlushBreak();
                 _pendingBreak = @"\page";

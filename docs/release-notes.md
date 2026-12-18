@@ -13,6 +13,9 @@ The ODT writer writes the stored entries of a table of contents (`TableOfContent
 and links, as DOCX and RTF do; it built the entries from the `Heading` blocks instead, so contents over headings in styles of
 their own came back empty.
 
+The RTF writer writes the value of a text or choice form field as text (RTF form fields are not written; they were left out).
+The DOCX reader keeps the date a locked date field and a `CREATEDATE` or `SAVEDATE` field show; it read them as today's date.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

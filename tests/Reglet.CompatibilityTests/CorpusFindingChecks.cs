@@ -16,6 +16,7 @@ internal static class CorpusFindingChecks
             ReadsOdtWithDamagedMeta();
             ReadsBodyOutlineLevelAsBodyText();
             WritesOdtContentsEntries();
+            KeepsShownDocumentDates();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -510,6 +511,18 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void KeepsShownDocumentDates()
+    {
+        // A creation or save date, and a locked date, were read as today's date: the date they show was dropped.
+        static string Field(string code, string shown, bool locked = false)
+            => $"<w:r><w:fldChar w:fldCharType='begin'{(locked ? " w:fldLock='1'" : "")}/></w:r><w:r><w:instrText>{code}</w:instrText></w:r>"
+                + $"<w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t>{shown}</w:t></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r>";
+        var inlines = ((Paragraph)Docx("<w:p>" + Field("CREATEDATE \\@ \"dd.MM.yy\"", "01.02.20") + Field("DATE \\@ \"dd.MM.yy\"", "05.01.19", locked: true)
+            + Field("DATE \\@ \"dd.MM.yy\"", "07.03.21") + "</w:p>").Sections[0].Blocks[0]).Inlines;
+        Require(inlines is [Reglet.Field { Result: "01.02.20" }, Reglet.Field { Result: "05.01.19" }, DateField],
+            "Document dates and locked dates keep the date they show, DATE stays today's: " + string.Join(", ", inlines.Select(inline => inline is Reglet.Field field ? field.Instruction + "=" + field.Result : inline.GetType().Name)));
     }
 
     private static void WritesOdtContentsEntries()
