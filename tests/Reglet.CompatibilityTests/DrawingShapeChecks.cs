@@ -17,6 +17,7 @@ internal static class DrawingShapeChecks
             RendersPdf();
             KeepsArrowheads();
             KeepsLabels();
+            KeepsArrowSizes();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
         }
@@ -310,6 +311,55 @@ internal static class DrawingShapeChecks
         static int Ops(string stream, string op) => stream.Split('\n').Count(line => line.Trim() == op || line.EndsWith(" " + op, StringComparison.Ordinal));
         Require(Ops(content, "f") - Ops(without, "f") == 4 && Ops(content, "S") - Ops(without, "S") == 1,
             "PDF: four filled heads and an open one: " + content);
+    }
+
+    /// <summary>
+    /// Arrowhead sizes (Word's w and len), the line cut back under a filled head in the PDF, and the arrows of a VML line.
+    /// </summary>
+    private static void KeepsArrowSizes()
+    {
+        var sized = new DrawingShape(ShapeKind.Line, Pt(100), Pt(0))
+        {
+            Outline = Color.Black, OutlineWidth = Pt(2),
+            StartArrow = ShapeArrow.Triangle, StartArrowWidth = ShapeArrowSize.Large, StartArrowLength = ShapeArrowSize.Small,
+            EndArrow = ShapeArrow.Stealth, EndArrowWidth = ShapeArrowSize.Small, EndArrowLength = ShapeArrowSize.Small,
+        };
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { sized }));
+        static string Sizes(DrawingShape shape) => $"{shape.StartArrowWidth}/{shape.StartArrowLength} {shape.EndArrowWidth}/{shape.EndArrowLength}";
+
+        var docx = Write(document, new DocxDocumentWriter());
+        var body = Entry(docx, "word/document.xml");
+        Require(body.Contains("<a:headEnd type=\"triangle\" w=\"lg\" len=\"sm\" />", StringComparison.Ordinal), "DOCX: the sizes are written: " + body);
+        var fromDocx = DocumentReader.Read(new MemoryStream(docx), DocumentFormat.Docx).Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(Sizes(fromDocx) == "Large/Small Small/Small", "DOCX: the sizes read back: " + Sizes(fromDocx));
+
+        // ODT has the width of a marker only; the length follows it, and a length of its own is reported.
+        using (var odtBuffer = new MemoryStream())
+        {
+            var result = new OdtDocumentWriter().WriteAsync(document, odtBuffer).GetAwaiter().GetResult();
+            Require(result.Warnings.Any(warning => warning.Message.Contains("length of an arrowhead", StringComparison.Ordinal)), "ODT: a length of its own is reported");
+            var fromOdt = DocumentReader.Read(new MemoryStream(odtBuffer.ToArray()), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+            Require(Sizes(fromOdt) == "Large/Large Small/Small", "ODT: the widths read back: " + Sizes(fromOdt));
+        }
+
+        // In the PDF a filled head covers the end of the line: the line stops short of the tips.
+        var stream = PdfStreams.Decompress(Write(document, new PdfDocumentWriter()));
+        var stroke = System.Text.RegularExpressions.Regex.Match(stream, @"([\d.]+) ([\d.]+) m\n([\d.]+) ([\d.]+) l\nS");
+        var (x1, x2) = (double.Parse(stroke.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), double.Parse(stroke.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture));
+        // Both heads are small along the line: 2 x 2 pt (more than the least 0.2 cm x 2/3); a triangle cuts 0.8 of it, a stealth 0.5.
+        Require(Math.Abs(x1 - (72 + 0.8 * 4)) < 0.05 && Math.Abs(x2 - (172 - 0.5 * 4)) < 0.05, $"PDF: the line ends under the heads: {x1} {x2}\n{stream}");
+
+        // A VML line (Word 2007 and older): its ends, outline and arrows, drawn backwards so that its ends swap.
+        var vml = Rezip(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { new Paragraph(new TextRun("VMLLINE")) })), new DocxDocumentWriter()),
+            "word/document.xml", xml => System.Text.RegularExpressions.Regex.Replace(xml, @"<w:r>(?:(?!<w:r>).)*?VMLLINE</w:t></w:r>",
+                "<w:r><w:pict><v:line xmlns:v=\"urn:schemas-microsoft-com:vml\" from=\"120pt,10pt\" to=\"20pt,10pt\" strokecolor=\"#FF0000\" strokeweight=\"1.5pt\">"
+                + "<v:stroke dashstyle=\"dash\" startarrow=\"block\" startarrowwidth=\"wide\" endarrow=\"oval\" endarrowlength=\"short\"/></v:line></w:pict></w:r>"));
+        var vmlRead = DocumentReader.Read(new MemoryStream(vml), DocumentFormat.Docx);
+        var vmlLine = vmlRead.Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require(vmlLine is { Kind: ShapeKind.Line, Dash: ShapeDash.Dash, StartArrow: ShapeArrow.Oval, EndArrow: ShapeArrow.Triangle, EndArrowWidth: ShapeArrowSize.Large, StartArrowLength: ShapeArrowSize.Small }
+                && vmlLine.Width.Points == 100 && vmlLine.Height.Points == 0 && vmlLine.Outline == Color.FromHex("#FF0000") && vmlLine.OutlineWidth.Points == 1.5,
+            $"DOCX: the VML line: {vmlLine.Kind} {vmlLine.Width.Points}x{vmlLine.Height.Points} {vmlLine.StartArrow}/{vmlLine.EndArrow} {Sizes(vmlLine)} {vmlLine.Dash}; "
+            + string.Join("|", vmlRead.Warnings.Select(warning => warning.Message)));
     }
 
     /// <summary>The label of a line or an open path (the text of an ODT connector): DOCX, ODT and the PDF.</summary>

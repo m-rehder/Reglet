@@ -1706,8 +1706,8 @@ internal static class DocxPackageBuilder
             // After the dash, as CT_LineProperties orders them.
             if (shape.Kind is ShapeKind.Line or ShapeKind.Freeform)
             {
-                WriteArrow(writer, "headEnd", shape.StartArrow);
-                WriteArrow(writer, "tailEnd", shape.EndArrow);
+                WriteArrow(writer, "headEnd", shape.StartArrow, shape.StartArrowWidth, shape.StartArrowLength);
+                WriteArrow(writer, "tailEnd", shape.EndArrow, shape.EndArrowWidth, shape.EndArrowLength);
             }
         }
         else
@@ -1831,7 +1831,7 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
     }
 
-    private static void WriteArrow(XmlWriter writer, string name, ShapeArrow arrow)
+    private static void WriteArrow(XmlWriter writer, string name, ShapeArrow arrow, ShapeArrowSize width, ShapeArrowSize length)
     {
         if (arrow == ShapeArrow.None)
         {
@@ -1847,6 +1847,15 @@ internal static class DocxPackageBuilder
             ShapeArrow.Oval => "oval",
             _ => "arrow",
         });
+        // Medium is Word's default and left out (CT_LineEndProperties: type, w, len).
+        foreach (var (attribute, size) in new[] { ("w", width), ("len", length) })
+        {
+            if (size != ShapeArrowSize.Medium)
+            {
+                writer.WriteAttributeString(attribute, size == ShapeArrowSize.Small ? "sm" : "lg");
+            }
+        }
+
         writer.WriteEndElement();
     }
 

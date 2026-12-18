@@ -500,8 +500,12 @@ internal sealed class PdfPageRenderer
         switch (shape.Kind)
         {
             case ShapeKind.Line:
-                _content.MoveTo(x, top).LineTo(x + width, y);
+            {
+                var (start, end) = Shortened(shape, (x, top), (x + width, y), (x + width, y), (x, top), width);
+                _content.MoveTo(start.X, start.Y).LineTo(end.X, end.Y);
                 break;
+            }
+
             case ShapeKind.Ellipse:
             {
                 double rx = width / 2, ry = height / 2, cx = x + rx, cy = y + ry;
@@ -523,15 +527,29 @@ internal sealed class PdfPageRenderer
                 var scaleY = shape.Height.Points > 0 ? height / shape.Height.Points : 1;
                 double PX(Length value) => x + value.Points * scaleX;
                 double PY(Length value) => top - value.Points * scaleY;
-                foreach (var step in shape.Path!)
+                var path = shape.Path!;
+                // A straight first and last segment end under a filled head; a curve keeps its ends.
+                // shortcut: a curve that ends in a filled head is not shortened; cut it when thick curved arrows show the line.
+                (double X, double Y) firstPoint = (PX(path[0].X), PY(path[0].Y)), lastPoint = (PX(path[^1].X), PY(path[^1].Y));
+                if (path.Count > 1 && path[1].Command == ShapePathCommand.LineTo && path[^1].Command == ShapePathCommand.LineTo
+                    && !path.Any(step => step.Command == ShapePathCommand.Close))
                 {
+                    var (afterFirst, beforeLast) = ((PX(path[1].X), PY(path[1].Y)), (PX(path[^2].X), PY(path[^2].Y)));
+                    (firstPoint, lastPoint) = Shortened(shape, firstPoint, lastPoint, afterFirst, beforeLast, width);
+                }
+
+                for (var index = 0; index < path.Count; index++)
+                {
+                    var step = path[index];
                     switch (step.Command)
                     {
                         case ShapePathCommand.MoveTo:
-                            _content.MoveTo(PX(step.X), PY(step.Y));
+                            var (moveX, moveY) = index == 0 ? firstPoint : (PX(step.X), PY(step.Y));
+                            _content.MoveTo(moveX, moveY);
                             break;
                         case ShapePathCommand.LineTo:
-                            _content.LineTo(PX(step.X), PY(step.Y));
+                            var (lineX, lineY) = index == path.Count - 1 ? lastPoint : (PX(step.X), PY(step.Y));
+                            _content.LineTo(lineX, lineY);
                             break;
                         case ShapePathCommand.CubicTo:
                             _content.CurveTo(PX(step.X1), PY(step.Y1), PX(step.X2), PY(step.Y2), PX(step.X), PY(step.Y));
@@ -578,10 +596,62 @@ internal sealed class PdfPageRenderer
     }
 
     /// <summary>
-    /// The arrowheads of a line or an open path, in the outline colour: three times the line as Word draws a medium one, at
-    /// least 0.2 cm; a diamond and a circle sit centred on the end, the others end at it.
+    /// How long and wide an arrowhead is: two, three or five times the line as Word draws a small, medium or large one, and at
+    /// least 0.2 cm for a medium one (in proportion for the others).
     /// </summary>
-    // shortcut: the line runs on to the tip under a filled head instead of stopping at its base; shorten it when thick lines show it.
+    private static double ArrowSize(ShapeArrowSize size, double lineWidth)
+    {
+        var factor = size switch { ShapeArrowSize.Small => 2.0, ShapeArrowSize.Large => 5.0, _ => 3.0 };
+        return Math.Max(factor * lineWidth, 0.2 * 72 / 2.54 * factor / 3);
+    }
+
+    /// <summary>The line width an arrowhead of the shape scales with, drawn at this width.</summary>
+    private static double ArrowLineWidth(DrawingShape shape, double width)
+    {
+        var scale = shape.Width.Points > 0 ? width / shape.Width.Points : 1;
+        return shape.OutlineWidth.Points * (scale > 0 ? scale : 1);
+    }
+
+    /// <summary>
+    /// The ends of a line moved back under a filled head that ends at the tip (triangle, stealth), so that a thick line does
+    /// not show past the head's point: the head covers the line there, being wider than it.
+    /// </summary>
+    private static ((double X, double Y) Start, (double X, double Y) End) Shortened(
+        DrawingShape shape, (double X, double Y) start, (double X, double Y) end, (double X, double Y) afterStart, (double X, double Y) beforeEnd, double width)
+    {
+        if (shape.Outline is null)
+        {
+            return (start, end);
+        }
+
+        var lineWidth = ArrowLineWidth(shape, width);
+        double Back(ShapeArrow arrow, ShapeArrowSize length) => arrow switch
+        {
+            ShapeArrow.Triangle => 0.8 * ArrowSize(length, lineWidth),
+            ShapeArrow.Stealth => 0.5 * ArrowSize(length, lineWidth),
+            _ => 0,
+        };
+        static (double X, double Y) Toward((double X, double Y) from, (double X, double Y) to, double by)
+        {
+            var length = Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
+            return length <= by || length == 0 ? from : (from.X + (to.X - from.X) * by / length, from.Y + (to.Y - from.Y) * by / length);
+        }
+
+        var (startBack, endBack) = (Back(shape.StartArrow, shape.StartArrowLength), Back(shape.EndArrow, shape.EndArrowLength));
+        // A single segment too short for both cuts stays as it is, so that its ends do not cross.
+        var span = Math.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Y - start.Y) * (end.Y - start.Y));
+        if (afterStart == end && span <= startBack + endBack)
+        {
+            return (start, end);
+        }
+
+        return (startBack > 0 ? Toward(start, afterStart, startBack) : start, endBack > 0 ? Toward(end, beforeEnd, endBack) : end);
+    }
+
+    /// <summary>
+    /// The arrowheads of a line or an open path, in the outline colour, sized as Word sizes them (<see cref="ArrowSize"/>);
+    /// a diamond and a circle sit centred on the end, the others end at it.
+    /// </summary>
     private void DrawArrows(DrawingShape shape, double width, double height, double x, double y)
     {
         if (shape.Outline is not { } color || shape.Kind is not (ShapeKind.Line or ShapeKind.Freeform))
@@ -590,8 +660,7 @@ internal sealed class PdfPageRenderer
         }
 
         var top = y + height;
-        var scale = shape.Width.Points > 0 ? width / shape.Width.Points : 1;
-        var lineWidth = shape.OutlineWidth.Points * (scale > 0 ? scale : 1);
+        var lineWidth = ArrowLineWidth(shape, width);
         var points = new List<(double X, double Y)>();
         if (shape.Kind == ShapeKind.Line)
         {
@@ -623,20 +692,19 @@ internal sealed class PdfPageRenderer
 
         (double X, double Y)? Toward(IEnumerable<(double X, double Y)> rest, (double X, double Y) tip)
             => rest.Where(point => Math.Abs(point.X - tip.X) > 1e-6 || Math.Abs(point.Y - tip.Y) > 1e-6).Select(point => ((double, double)?)point).FirstOrDefault();
-        var size = Math.Max(3 * lineWidth, 0.2 * 72 / 2.54);
         _content.SetDash([]).SetFillColor(color).SetStrokeColor(color).SetLineWidth(lineWidth);
         if (points.Count >= 2 && Toward(points.Skip(1), points[0]) is { } afterStart)
         {
-            DrawArrow(shape.StartArrow, points[0], afterStart, size, lineWidth);
+            DrawArrow(shape.StartArrow, points[0], afterStart, ArrowSize(shape.StartArrowLength, lineWidth), ArrowSize(shape.StartArrowWidth, lineWidth));
         }
 
         if (points.Count >= 2 && Toward(Enumerable.Reverse(points).Skip(1), points[^1]) is { } beforeEnd)
         {
-            DrawArrow(shape.EndArrow, points[^1], beforeEnd, size, lineWidth);
+            DrawArrow(shape.EndArrow, points[^1], beforeEnd, ArrowSize(shape.EndArrowLength, lineWidth), ArrowSize(shape.EndArrowWidth, lineWidth));
         }
     }
 
-    private void DrawArrow(ShapeArrow arrow, (double X, double Y) tip, (double X, double Y) from, double size, double lineWidth)
+    private void DrawArrow(ShapeArrow arrow, (double X, double Y) tip, (double X, double Y) from, double size, double across)
     {
         if (arrow == ShapeArrow.None)
         {
@@ -657,7 +725,8 @@ internal sealed class PdfPageRenderer
             _content.ClosePath().Fill();
         }
 
-        var half = size / 2;
+        // size runs along the line, across it the head is as wide as its own width.
+        var half = across / 2;
         switch (arrow)
         {
             case ShapeArrow.Triangle:

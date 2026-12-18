@@ -676,7 +676,8 @@ text boxes. Charts, barcodes and equations have their own sections below.
 - [ ] Not read from ODT: the Office Open XML arc command `G`, stretch points, single-sided frame borders
 - [x] Label placement (`LabelHorizontalAlignment`, `LabelVerticalAlignment`, `LabelOffsetX`/`Y`): ODT `draw:textarea-horizontal-align`/`-vertical-align` and the padding read and written, PDF and HTML applied; measured against LibreOffice on tdf146597 (within 5 pt, the rest is the font; 2026-12-18)
 - [ ] Label placement is not written to DOCX (reported; Word draws no text on a line)
-- [ ] Arrowheads: no sizes (`w`/`len`), the line is not shortened under a filled head, VML arrows (`v:stroke`) are not read, HTML leaves them out (reported)
+- [x] Arrowhead sizes (`StartArrowWidth`/`Length`, `EndArrowWidth`/`Length`, `ShapeArrowSize`: two, three or five times the line): DOCX `w`/`len` read and written, ODT marker width read (nearest size) and written, the length follows the width there (a length of its own is reported); the PDF stops the line under a filled head (triangle, stealth) on straight ends; VML lines (`v:line` with `v:stroke` dash and arrows) read from DOCX (2026-12-18)
+- [ ] Arrowheads: a curved end under a filled head is not shortened, VML paths and lines in VML groups are not read, HTML leaves arrows out (reported)
 - [x] Swift port of the ODT custom shapes and the text box content (2026-12-17)
 - [x] Tests per format and a LibreOffice check per shape kind (Word checked by eye, 2026-11-13)
 - [x] Swift port (DOCX, ODT, PDF; cross-parity document `shapes`)

@@ -2671,9 +2671,13 @@ public sealed class OdtDocumentReader : IDocumentReader
 
         // The markers of a line or an open path; a line drawn from right to left (or upwards) runs the other way than the model's.
         var (startArrow, endArrow) = (ShapeArrow.None, ShapeArrow.None);
+        var (startSize, endSize) = (ShapeArrowSize.Medium, ShapeArrowSize.Medium);
         if (kind is ShapeKind.Line or ShapeKind.Freeform && fill is null)
         {
             (startArrow, endArrow) = (OdtShapes.ArrowOf(Look(draw + "marker-start")), OdtShapes.ArrowOf(Look(draw + "marker-end")));
+            // A marker has one width; LibreOffice keeps its proportions, so the length follows it.
+            (startSize, endSize) = (OdtShapes.ArrowSizeOf(ParseLength(Look(draw + "marker-start-width"))?.Points, outlineWidth.Points),
+                OdtShapes.ArrowSizeOf(ParseLength(Look(draw + "marker-end-width"))?.Points, outlineWidth.Points));
             if (shape is "line" or "measure" or "connector" && steps is null or { Count: 2 })
             {
                 var x = (ParseLength((string?)element.Attribute(svg + "x2"))?.Points ?? 0) - (ParseLength((string?)element.Attribute(svg + "x1"))?.Points ?? 0);
@@ -2681,6 +2685,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 if (x < 0 || x == 0 && y < 0)
                 {
                     (startArrow, endArrow) = (endArrow, startArrow);
+                    (startSize, endSize) = (endSize, startSize);
                 }
             }
         }
@@ -2695,6 +2700,10 @@ public sealed class OdtDocumentReader : IDocumentReader
                 Dash = dash,
                 StartArrow = startArrow,
                 EndArrow = endArrow,
+                StartArrowWidth = startSize,
+                StartArrowLength = startSize,
+                EndArrowWidth = endSize,
+                EndArrowLength = endSize,
                 LabelHorizontalAlignment = labelX.Item1,
                 LabelOffsetX = Length.FromPoints(labelX.Item2),
                 LabelVerticalAlignment = labelY.Item1,

@@ -75,6 +75,9 @@ internal static class OdtShapes
         var kind = shape.Kind == ShapeKind.TextBox ? "B" : "G";
         // Arrowheads only add to the name, so a shape without them keeps the name it always had.
         var arrows = HasArrows(shape) ? $"_A{(int)shape.StartArrow}{(int)shape.EndArrow}" : string.Empty;
+        // Sizes only add to the name too; ODT writes the width of a marker, the length follows it.
+        arrows += HasArrows(shape) && (shape.StartArrowWidth, shape.EndArrowWidth) != (ShapeArrowSize.Medium, ShapeArrowSize.Medium)
+            ? $"_W{(int)shape.StartArrowWidth}{(int)shape.EndArrowWidth}" : string.Empty;
         // Whole numbers, so that an offset rounding to zero from below gives "0" as in Swift and Java, not "-0".
         var label = HasLabelPlacement(shape)
             ? FormattableString.Invariant($"_L{(int)shape.LabelHorizontalAlignment}{(int)shape.LabelVerticalAlignment}_{(long)Math.Round(shape.LabelOffsetX.Points * 100)}_{(long)Math.Round(shape.LabelOffsetY.Points * 100)}")
@@ -130,8 +133,8 @@ internal static class OdtShapes
                 writer.WriteAttributeString("svg", "stroke-width", OdtNamespaces.Svg, Cm(shape.OutlineWidth.Points));
                 if (HasArrows(shape))
                 {
-                    WriteArrow(writer, "start", shape.StartArrow, shape.OutlineWidth.Points);
-                    WriteArrow(writer, "end", shape.EndArrow, shape.OutlineWidth.Points);
+                    WriteArrow(writer, "start", shape.StartArrow, shape.StartArrowWidth, shape.OutlineWidth.Points);
+                    WriteArrow(writer, "end", shape.EndArrow, shape.EndArrowWidth, shape.OutlineWidth.Points);
                 }
             }
             else
@@ -223,7 +226,7 @@ internal static class OdtShapes
         (ShapeArrow.Open, "Line_20_Arrow", "0 0 20 30", "M10 0l10 28-3 2-7-20-7 20-3-2z"),
     ];
 
-    private static void WriteArrow(XmlWriter writer, string end, ShapeArrow arrow, double lineWidth)
+    private static void WriteArrow(XmlWriter writer, string end, ShapeArrow arrow, ShapeArrowSize size, double lineWidth)
     {
         if (arrow == ShapeArrow.None)
         {
@@ -231,8 +234,27 @@ internal static class OdtShapes
         }
 
         writer.WriteAttributeString("draw", "marker-" + end, OdtNamespaces.Draw, Markers.First(marker => marker.Arrow == arrow).Name);
-        // Three times the line, as Word draws a medium arrowhead, and no smaller than LibreOffice's default.
-        writer.WriteAttributeString("draw", "marker-" + end + "-width", OdtNamespaces.Draw, Cm(Math.Max(3 * lineWidth, 0.2 * 72 / 2.54)));
+        // Two, three or five times the line, as Word draws a small, medium or large arrowhead, and a medium one no smaller
+        // than LibreOffice's default.
+        var factor = ArrowFactor(size);
+        writer.WriteAttributeString("draw", "marker-" + end + "-width", OdtNamespaces.Draw, Cm(Math.Max(factor * lineWidth, 0.2 * 72 / 2.54 * factor / 3)));
+    }
+
+    private static double ArrowFactor(ShapeArrowSize size) => size switch { ShapeArrowSize.Small => 2.0, ShapeArrowSize.Large => 5.0, _ => 3.0 };
+
+    /// <summary>
+    /// The size of an arrowhead from the width of its marker: the nearest of Word's two, three and five times the line, with
+    /// the least width the writer gives a medium one. Medium without a width.
+    /// </summary>
+    public static ShapeArrowSize ArrowSizeOf(double? markerWidth, double lineWidth)
+    {
+        if (markerWidth is not > 0)
+        {
+            return ShapeArrowSize.Medium;
+        }
+
+        var factor = markerWidth.Value / Math.Max(lineWidth, 0.2 * 72 / 2.54 / 3);
+        return factor < 2.5 ? ShapeArrowSize.Small : factor >= 4 ? ShapeArrowSize.Large : ShapeArrowSize.Medium;
     }
 
     /// <summary>The markers the shapes of a document use, in <c>office:styles</c>; none when no shape has an arrowhead.</summary>

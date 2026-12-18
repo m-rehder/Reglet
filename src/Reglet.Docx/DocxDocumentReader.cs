@@ -2807,12 +2807,20 @@ public sealed class DocxDocumentReader : IDocumentReader
                 "arrow" => ShapeArrow.Open,
                 _ => ShapeArrow.None,
             };
-            var (startArrow, endArrow) = kind is ShapeKind.Line or ShapeKind.Freeform
-                ? (Arrow(line?.Element(A + "headEnd")), Arrow(line?.Element(A + "tailEnd")))
-                : (ShapeArrow.None, ShapeArrow.None);
+            static ShapeArrowSize Size(XElement? end, string attribute) => end?.Attribute(attribute)?.Value switch
+            {
+                "sm" => ShapeArrowSize.Small,
+                "lg" => ShapeArrowSize.Large,
+                _ => ShapeArrowSize.Medium,
+            };
+            var isLine = kind is ShapeKind.Line or ShapeKind.Freeform;
+            var (head, tail) = (line?.Element(A + "headEnd"), line?.Element(A + "tailEnd"));
+            var (startArrow, endArrow) = isLine ? (Arrow(head), Arrow(tail)) : (ShapeArrow.None, ShapeArrow.None);
+            var (startSize, endSize) = ((Size(head, "w"), Size(head, "len")), (Size(tail, "w"), Size(tail, "len")));
             if (custom is null && Flipped("flipH"))
             {
                 (startArrow, endArrow) = (endArrow, startArrow);
+                (startSize, endSize) = (endSize, startSize);
             }
 
             var outlineWidth = long.TryParse(line?.Attribute("w")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineEmu) && lineEmu > 0
@@ -2836,6 +2844,10 @@ public sealed class DocxDocumentReader : IDocumentReader
                     Dash = dash,
                     StartArrow = startArrow,
                     EndArrow = endArrow,
+                    StartArrowWidth = startSize.Item1,
+                    StartArrowLength = startSize.Item2,
+                    EndArrowWidth = endSize.Item1,
+                    EndArrowLength = endSize.Item2,
                     Rotation = rotation,
                     Wrap = ReadWrap(anchor),
                     OffsetX = placement.OffsetX,
@@ -2914,6 +2926,11 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
 
             var vml = Vml;
+            if (pict.Elements(vml + "line").ToList() is [var vmlLine] && pict.Elements().Count(element => element.Name.Namespace == vml) == 1)
+            {
+                return ReadVmlLine(pict, vmlLine);
+            }
+
             if (pict.Elements().Where(element => element.Element(vml + "textbox")?.Element(W + "txbxContent") is not null).ToList() is not [var shape])
             {
                 return false;
@@ -2952,6 +2969,92 @@ public sealed class DocxDocumentReader : IDocumentReader
                     HorizontalAlignment = placement.HorizontalAlignment,
                     VerticalAlignment = placement.VerticalAlignment,
                     AltText = (string?)shape.Attribute("alt"),
+                });
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Reads a line as Word 2007 and older write it (<c>v:line</c> from one point to another): its outline, dash and
+        /// arrowheads (<c>v:stroke</c>), placed by its ends. False without both ends.
+        /// </summary>
+        private bool ReadVmlLine(XElement pict, XElement line)
+        {
+            static (double X, double Y)? Point(string? value)
+                => value?.Split(',') is [var x, var y] && VmlLength(x.Trim()) is { } px && VmlLength(y.Trim()) is { } py ? (px, py) : null;
+            if (Point((string?)line.Attribute("from") ?? "0,0") is not { } from || Point((string?)line.Attribute("to") ?? "0,0") is not { } to
+                || from == to)
+            {
+                return false;
+            }
+
+            var style = VmlStyle(line);
+            static bool Off(XAttribute? attribute) => attribute?.Value is "f" or "false" or "0";
+            var (outline, outlineOk) = Off(line.Attribute("stroked")) ? (null, true) : VmlColor((string?)line.Attribute("strokecolor") ?? "black");
+            if (!outlineOk)
+            {
+                Warn(warnings, "DOCX: a shape color that is not a plain RGB value is not mapped when reading.");
+            }
+
+            var stroke = line.Element(Vml + "stroke");
+            static ShapeArrow Arrow(string? value) => value switch
+            {
+                "block" => ShapeArrow.Triangle,
+                "classic" => ShapeArrow.Stealth,
+                "diamond" => ShapeArrow.Diamond,
+                "oval" => ShapeArrow.Oval,
+                "open" => ShapeArrow.Open,
+                _ => ShapeArrow.None,
+            };
+            static ShapeArrowSize Size(string? value) => value switch
+            {
+                "narrow" or "short" => ShapeArrowSize.Small,
+                "wide" or "long" => ShapeArrowSize.Large,
+                _ => ShapeArrowSize.Medium,
+            };
+            string? Stroke(string name) => (string?)stroke?.Attribute(name);
+            var dash = Stroke("dashstyle") switch
+            {
+                null or "solid" => ShapeDash.Solid,
+                "dot" or "shortdot" or "1 1" => ShapeDash.Dot,
+                _ => ShapeDash.Dash,
+            };
+
+            // A line of the model falls to the right from its start; one drawn the other way swaps its ends, one that rises is a path.
+            var backwards = to.X < from.X || to.X == from.X && to.Y < from.Y;
+            var (start, end) = backwards ? (to, from) : (from, to);
+            var (width, height) = (Math.Abs(to.X - from.X), Math.Abs(to.Y - from.Y));
+            var rises = end.Y < start.Y;
+            List<ShapePathStep>? steps = rises
+                ? [new(ShapePathCommand.MoveTo, Length.Zero, Length.FromPoints(height)), new(ShapePathCommand.LineTo, Length.FromPoints(width), Length.Zero)]
+                : null;
+            var (startEnd, endEnd) = backwards ? ("end", "start") : ("start", "end");
+            var placement = VmlPlacement(pict, line, style);
+            var floating = style.GetValueOrDefault("position") == "absolute";
+            try
+            {
+                Images.Add(new DrawingShape(rises ? ShapeKind.Freeform : ShapeKind.Line, Length.FromPoints(width), Length.FromPoints(height), path: steps)
+                {
+                    Outline = outline,
+                    OutlineWidth = Length.FromPoints(VmlLength((string?)line.Attribute("strokeweight")) is > 0 and var weight ? weight : 0.75),
+                    Dash = dash,
+                    StartArrow = Arrow(Stroke(startEnd + "arrow")),
+                    StartArrowWidth = Size(Stroke(startEnd + "arrowwidth")),
+                    StartArrowLength = Size(Stroke(startEnd + "arrowlength")),
+                    EndArrow = Arrow(Stroke(endEnd + "arrow")),
+                    EndArrowWidth = Size(Stroke(endEnd + "arrowwidth")),
+                    EndArrowLength = Size(Stroke(endEnd + "arrowlength")),
+                    Wrap = _inGroup ? ImageWrap.None : VmlWrap(line, style),
+                    // The ends place a floating line: they count from its anchor.
+                    OffsetX = floating ? Length.FromPoints(Math.Min(from.X, to.X) + (placement.OffsetX?.Points ?? 0)) : null,
+                    OffsetY = floating ? Length.FromPoints(Math.Min(from.Y, to.Y) + (placement.OffsetY?.Points ?? 0)) : null,
+                    HorizontalRelativeTo = placement.HorizontalRelativeTo,
+                    VerticalRelativeTo = placement.VerticalRelativeTo,
+                    AltText = (string?)line.Attribute("alt"),
                 });
                 return true;
             }

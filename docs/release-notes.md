@@ -12,6 +12,14 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Arrowhead sizes and VML lines
+
+`StartArrowWidth`, `StartArrowLength`, `EndArrowWidth` and `EndArrowLength` (`ShapeArrowSize.Small`, `Medium`, `Large`) size
+an arrowhead at two, three or five times the line, as Word's `w` and `len` do; DOCX reads and writes them, ODT the width of
+the marker (its length follows the width; a length of its own is reported). The PDF now stops a straight line under a filled
+triangle or stealth head, so a thick line no longer shows past the point. The DOCX reader reads a VML line (`v:line`, as Word
+2007 and older write it) with its colour, width, dash and arrowheads; it used to be reported as not mapped.
+
 ### Labels on lines and connectors
 
 A `DrawingShape` of kind `Line` or `Freeform` may now hold `Content`: its label, drawn centred on the middle of its bounding

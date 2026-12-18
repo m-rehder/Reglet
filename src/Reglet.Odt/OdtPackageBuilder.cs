@@ -862,6 +862,14 @@ internal static class OdtPackageBuilder
             handler.Report("ODT: column widths by content (AutoFit) are not supported; the columns are written equally wide.");
         }
 
+        // A marker has one width and keeps its proportions: an arrowhead longer or shorter than wide loses that.
+        if (OdtShapes.Enumerate(document).Any(item => item.Shape is { Outline: not null, Kind: ShapeKind.Line or ShapeKind.Freeform } shape
+            && (shape.StartArrow != ShapeArrow.None && shape.StartArrowLength != shape.StartArrowWidth
+                || shape.EndArrow != ShapeArrow.None && shape.EndArrowLength != shape.EndArrowWidth)))
+        {
+            handler.Report("ODT: the length of an arrowhead is written as its width; a LibreOffice marker keeps its proportions.");
+        }
+
         // OF-B04: a table cell has no rounded corners in ODF.
         if (TableScan.Enumerate(document).Any(table => table.CornerRadius is { Points: > 0 }))
         {

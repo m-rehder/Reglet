@@ -57,6 +57,22 @@ public enum ShapeArrow
     Open,
 }
 
+/// <summary>
+/// The width or length of an arrowhead relative to the line, as Word's <c>w</c> and <c>len</c> (<c>sm</c>, <c>med</c>,
+/// <c>lg</c>): two, three or five times the line width.
+/// </summary>
+public enum ShapeArrowSize
+{
+    /// <summary>Medium: three times the line width (the default).</summary>
+    Medium,
+
+    /// <summary>Small: twice the line width.</summary>
+    Small,
+
+    /// <summary>Large: five times the line width.</summary>
+    Large,
+}
+
 /// <summary>The command of a <see cref="ShapePathStep"/>.</summary>
 public enum ShapePathCommand
 {
@@ -214,6 +230,18 @@ public sealed class DrawingShape : Block
 
     /// <summary>The mark at the end of a line (its bottom right end) or of an open freeform (its last point).</summary>
     public ShapeArrow EndArrow { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(EndArrow)); }
+
+    /// <summary>The width of the start mark across the line.</summary>
+    public ShapeArrowSize StartArrowWidth { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(StartArrowWidth)); }
+
+    /// <summary>The length of the start mark along the line.</summary>
+    public ShapeArrowSize StartArrowLength { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(StartArrowLength)); }
+
+    /// <summary>The width of the end mark across the line.</summary>
+    public ShapeArrowSize EndArrowWidth { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(EndArrowWidth)); }
+
+    /// <summary>The length of the end mark along the line.</summary>
+    public ShapeArrowSize EndArrowLength { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(EndArrowLength)); }
 
     /// <summary>Where the label (<see cref="Content"/> of a line or freeform) stands across its bounding box: centred by default.</summary>
     public HorizontalFloatAlignment LabelHorizontalAlignment

@@ -523,6 +523,10 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `ShapeDash Dash { get; init; }` — The dash pattern of the outline.
 - `ShapeArrow StartArrow { get; init; }` — The mark at the start of a `ShapeKind.Line` (its top left end) or of an open `ShapeKind.Freeform` (its first point); other kinds draw none.
 - `ShapeArrow EndArrow { get; init; }` — The mark at the end of a line (its bottom right end) or of an open freeform (its last point).
+- `ShapeArrowSize StartArrowWidth { get; init; }` — The width of the start mark across the line.
+- `ShapeArrowSize StartArrowLength { get; init; }` — The length of the start mark along the line.
+- `ShapeArrowSize EndArrowWidth { get; init; }` — The width of the end mark across the line.
+- `ShapeArrowSize EndArrowLength { get; init; }` — The length of the end mark along the line.
 - `HorizontalFloatAlignment LabelHorizontalAlignment { get; init; }` — Where the label (`DrawingShape.Content` of a line or freeform) stands across its bounding box: centred by default.
 - `VerticalFloatAlignment LabelVerticalAlignment { get; init; }` — Where the label stands up and down its bounding box: centred by default.
 - `Length LabelOffsetX { get; init; }` — Moves the label from its aligned place to the right (negative: to the left), as the padding of LibreOffice's text area does; it may move the label outside the box.
@@ -1504,6 +1508,14 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Diamond = 3` — A filled diamond.
 - `Oval = 4` — A filled circle.
 - `Open = 5` — An open arrowhead: two strokes.
+
+#### ShapeArrowSize
+
+`enum ShapeArrowSize` — The width or length of an arrowhead relative to the line, as Word's `w` and `len` (`sm`, `med`, `lg`): two, three or five times the line width.
+
+- `Medium = 0` — Medium: three times the line width (the default).
+- `Small = 1` — Small: twice the line width.
+- `Large = 2` — Large: five times the line width.
 
 #### ShapeDash
 
