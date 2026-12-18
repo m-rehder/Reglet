@@ -515,12 +515,14 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `ShapeKind Kind { get; }` — The kind of the shape.
 - `Length Width { get; }` — The width of the bounding box.
 - `Length Height { get; }` — The height of the bounding box.
-- `IReadOnlyList<Block>? Content { get; }` — The paragraphs of a text box; null for another kind.
+- `IReadOnlyList<Block>? Content { get; }` — The paragraphs of a text box, or the label of a line or freeform: text centred on the middle of its bounding box, as LibreOffice draws the text of a connector. Null for a shape without text.
 - `IReadOnlyList<ShapePathStep>? Path { get; }` — The path of a freeform; null for another kind.
 - `Color? Fill { get; init; }` — The fill color; null means no fill.
 - `Color? Outline { get; init; }` — The outline color; null means no outline.
 - `Length OutlineWidth { get; init; }` — The outline width (default one point).
 - `ShapeDash Dash { get; init; }` — The dash pattern of the outline.
+- `ShapeArrow StartArrow { get; init; }` — The mark at the start of a `ShapeKind.Line` (its top left end) or of an open `ShapeKind.Freeform` (its first point); other kinds draw none.
+- `ShapeArrow EndArrow { get; init; }` — The mark at the end of a line (its bottom right end) or of an open freeform (its last point).
 - `double Rotation { get; init; }` — Rotation in degrees, clockwise.
 - `ImageWrap Wrap { get; init; }` — Wrapping of the text; `ImageWrap.None` is inline.
 - `HorizontalAnchor HorizontalRelativeTo { get; init; }` — What `DrawingShape.OffsetX` or `DrawingShape.HorizontalAlignment` of a floating object counts from; the column by default.
@@ -1487,6 +1489,17 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Continuous = 1` — The section continues on the same page (no page break).
 - `OddPage = 2` — The section starts on the next odd page (a blank page is inserted if needed).
 - `EvenPage = 3` — The section starts on the next even page (a blank page is inserted if needed).
+
+#### ShapeArrow
+
+`enum ShapeArrow` — The mark at an end of a line or an open path, as Word (`a:headEnd`, `a:tailEnd`) and LibreOffice draw it.
+
+- `None = 0` — No mark: the line ends plainly.
+- `Triangle = 1` — A filled triangle.
+- `Stealth = 2` — A filled arrowhead with a notch at its back.
+- `Diamond = 3` — A filled diamond.
+- `Oval = 4` — A filled circle.
+- `Open = 5` — An open arrowhead: two strokes.
 
 #### ShapeDash
 
