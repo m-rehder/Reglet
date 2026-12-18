@@ -226,6 +226,21 @@ internal static class RtfReadChecks
             "and its text");
         Require(back.Document.Sections[0].Blocks is [DrawingShape, Paragraph anchorBack] && string.Concat(anchorBack.Inlines.OfType<TextRun>().Select(run => run.Text)) == "Anchor",
             "and stands before its anchor paragraph, which gets no empty paragraph");
+
+        // A positioned area (a shape group) has no RTF form: its text boxes are written one by one at their place in it.
+        var grouped = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new PositionedArea(Length.FromPoints(200), Length.FromPoints(100), [
+                new DrawingShape(ShapeKind.TextBox, Length.FromPoints(80), Length.FromPoints(40), [new Paragraph(new TextRun("Left"))]) { OffsetX = Length.FromPoints(0), OffsetY = Length.FromPoints(10) },
+                new DrawingShape(ShapeKind.TextBox, Length.FromPoints(80), Length.FromPoints(40), [new Paragraph(new TextRun("Right"))]) { OffsetX = Length.FromPoints(100), OffsetY = Length.FromPoints(10) },
+            ]) { OffsetX = Length.FromPoints(20), Wrap = ImageWrap.Square },
+            new Paragraph(new TextRun("Below")),
+        }));
+        output = new MemoryStream();
+        new RtfDocumentWriter().WriteAsync(grouped, output).GetAwaiter().GetResult();
+        var boxes = Read(output.ToArray()).Document.Sections[0].Blocks.OfType<DrawingShape>().ToList();
+        Require(boxes.Select(item => string.Concat(item.Content!.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines.OfType<TextRun>()).Select(run => run.Text))).SequenceEqual(["Left", "Right"])
+            && boxes[1].OffsetX?.Points == 120 && boxes[1].OffsetY?.Points == 10, "the text boxes of a positioned area, at their place");
     }
 
     private static void RefusesWhatIsNotRtf()

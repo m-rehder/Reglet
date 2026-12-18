@@ -659,7 +659,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             (inherited, id) => HeadingLevelOf(byId[id]) ?? inherited);
         foreach (var (id, level) in levels)
         {
-            if (level is { } value)
+            if (level is > 0 and var value)
             {
                 result[id] = value;
             }
@@ -677,15 +677,17 @@ public sealed class DocxDocumentReader : IDocumentReader
                 return named is >= 1 and <= 6 ? named : null;
             }
 
-            return int.TryParse(
-                    style.Element(W + "pPr")?.Element(W + "outlineLvl")?.Attribute(W + "val")?.Value,
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var outline) && outline is >= 0 and <= 5
-                ? outline + 1
-                : null;
+            // 0 marks a style that states body text (Word's "TOC Heading" is based on "heading 1" with level 9): it does not
+            // take the level of its base.
+            return OutlineLevel(style.Element(W + "pPr"));
         }
     }
+
+    /// <summary>The heading level of a w:outlineLvl: 1 to 6, 0 for body text and levels Reglet has no heading for, null without one.</summary>
+    private static int? OutlineLevel(XElement? pPr)
+        => int.TryParse(pPr?.Element(W + "outlineLvl")?.Attribute(W + "val")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var outline)
+            ? outline is >= 0 and <= 5 ? outline + 1 : 0
+            : null;
 
     /// <summary>Reads the internal relationships of a document part.</summary>
     private static IReadOnlyDictionary<string, string> ReadRelationships(ZipArchive zip, string partName = DocxConstants.DocumentPart)
@@ -1600,6 +1602,12 @@ public sealed class DocxDocumentReader : IDocumentReader
     /// <summary>Heading level from the paragraph style (styles.xml, or the "HeadingN" id) or a direct outline level.</summary>
     private static int? HeadingLevel(string? styleName, XElement? pPr, DocxResources resources)
     {
+        // The paragraph's own outline level comes before its style's, as in Word.
+        if (OutlineLevel(pPr) is { } direct)
+        {
+            return direct > 0 ? direct : null;
+        }
+
         if (styleName is not null)
         {
             if (resources.HeadingStyles.TryGetValue(styleName, out var fromStyles))
@@ -1615,13 +1623,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
         }
 
-        return int.TryParse(
-                pPr?.Element(W + "outlineLvl")?.Attribute(W + "val")?.Value,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out var outline) && outline is >= 0 and <= 5
-            ? outline + 1
-            : null;
+        return null;
     }
 
     /// <summary>Joins the pieces of a paragraph that cannot carry a page break.</summary>

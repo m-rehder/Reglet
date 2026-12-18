@@ -52,7 +52,7 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     private string? _pendingBreak;
 
     // Text boxes wait for the next paragraph, which anchors them as in Word.
-    private readonly List<DrawingShape> _pendingShapes = [];
+    private readonly List<(DrawingShape Shape, PositionedArea? Area)> _pendingShapes = [];
 
     // Where the last paragraph's \par ends, so a cell's last paragraph can end with \cell instead.
     private int _lastParagraphEnd = -1;
@@ -509,7 +509,23 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
                     Notice("a shape with text is written as a text box.");
                 }
 
-                _pendingShapes.Add(shape);
+                _pendingShapes.Add((shape, null));
+                break;
+            case PositionedArea area:
+                // RTF has no groups: each text box of the area floats on its own at its place in the area.
+                Notice("a positioned area is written as separate text boxes.");
+                foreach (var item in area.Items)
+                {
+                    if (item.Content is { Count: > 0 })
+                    {
+                        _pendingShapes.Add((item, area));
+                    }
+                    else
+                    {
+                        Report("a shape without text in a positioned area");
+                    }
+                }
+
                 break;
             case PageBreak:
                 FlushBreak();
@@ -632,9 +648,9 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
         {
             var shapes = _pendingShapes.ToArray();
             _pendingShapes.Clear();
-            foreach (var shape in shapes)
+            foreach (var (shape, area) in shapes)
             {
-                Shape(shape);
+                Shape(shape, area);
             }
         }
 
@@ -1194,33 +1210,40 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
     /// A text box as Word writes it: a shape group with its position, wrap, fill and outline, and its blocks in \shptxt.
     /// The RTF reader reads it back as a floating text box.
     /// </summary>
-    private void Shape(DrawingShape shape)
+    private void Shape(DrawingShape shape, PositionedArea? area)
     {
-        var left = Twips(shape.OffsetX ?? Length.Zero);
-        var top = Twips(shape.OffsetY ?? Length.Zero);
+        // An item of a positioned area is placed in the area, and the area by its own anchors and wrap.
+        var left = Twips(shape.OffsetX ?? Length.Zero) + (area is null ? 0 : Twips(area.OffsetX ?? Length.Zero));
+        var top = Twips(shape.OffsetY ?? Length.Zero) + (area is null ? 0 : Twips(area.OffsetY ?? Length.Zero));
+        var horizontal = area?.HorizontalRelativeTo ?? shape.HorizontalRelativeTo;
+        var vertical = area?.VerticalRelativeTo ?? shape.VerticalRelativeTo;
+        var wrap = area is null ? shape.Wrap : area.Wrap == ImageWrap.None ? ImageWrap.TopAndBottom : area.Wrap;
         _out.Append(@"{\shp{\*\shpinst\shpleft").Append(left).Append(@"\shptop").Append(top)
             .Append(@"\shpright").Append(left + Twips(shape.Width)).Append(@"\shpbottom").Append(top + Twips(shape.Height))
-            .Append(shape.HorizontalRelativeTo switch
+            .Append(horizontal switch
             {
                 HorizontalAnchor.Page => @"\shpbxpage",
                 HorizontalAnchor.Margin => @"\shpbxmargin",
                 _ => @"\shpbxcolumn",
             })
-            .Append(shape.VerticalRelativeTo switch
+            .Append(vertical switch
             {
                 VerticalAnchor.Page => @"\shpbypage",
                 VerticalAnchor.Margin => @"\shpbymargin",
                 _ => @"\shpbypara",
             })
-            .Append(@"\shpwr").Append(shape.Wrap switch
+            .Append(@"\shpwr").Append(wrap switch
             {
                 ImageWrap.TopAndBottom => 1,
                 ImageWrap.Through => 4,
                 ImageWrap.Behind or ImageWrap.InFront => 3,
                 _ => 2,
             })
-            .Append(@"\shpfblwtxt").Append(shape.Wrap == ImageWrap.Behind ? 1 : 0);
-        if (shape.HorizontalAlignment is not null || shape.VerticalAlignment is not null)
+            .Append(@"\shpfblwtxt").Append(wrap == ImageWrap.Behind ? 1 : 0);
+        var aligned = area is null
+            ? shape.HorizontalAlignment is not null || shape.VerticalAlignment is not null
+            : area.HorizontalAlignment is not null || area.VerticalAlignment is not null;
+        if (aligned)
         {
             Notice("the alignment of a text box is written as its offset.");
         }

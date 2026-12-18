@@ -14,6 +14,7 @@ internal static class CorpusFindingChecks
         {
             ReadsRowsAndCellsInContentControls();
             ReadsOdtWithDamagedMeta();
+            ReadsBodyOutlineLevelAsBodyText();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -508,6 +509,26 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void ReadsBodyOutlineLevelAsBodyText()
+    {
+        // Word's "TOC Heading" is based on "heading 1" but states outline level 9 (body text): read as a heading, an ODT
+        // table of contents listed the title of the contents itself (39 of 78 ODT round-trip differences were contents).
+        var styles = $"<w:styles xmlns:w='{W}'>"
+            + "<w:style w:type='paragraph' w:styleId='Heading1'><w:name w:val='heading 1'/><w:pPr><w:outlineLvl w:val='0'/></w:pPr></w:style>"
+            + "<w:style w:type='paragraph' w:styleId='TOCHeading'><w:name w:val='TOC Heading'/><w:basedOn w:val='Heading1'/><w:pPr><w:outlineLvl w:val='9'/></w:pPr></w:style>"
+            + "</w:styles>";
+        var body = Body("<w:p><w:pPr><w:pStyle w:val='TOCHeading'/></w:pPr><w:r><w:t>Contents</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val='Heading1'/></w:pPr><w:r><w:t>Chapter</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val='Heading1'/><w:outlineLvl w:val='9'/></w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val='1'/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>");
+        var rels = "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>"
+            + "<Relationship Id='rS' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles' Target='styles.xml'/></Relationships>";
+        var blocks = DocumentReader.Read(new MemoryStream(Package(("word/document.xml", body), ("word/styles.xml", styles), ("word/_rels/document.xml.rels", rels))), DocumentFormat.Docx)
+            .Document.Sections[0].Blocks;
+        Require(blocks is [Paragraph, Heading { Level: HeadingLevel.Level1 }, Paragraph, Heading { Level: HeadingLevel.Level2 }],
+            "Outline level 9 is body text, also against the base style, and a paragraph's own level comes first: " + string.Join(", ", blocks.Select(block => block is Heading heading ? "H" + (int)heading.Level : block.GetType().Name)));
     }
 
     private static void ReadsOdtWithDamagedMeta()

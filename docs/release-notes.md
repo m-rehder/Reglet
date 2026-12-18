@@ -11,6 +11,11 @@ document whose `meta.xml` is damaged, without its properties, and reports it; it
 wrote the closing point of the wrap polygon of an image or shape that wraps through as a second `wp:start`, which the schema
 does not allow.
 
+A positioned area (a shape group) is written to RTF as its text boxes, each at its place; shapes without text in it are
+reported. The DOCX reader no longer reads a paragraph as a heading when its style states outline level 9 (body text) against
+a heading base style, as Word's "TOC Heading" does, and a paragraph's own outline level comes before its style's; a table of
+contents written to ODT listed its own title before.
+
 ### Faster headers and footers in PDF
 
 A header or footer that holds links, form fields, comments, tables of contents or indexes, or fields whose value is the same
