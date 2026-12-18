@@ -305,7 +305,8 @@ internal static class DrawingShapeChecks
         var content = PdfStreams.Decompress(pdf);
         var without = PdfStreams.Decompress(plain);
         // Filled heads (oval, triangle, stealth, diamond) and the open one stroked.
-        Require(content.Split(" f\n").Length - without.Split(" f\n").Length == 4 && content.Split(" S\n").Length - without.Split(" S\n").Length == 1,
+        static int Ops(string stream, string op) => stream.Split('\n').Count(line => line.Trim() == op || line.EndsWith(" " + op, StringComparison.Ordinal));
+        Require(Ops(content, "f") - Ops(without, "f") == 4 && Ops(content, "S") - Ops(without, "S") == 1,
             "PDF: four filled heads and an open one: " + content);
     }
 
