@@ -80,19 +80,58 @@ internal sealed class PdfImageManager
             1 => "/DeviceGray",
             3 => "/DeviceRGB",
 
-            // The output intent of PDF/A is sRGB, which allows no DeviceCMYK. Adobe's programs store CMYK inverted and
-            // mark it (APP14).
+            // Adobe's programs store CMYK inverted and mark it (APP14).
             4 when !_pdfA => "/DeviceCMYK" + (HasAdobeMarker(data) ? " /Decode [1 0 1 0 1 0 1 0]" : string.Empty),
-            4 => throw new UnsupportedFeatureException("A CMYK JPEG is not allowed in PDF/A with an sRGB output intent."),
-            _ => throw new UnsupportedFeatureException(
-                $"Only grayscale, RGB and CMYK JPEG are supported (found: {metadata.Components} components)."),
+            _ => null,
         };
+
+        if (colorSpace is null)
+        {
+            WriteDecodedJpeg(objectNumber, data, metadata);
+            return;
+        }
 
         _file.WriteStreamObject(
             objectNumber,
             data,
             $"/Type /XObject /Subtype /Image /Width {metadata.PixelWidth} /Height {metadata.PixelHeight} "
             + $"/ColorSpace {colorSpace} /BitsPerComponent 8 /Filter /DCTDecode");
+    }
+
+    /// <summary>
+    /// A JPEG the PDF cannot take as it is: CMYK in PDF/A (its output intent is sRGB, which allows no DeviceCMYK) becomes RGB as
+    /// the pages are drawn; one that cannot be decoded, or with another number of components, leaves its place empty.
+    /// </summary>
+    private void WriteDecodedJpeg(int objectNumber, ReadOnlySpan<byte> data, ImageMetadata metadata)
+    {
+        try
+        {
+            if (metadata.Components != 4)
+            {
+                throw new ImageException($"only grayscale, RGB and CMYK JPEG are supported, found {metadata.Components} components");
+            }
+
+            var jpeg = JpegDecoder.Decode(data.ToArray(), null, 4L * metadata.PixelWidth * metadata.PixelHeight, _limits.MaxImagePixels);
+            var inverted = HasAdobeMarker(data);
+            var rgb = new byte[(long)jpeg.Width * jpeg.Height * 3];
+            for (long pixel = 0, at = 0; pixel < (long)jpeg.Width * jpeg.Height; pixel++, at += 3)
+            {
+                double Ink(int component) => (inverted ? 255 - jpeg.Samples[pixel * 4 + component] : jpeg.Samples[pixel * 4 + component]) / 255.0;
+                var (r, g, b) = PdfDeviceColors.CmykToRgb(Ink(0), Ink(1), Ink(2), Ink(3));
+                (rgb[at], rgb[at + 1], rgb[at + 2]) = ((byte)Math.Clamp(r * 255, 0, 255), (byte)Math.Clamp(g * 255, 0, 255), (byte)Math.Clamp(b * 255, 0, 255));
+            }
+
+            _file.WriteStreamObject(
+                objectNumber,
+                PdfStreamCompressor.Compress(rgb),
+                $"/Type /XObject /Subtype /Image /Width {jpeg.Width} /Height {jpeg.Height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode");
+        }
+        catch (Exception exception) when (exception is ImageException or UnsupportedFeatureException)
+        {
+            // As a damaged PNG: an empty form XObject keeps its place and alternative text.
+            _handler.ReportOnce($"PDF: a JPEG image is left out ({exception.Message})");
+            _file.WriteStreamObject(objectNumber, [], "/Type /XObject /Subtype /Form /BBox [0 0 1 1]");
+        }
     }
 
     private static bool HasAdobeMarker(ReadOnlySpan<byte> data)

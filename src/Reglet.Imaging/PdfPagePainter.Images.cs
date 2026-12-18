@@ -553,7 +553,7 @@ internal sealed partial class PdfPagePainter
                         continue;
                     }
 
-                    var (r, g, b) = CmykToRgb(
+                    var (r, g, b) = PdfDeviceColors.CmykToRgb(
                         lookup[0][samples.Get(x, y, 0)] / 255.0, lookup[1][samples.Get(x, y, 1)] / 255.0,
                         lookup[2][samples.Get(x, y, 2)] / 255.0, lookup[3][samples.Get(x, y, 3)] / 255.0);
                     (rgb[at], rgb[at + 1], rgb[at + 2]) = ((byte)Math.Clamp(r * 255, 0, 255), (byte)Math.Clamp(g * 255, 0, 255), (byte)Math.Clamp(b * 255, 0, 255));

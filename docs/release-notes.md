@@ -12,6 +12,13 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### JPEGs the PDF cannot take as they are
+
+- A CMYK JPEG in PDF/A no longer stops the PDF: it is written as RGB, the colours as the pages are drawn (PDF/A's sRGB output
+  intent allows no DeviceCMYK). It used to throw `UnsupportedFeatureException`.
+- A JPEG with another number of components than 1, 3 or 4, or a CMYK one in PDF/A that cannot be decoded, leaves its place empty
+  with a warning, as a damaged PNG; `UnsupportedContentBehavior.Fail` refuses it.
+
 ### Pictures written once
 
 - A picture that stands twice in a document, as two `ImageBlock`s or two `<img>` with the same data, is written once into the PDF;

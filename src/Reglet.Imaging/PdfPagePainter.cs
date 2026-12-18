@@ -1494,7 +1494,7 @@ internal sealed partial class PdfPagePainter
             case "RGB":
                 return (V(0), V(1), V(2));
             case "CMYK":
-                return CmykToRgb(Math.Clamp(V(0), 0, 1), Math.Clamp(V(1), 0, 1), Math.Clamp(V(2), 0, 1), Math.Clamp(V(3), 0, 1));
+                return PdfDeviceColors.CmykToRgb(Math.Clamp(V(0), 0, 1), Math.Clamp(V(1), 0, 1), Math.Clamp(V(2), 0, 1), Math.Clamp(V(3), 0, 1));
             case "Indexed" when space.Base is { } baseSpace && space.Lookup is { } lookup:
                 var entry = (int)Math.Clamp(Math.Round(values.Length > 0 && double.IsFinite(values[0]) ? values[0] : 0), 0, space.High);
                 // The table's bytes over the base's default ranges (Lab's L* 0 to 100, a* and b* their ranges), as poppler maps them.
@@ -1740,60 +1740,6 @@ internal sealed partial class PdfPagePainter
 
     /// <summary>How much of the pixel <paramref name="at"/> (0 to 1) lies between <paramref name="from"/> and <paramref name="to"/>.</summary>
     private static double Overlap(int at, double from, double to) => Math.Clamp(Math.Min(at + 1, to) - Math.Max(at, from), 0, 1);
-
-    /// <summary>
-    /// CMYK to RGB as xpdf and poppler convert device CMYK without a colour profile: the RGB of each of the sixteen
-    /// ink combinations (a press's cyan is 0/173/239, its black 35/31/32), weighted by how much of each the colour has.
-    /// </summary>
-    private static (double R, double G, double B) CmykToRgb(double c, double m, double y, double k)
-    {
-        var (c1, m1, y1, k1) = (1 - c, 1 - m, 1 - y, 1 - k);
-        var x = c1 * m1 * y1 * k1;
-        double r = x, g = x, b = x;
-        x = c1 * m1 * y1 * k;
-        r += 0.1373 * x;
-        g += 0.1216 * x;
-        b += 0.1255 * x;
-        x = c1 * m1 * y * k1;
-        r += x;
-        g += 0.9490 * x;
-        x = c1 * m1 * y * k;
-        r += 0.1098 * x;
-        g += 0.1020 * x;
-        x = c1 * m * y1 * k1;
-        r += 0.9255 * x;
-        b += 0.5490 * x;
-        x = c1 * m * y1 * k;
-        r += 0.1412 * x;
-        x = c1 * m * y * k1;
-        r += 0.9294 * x;
-        g += 0.1098 * x;
-        b += 0.1412 * x;
-        x = c1 * m * y * k;
-        r += 0.1333 * x;
-        x = c * m1 * y1 * k1;
-        g += 0.6784 * x;
-        b += 0.9373 * x;
-        x = c * m1 * y1 * k;
-        g += 0.0588 * x;
-        b += 0.1412 * x;
-        x = c * m1 * y * k1;
-        g += 0.6510 * x;
-        b += 0.3137 * x;
-        x = c * m1 * y * k;
-        g += 0.0745 * x;
-        x = c * m * y1 * k1;
-        r += 0.1804 * x;
-        g += 0.1922 * x;
-        b += 0.5725 * x;
-        x = c * m * y1 * k;
-        b += 0.0078 * x;
-        x = c * m * y * k1;
-        r += 0.2118 * x;
-        g += 0.2119 * x;
-        b += 0.2235 * x;
-        return (r, g, b);
-    }
 
     /// <summary>A colour component as poppler quantizes it: to 16.16 fixed point (truncated), then to a byte (rounded).</summary>
     private static float Channel(double value)

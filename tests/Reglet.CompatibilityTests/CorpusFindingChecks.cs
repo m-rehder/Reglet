@@ -212,13 +212,37 @@ internal static class CorpusFindingChecks
         string Pdf(bool adobe) => Encoding.Latin1.GetString(Write(Document(adobe), DocumentFormat.Pdf));
         Require(Pdf(false).Contains("/DeviceCMYK /BitsPerComponent", StringComparison.Ordinal), "A CMYK JPEG.");
         Require(Pdf(true).Contains("/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", StringComparison.Ordinal), "Adobe's CMYK is inverted.");
-        try
+
+        // PDF/A allows no DeviceCMYK with its sRGB output intent: the picture becomes RGB as the page is drawn.
+        var cmyk = File.ReadAllBytes(Path.Combine(GoldenPaths.RepositoryRoot, "tests", "Reglet.CompatibilityTests", "fixtures", "jpeg", "cmyk.jpg"));
+        (byte[] Pdf, WriteResult Result) Written(byte[] jpeg, PdfWriteOptions options)
         {
-            new PdfDocumentWriter().WriteAsync(Document(false), new MemoryStream(), new PdfWriteOptions { PdfA = PdfAConformance.PdfA2b }).GetAwaiter().GetResult();
-            throw new InvalidOperationException("CMYK in PDF/A with an sRGB output intent must be refused.");
+            using var output = new MemoryStream();
+            var result = new PdfDocumentWriter().WriteAsync(new PortableDocument(new DocumentMetadata(), new Section(new ImageBlock(jpeg, ImageMediaType.Jpeg))), output, options).GetAwaiter().GetResult();
+            return (output.ToArray(), result);
         }
-        catch (UnsupportedFeatureException)
+
+        string Png(byte[] pdf) => Convert.ToBase64String(PdfRasterizer.RenderPage(new MemoryStream(pdf), 1, new PdfRasterOptions { Resolution = 72 }).Png);
+        var pdfA = Written(cmyk, new PdfWriteOptions { PdfA = PdfAConformance.PdfA2b });
+        var text = Encoding.Latin1.GetString(pdfA.Pdf);
+        Require(!text.Contains("/DeviceCMYK", StringComparison.Ordinal) && text.Contains("/Width 61 /Height 45 /ColorSpace /DeviceRGB", StringComparison.Ordinal)
+            && pdfA.Result.Warnings.Count == 0 && Png(pdfA.Pdf) == Png(Written(cmyk, new PdfWriteOptions()).Pdf), "A CMYK JPEG in PDF/A is drawn as without PDF/A.");
+
+        // A JPEG of two components, or a CMYK one in PDF/A that cannot be decoded, leaves its place empty and is reported.
+        byte[] two = [0xFF, 0xD8, 0xFF, 0xC0, 0, 14, 8, 0, 4, 0, 4, 2, 1, 0x11, 0, 2, 0x11, 0, 0xFF, 0xD9];
+        foreach (var (jpeg, options) in new[] { (two, new PdfWriteOptions()), (Jpeg(false), new PdfWriteOptions { PdfA = PdfAConformance.PdfA2b }) })
         {
+            var left = Written(jpeg, options);
+            Require(left.Result.Warnings.Any(warning => warning.Message.StartsWith("PDF: a JPEG image is left out", StringComparison.Ordinal))
+                && Encoding.Latin1.GetString(left.Pdf).Contains("/Subtype /Form /BBox [0 0 1 1]", StringComparison.Ordinal), "A JPEG that cannot be written is left out.");
+            try
+            {
+                Written(jpeg, new PdfWriteOptions { PdfA = options.PdfA, UnsupportedContent = UnsupportedContentBehavior.Fail });
+                throw new InvalidOperationException("Fail refuses a JPEG that cannot be written.");
+            }
+            catch (UnsupportedFeatureException)
+            {
+            }
         }
     }
 
