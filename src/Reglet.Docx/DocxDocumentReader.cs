@@ -2795,6 +2795,24 @@ public sealed class DocxDocumentReader : IDocumentReader
                 "sysDot" or "dot" => ShapeDash.Dot,
                 _ => ShapeDash.Solid,
             };
+            // a:headEnd is the start of the path, a:tailEnd its end; a line flipped horizontally runs the other way than the model's.
+            static ShapeArrow Arrow(XElement? end) => end?.Attribute("type")?.Value switch
+            {
+                "triangle" => ShapeArrow.Triangle,
+                "stealth" => ShapeArrow.Stealth,
+                "diamond" => ShapeArrow.Diamond,
+                "oval" => ShapeArrow.Oval,
+                "arrow" => ShapeArrow.Open,
+                _ => ShapeArrow.None,
+            };
+            var (startArrow, endArrow) = kind is ShapeKind.Line or ShapeKind.Freeform
+                ? (Arrow(line?.Element(A + "headEnd")), Arrow(line?.Element(A + "tailEnd")))
+                : (ShapeArrow.None, ShapeArrow.None);
+            if (custom is null && Flipped("flipH"))
+            {
+                (startArrow, endArrow) = (endArrow, startArrow);
+            }
+
             var outlineWidth = long.TryParse(line?.Attribute("w")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineEmu) && lineEmu > 0
                 ? Length.FromPoints(lineEmu / 12700.0) : Length.FromPoints(1);
             var rotation = long.TryParse(spPr?.Element(A + "xfrm")?.Attribute("rot")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rot)
@@ -2814,6 +2832,8 @@ public sealed class DocxDocumentReader : IDocumentReader
                     Outline = outline,
                     OutlineWidth = outlineWidth,
                     Dash = dash,
+                    StartArrow = startArrow,
+                    EndArrow = endArrow,
                     Rotation = rotation,
                     Wrap = ReadWrap(anchor),
                     OffsetX = placement.OffsetX,

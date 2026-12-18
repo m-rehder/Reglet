@@ -2639,6 +2639,22 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
         }
 
+        // The markers of a line or an open path; a line drawn from right to left (or upwards) runs the other way than the model's.
+        var (startArrow, endArrow) = (ShapeArrow.None, ShapeArrow.None);
+        if (kind is ShapeKind.Line or ShapeKind.Freeform && fill is null)
+        {
+            (startArrow, endArrow) = (OdtShapes.ArrowOf(Look(draw + "marker-start")), OdtShapes.ArrowOf(Look(draw + "marker-end")));
+            if (shape is "line" or "measure" or "connector" && steps is null or { Count: 2 })
+            {
+                var x = (ParseLength((string?)element.Attribute(svg + "x2"))?.Points ?? 0) - (ParseLength((string?)element.Attribute(svg + "x1"))?.Points ?? 0);
+                var y = (ParseLength((string?)element.Attribute(svg + "y2"))?.Points ?? 0) - (ParseLength((string?)element.Attribute(svg + "y1"))?.Points ?? 0);
+                if (x < 0 || x == 0 && y < 0)
+                {
+                    (startArrow, endArrow) = (endArrow, startArrow);
+                }
+            }
+        }
+
         try
         {
             return new DrawingShape(kind, width, height, content, steps)
@@ -2647,6 +2663,8 @@ public sealed class OdtDocumentReader : IDocumentReader
                 Outline = outline,
                 OutlineWidth = outlineWidth,
                 Dash = dash,
+                StartArrow = startArrow,
+                EndArrow = endArrow,
                 Rotation = place.Rotation,
                 Wrap = wrap,
                 OffsetX = hasOffset ? Length.FromPoints(place.X) : null,

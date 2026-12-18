@@ -1702,6 +1702,13 @@ internal static class DocxPackageBuilder
                 writer.WriteAttributeString("val", shape.Dash == ShapeDash.Dash ? "dash" : "sysDot");
                 writer.WriteEndElement();
             }
+
+            // After the dash, as CT_LineProperties orders them.
+            if (shape.Kind is ShapeKind.Line or ShapeKind.Freeform)
+            {
+                WriteArrow(writer, "headEnd", shape.StartArrow);
+                WriteArrow(writer, "tailEnd", shape.EndArrow);
+            }
         }
         else
         {
@@ -1816,6 +1823,25 @@ internal static class DocxPackageBuilder
         writer.WriteStartElement("a", element, DocxConstants.DrawingMainNamespace);
         writer.WriteAttributeString(first, a.ToString(CultureInfo.InvariantCulture));
         writer.WriteAttributeString(second, b.ToString(CultureInfo.InvariantCulture));
+        writer.WriteEndElement();
+    }
+
+    private static void WriteArrow(XmlWriter writer, string name, ShapeArrow arrow)
+    {
+        if (arrow == ShapeArrow.None)
+        {
+            return;
+        }
+
+        writer.WriteStartElement("a", name, DocxConstants.DrawingMainNamespace);
+        writer.WriteAttributeString("type", arrow switch
+        {
+            ShapeArrow.Triangle => "triangle",
+            ShapeArrow.Stealth => "stealth",
+            ShapeArrow.Diamond => "diamond",
+            ShapeArrow.Oval => "oval",
+            _ => "arrow",
+        });
         writer.WriteEndElement();
     }
 

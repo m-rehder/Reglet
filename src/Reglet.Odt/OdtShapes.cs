@@ -73,7 +73,9 @@ internal static class OdtShapes
         var outline = shape.Outline is { } line ? Hex(line) + ((int)Math.Round(shape.OutlineWidth.Points * 10)).ToString(CultureInfo.InvariantCulture) : "N";
         var dash = shape.Dash switch { ShapeDash.Dash => "D", ShapeDash.Dot => "T", _ => "S" };
         var kind = shape.Kind == ShapeKind.TextBox ? "B" : "G";
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + (centered ? "_M" : string.Empty);
+        // Arrowheads only add to the name, so a shape without them keeps the name it always had.
+        var arrows = HasArrows(shape) ? $"_A{(int)shape.StartArrow}{(int)shape.EndArrow}" : string.Empty;
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + (centered ? "_M" : string.Empty);
     }
 
     /// <summary>The graphic style name of a floating group; it holds only the wrapping and the position.</summary>
@@ -120,6 +122,11 @@ internal static class OdtShapes
 
                 writer.WriteAttributeString("svg", "stroke-color", OdtNamespaces.Svg, outline.ToString());
                 writer.WriteAttributeString("svg", "stroke-width", OdtNamespaces.Svg, Cm(shape.OutlineWidth.Points));
+                if (HasArrows(shape))
+                {
+                    WriteArrow(writer, "start", shape.StartArrow, shape.OutlineWidth.Points);
+                    WriteArrow(writer, "end", shape.EndArrow, shape.OutlineWidth.Points);
+                }
             }
             else
             {
@@ -176,6 +183,67 @@ internal static class OdtShapes
 
             OdtContentWriter.WriteFramePosition(writer, placement);
         }
+    }
+
+    /// <summary>Whether a shape draws arrowheads: a line or an open path with an outline.</summary>
+    private static bool HasArrows(DrawingShape shape)
+        => shape.Kind is ShapeKind.Line or ShapeKind.Freeform && shape.Outline is not null
+            && (shape.StartArrow != ShapeArrow.None || shape.EndArrow != ShapeArrow.None);
+
+    /// <summary>
+    /// The markers, named as LibreOffice names its own (so it shows them as its arrows), each pointing up with its tip at the
+    /// top of the view box.
+    /// </summary>
+    private static readonly (ShapeArrow Arrow, string Name, string ViewBox, string Data)[] Markers =
+    [
+        (ShapeArrow.Triangle, "Arrow", "0 0 20 30", "M10 0l-10 30h20z"),
+        (ShapeArrow.Stealth, "Arrow_20_concave", "0 0 20 30", "M10 0l10 30-10-8-10 8z"),
+        (ShapeArrow.Diamond, "Square_20_45", "0 0 20 20", "M10 0l10 10-10 10-10-10z"),
+        (ShapeArrow.Oval, "Circle", "0 0 20 20", "M10 0c5.5 0 10 4.5 10 10s-4.5 10-10 10-10-4.5-10-10 4.5-10 10-10z"),
+        (ShapeArrow.Open, "Line_20_Arrow", "0 0 20 30", "M10 0l10 28-3 2-7-20-7 20-3-2z"),
+    ];
+
+    private static void WriteArrow(XmlWriter writer, string end, ShapeArrow arrow, double lineWidth)
+    {
+        if (arrow == ShapeArrow.None)
+        {
+            return;
+        }
+
+        writer.WriteAttributeString("draw", "marker-" + end, OdtNamespaces.Draw, Markers.First(marker => marker.Arrow == arrow).Name);
+        // Three times the line, as Word draws a medium arrowhead, and no smaller than LibreOffice's default.
+        writer.WriteAttributeString("draw", "marker-" + end + "-width", OdtNamespaces.Draw, Cm(Math.Max(3 * lineWidth, 0.2 * 72 / 2.54)));
+    }
+
+    /// <summary>The markers the shapes of a document use, in <c>office:styles</c>; none when no shape has an arrowhead.</summary>
+    public static void WriteMarkerStyles(XmlWriter writer, PortableDocument document)
+    {
+        var used = Enumerate(document).Select(item => item.Shape).Where(HasArrows)
+            .SelectMany(shape => new[] { shape.StartArrow, shape.EndArrow }).ToHashSet();
+        foreach (var (arrow, name, viewBox, data) in Markers.Where(marker => used.Contains(marker.Arrow)))
+        {
+            writer.WriteStartElement("draw", "marker", OdtNamespaces.Draw);
+            writer.WriteAttributeString("draw", "name", OdtNamespaces.Draw, name);
+            writer.WriteAttributeString("svg", "viewBox", OdtNamespaces.Svg, viewBox);
+            writer.WriteAttributeString("svg", "d", OdtNamespaces.Svg, data);
+            writer.WriteEndElement();
+        }
+    }
+
+    /// <summary>The arrowhead a LibreOffice marker stands for, by its name; an unknown marker is a triangle.</summary>
+    public static ShapeArrow ArrowOf(string? marker)
+    {
+        if (string.IsNullOrEmpty(marker))
+        {
+            return ShapeArrow.None;
+        }
+
+        var name = marker.Replace("_20_", " ", StringComparison.Ordinal).ToLowerInvariant();
+        return name.Contains("circle") || name.Contains("oval") ? ShapeArrow.Oval
+            : name.Contains("diamond") || name.Contains("square 45") ? ShapeArrow.Diamond
+            : name.Contains("line arrow") || name.Contains("open") ? ShapeArrow.Open
+            : name.Contains("concave") || name.Contains("stealth") ? ShapeArrow.Stealth
+            : ShapeArrow.Triangle;
     }
 
     /// <summary>The dash patterns the outline styles refer to (relative lengths), in <c>office:styles</c>.</summary>

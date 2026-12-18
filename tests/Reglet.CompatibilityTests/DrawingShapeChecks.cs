@@ -15,6 +15,7 @@ internal static class DrawingShapeChecks
             WritesOdt();
             ReadsOdt();
             RendersPdf();
+            KeepsArrowheads();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
         }
@@ -258,6 +259,88 @@ internal static class DrawingShapeChecks
         var text = string.Join("\n", DocumentReader.ReadPdfPages(new MemoryStream(buffer.ToArray())));
         Require(text.Contains("In the header", StringComparison.Ordinal), "PDF: a text box in the header.");
         Require(text.Contains("Inline box text", StringComparison.Ordinal) && text.Contains("Body text", StringComparison.Ordinal), "PDF: the text of an inline text box and the body: " + text);
+    }
+
+    /// <summary>Arrowheads of lines and open paths: DOCX (a:headEnd, a:tailEnd), ODT (markers) and the PDF.</summary>
+    private static void KeepsArrowheads()
+    {
+        var line = new DrawingShape(ShapeKind.Line, Pt(100), Pt(50)) { Outline = Color.Black, StartArrow = ShapeArrow.Oval, EndArrow = ShapeArrow.Triangle };
+        var rising = new DrawingShape(ShapeKind.Freeform, Pt(100), Pt(50), path: new[]
+        {
+            new ShapePathStep(ShapePathCommand.MoveTo, Pt(0), Pt(50)),
+            new ShapePathStep(ShapePathCommand.LineTo, Pt(100), Pt(0)),
+        }) { Outline = Color.Black, StartArrow = ShapeArrow.Open, EndArrow = ShapeArrow.Stealth };
+        var flat = new DrawingShape(ShapeKind.Line, Pt(80), Pt(0)) { Outline = Color.Black, OutlineWidth = Pt(3), EndArrow = ShapeArrow.Diamond };
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { line, rising, flat, new Paragraph(new TextRun("After")) }));
+        static (ShapeArrow, ShapeArrow)[] Arrows(PortableDocument read)
+            => read.Sections[0].Blocks.OfType<DrawingShape>().Select(shape => (shape.StartArrow, shape.EndArrow)).ToArray();
+        var expected = new[] { (ShapeArrow.Oval, ShapeArrow.Triangle), (ShapeArrow.Open, ShapeArrow.Stealth), (ShapeArrow.None, ShapeArrow.Diamond) };
+        Throws(() => _ = new DrawingShape(ShapeKind.Line, Pt(10), Pt(0)) { EndArrow = (ShapeArrow)42 });
+
+        var docx = Write(document, new DocxDocumentWriter());
+        var documentXml = Entry(docx, "word/document.xml");
+        Require(documentXml.Contains("<a:headEnd type=\"oval\" />", StringComparison.Ordinal) && documentXml.Contains("<a:tailEnd type=\"triangle\" />", StringComparison.Ordinal),
+            "DOCX: the arrowheads are written");
+        Require(Arrows(DocumentReader.Read(new MemoryStream(docx), DocumentFormat.Docx).Document).SequenceEqual(expected), "DOCX: the arrowheads read back");
+        // A line flipped horizontally runs from its right end: its head is at the model's end.
+        var flipped = Rezip(docx, "word/document.xml", xml => xml.Replace("<a:xfrm>", "<a:xfrm flipH=\"1\" flipV=\"1\">", StringComparison.Ordinal));
+        Require(Arrows(DocumentReader.Read(new MemoryStream(flipped), DocumentFormat.Docx).Document)[0] == (ShapeArrow.Triangle, ShapeArrow.Oval), "DOCX: a flipped line swaps its ends");
+
+        var odt = Write(document, new OdtDocumentWriter());
+        Require(Entry(odt, "styles.xml").Contains("draw:name=\"Arrow\"", StringComparison.Ordinal) && Entry(odt, "content.xml").Contains("draw:marker-end=\"Arrow\"", StringComparison.Ordinal),
+            "ODT: the markers are written");
+        Require(Arrows(DocumentReader.Read(new MemoryStream(odt), DocumentFormat.Odt).Document).SequenceEqual(expected), "ODT: the arrowheads read back");
+        var reversed = Rezip(odt, "content.xml", xml => System.Text.RegularExpressions.Regex.Replace(
+            xml, "svg:x1=\"([^\"]*)\" svg:y1=\"([^\"]*)\" svg:x2=\"([^\"]*)\" svg:y2=\"([^\"]*)\"", "svg:x1=\"$3\" svg:y1=\"$4\" svg:x2=\"$1\" svg:y2=\"$2\""));
+        Require(Arrows(DocumentReader.Read(new MemoryStream(reversed), DocumentFormat.Odt).Document)[0] == (ShapeArrow.Triangle, ShapeArrow.Oval), "ODT: a line drawn backwards swaps its ends");
+
+        var pdf = Write(document, new PdfDocumentWriter());
+        var plain = Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new DrawingShape(ShapeKind.Line, Pt(100), Pt(50)) { Outline = Color.Black },
+            new DrawingShape(ShapeKind.Freeform, Pt(100), Pt(50), path: rising.Path) { Outline = Color.Black },
+            new DrawingShape(ShapeKind.Line, Pt(80), Pt(0)) { Outline = Color.Black, OutlineWidth = Pt(3) },
+            new Paragraph(new TextRun("After")),
+        })), new PdfDocumentWriter());
+        var content = PdfStreams.Decompress(pdf);
+        var without = PdfStreams.Decompress(plain);
+        // Filled heads (oval, triangle, stealth, diamond) and the open one stroked.
+        Require(content.Split(" f\n").Length - without.Split(" f\n").Length == 4 && content.Split(" S\n").Length - without.Split(" S\n").Length == 1,
+            "PDF: four filled heads and an open one: " + content);
+    }
+
+    private static byte[] Write(PortableDocument document, IDocumentWriter writer)
+    {
+        using var buffer = new MemoryStream();
+        writer.WriteAsync(document, buffer).GetAwaiter().GetResult();
+        return buffer.ToArray();
+    }
+
+    private static string Entry(byte[] package, string name)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(package));
+        using var reader = new StreamReader(zip.GetEntry(name)!.Open());
+        return reader.ReadToEnd();
+    }
+
+    private static byte[] Rezip(byte[] package, string name, Func<string, string> change)
+    {
+        using var output = new MemoryStream();
+        using (var source = new System.IO.Compression.ZipArchive(new MemoryStream(package)))
+        using (var target = new System.IO.Compression.ZipArchive(output, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var entry in source.Entries)
+            {
+                using var input = entry.Open();
+                using var copy = new MemoryStream();
+                input.CopyTo(copy);
+                var bytes = entry.FullName == name ? System.Text.Encoding.UTF8.GetBytes(change(System.Text.Encoding.UTF8.GetString(copy.ToArray()))) : copy.ToArray();
+                using var stream = target.CreateEntry(entry.FullName, entry.FullName == "mimetype" ? System.IO.Compression.CompressionLevel.NoCompression : System.IO.Compression.CompressionLevel.Optimal).Open();
+                stream.Write(bytes);
+            }
+        }
+
+        return output.ToArray();
     }
 
     private static void Throws(Action action)

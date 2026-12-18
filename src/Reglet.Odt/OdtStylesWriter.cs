@@ -99,6 +99,7 @@ internal static class OdtStylesWriter
         writer.WriteEndElement();
 
         OdtShapes.WriteDashStyles(writer);
+        OdtShapes.WriteMarkerStyles(writer, document);
         WriteHeadingStyles(writer);
         WriteNamedStyles(writer, document.Styles, document.Defaults.FontSize.Points);
         WriteNamedCharacterStyles(writer, document.CharacterStyles, document.Defaults.FontSize.Points);

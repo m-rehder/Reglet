@@ -172,6 +172,8 @@ internal static class DiagramLayout
                 Outline = shape.Outline,
                 OutlineWidth = Length.FromPoints(Math.Max(0.1, shape.OutlineWidth.Points * scale)),
                 Dash = shape.Dash,
+                StartArrow = shape.StartArrow,
+                EndArrow = shape.EndArrow,
                 Rotation = shape.Rotation,
                 AltText = shape.AltText,
             };

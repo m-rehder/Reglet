@@ -35,6 +35,28 @@ public enum ShapeDash
     Dot,
 }
 
+/// <summary>The mark at an end of a line or an open path, as Word (<c>a:headEnd</c>, <c>a:tailEnd</c>) and LibreOffice draw it.</summary>
+public enum ShapeArrow
+{
+    /// <summary>No mark: the line ends plainly.</summary>
+    None,
+
+    /// <summary>A filled triangle.</summary>
+    Triangle,
+
+    /// <summary>A filled arrowhead with a notch at its back.</summary>
+    Stealth,
+
+    /// <summary>A filled diamond.</summary>
+    Diamond,
+
+    /// <summary>A filled circle.</summary>
+    Oval,
+
+    /// <summary>An open arrowhead: two strokes.</summary>
+    Open,
+}
+
 /// <summary>The command of a <see cref="ShapePathStep"/>.</summary>
 public enum ShapePathCommand
 {
@@ -177,6 +199,15 @@ public sealed class DrawingShape : Block
 
     /// <summary>The dash pattern of the outline.</summary>
     public ShapeDash Dash { get; init; } = ShapeDash.Solid;
+
+    /// <summary>
+    /// The mark at the start of a <see cref="ShapeKind.Line"/> (its top left end) or of an open <see cref="ShapeKind.Freeform"/>
+    /// (its first point); other kinds draw none.
+    /// </summary>
+    public ShapeArrow StartArrow { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(StartArrow)); }
+
+    /// <summary>The mark at the end of a line (its bottom right end) or of an open freeform (its last point).</summary>
+    public ShapeArrow EndArrow { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(EndArrow)); }
 
     /// <summary>Rotation in degrees, clockwise.</summary>
     public double Rotation { get; init; }

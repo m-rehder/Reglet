@@ -431,6 +431,11 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
             switch (item.Kind)
             {
                 case ShapeKind.Line when item.Height.Points == 0 || item.Width.Points == 0:
+                    if (item.StartArrow != ShapeArrow.None || item.EndArrow != ShapeArrow.None)
+                    {
+                        Report("The arrowheads of a line in a positioned area");
+                    }
+
                     css.Append(item.Height.Points == 0 ? ";border-top:" : ";border-left:").Append(border ?? "1pt solid #000");
                     break;
                 case ShapeKind.Line or ShapeKind.Freeform:

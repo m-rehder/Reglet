@@ -569,7 +569,126 @@ internal sealed class PdfPageRenderer
             _content.EndPath();
         }
 
+        if (shape.StartArrow != ShapeArrow.None || shape.EndArrow != ShapeArrow.None)
+        {
+            DrawArrows(shape, width, height, x, y);
+        }
+
         _content.RestoreState();
+    }
+
+    /// <summary>
+    /// The arrowheads of a line or an open path, in the outline colour: three times the line as Word draws a medium one, at
+    /// least 0.2 cm; a diamond and a circle sit centred on the end, the others end at it.
+    /// </summary>
+    // shortcut: the line runs on to the tip under a filled head instead of stopping at its base; shorten it when thick lines show it.
+    private void DrawArrows(DrawingShape shape, double width, double height, double x, double y)
+    {
+        if (shape.Outline is not { } color || shape.Kind is not (ShapeKind.Line or ShapeKind.Freeform))
+        {
+            return;
+        }
+
+        var top = y + height;
+        var scale = shape.Width.Points > 0 ? width / shape.Width.Points : 1;
+        var lineWidth = shape.OutlineWidth.Points * (scale > 0 ? scale : 1);
+        var points = new List<(double X, double Y)>();
+        if (shape.Kind == ShapeKind.Line)
+        {
+            points.Add((x, top));
+            points.Add((x + width, y));
+        }
+        else
+        {
+            if (shape.Path!.Any(step => step.Command == ShapePathCommand.Close))
+            {
+                return;
+            }
+
+            var scaleX = shape.Width.Points > 0 ? width / shape.Width.Points : 1;
+            var scaleY = shape.Height.Points > 0 ? height / shape.Height.Points : 1;
+            (double, double) At(Length px, Length py) => (x + px.Points * scaleX, top - py.Points * scaleY);
+            foreach (var step in shape.Path!)
+            {
+                // A curve leaves and reaches its ends along its control points.
+                if (step.Command == ShapePathCommand.CubicTo)
+                {
+                    points.Add(At(step.X1, step.Y1));
+                    points.Add(At(step.X2, step.Y2));
+                }
+
+                points.Add(At(step.X, step.Y));
+            }
+        }
+
+        (double X, double Y)? Toward(IEnumerable<(double X, double Y)> rest, (double X, double Y) tip)
+            => rest.Where(point => Math.Abs(point.X - tip.X) > 1e-6 || Math.Abs(point.Y - tip.Y) > 1e-6).Select(point => ((double, double)?)point).FirstOrDefault();
+        var size = Math.Max(3 * lineWidth, 0.2 * 72 / 2.54);
+        _content.SetDash([]).SetFillColor(color).SetStrokeColor(color).SetLineWidth(lineWidth);
+        if (points.Count >= 2 && Toward(points.Skip(1), points[0]) is { } afterStart)
+        {
+            DrawArrow(shape.StartArrow, points[0], afterStart, size, lineWidth);
+        }
+
+        if (points.Count >= 2 && Toward(Enumerable.Reverse(points).Skip(1), points[^1]) is { } beforeEnd)
+        {
+            DrawArrow(shape.EndArrow, points[^1], beforeEnd, size, lineWidth);
+        }
+    }
+
+    private void DrawArrow(ShapeArrow arrow, (double X, double Y) tip, (double X, double Y) from, double size, double lineWidth)
+    {
+        if (arrow == ShapeArrow.None)
+        {
+            return;
+        }
+
+        var length = Math.Sqrt((tip.X - from.X) * (tip.X - from.X) + (tip.Y - from.Y) * (tip.Y - from.Y));
+        double ux = (tip.X - from.X) / length, uy = (tip.Y - from.Y) / length, nx = -uy, ny = ux;
+        (double, double) P(double along, double across) => (tip.X + ux * along + nx * across, tip.Y + uy * along + ny * across);
+        void Polygon(params (double X, double Y)[] corners)
+        {
+            _content.MoveTo(corners[0].X, corners[0].Y);
+            foreach (var corner in corners.Skip(1))
+            {
+                _content.LineTo(corner.X, corner.Y);
+            }
+
+            _content.ClosePath().Fill();
+        }
+
+        var half = size / 2;
+        switch (arrow)
+        {
+            case ShapeArrow.Triangle:
+                Polygon(tip, P(-size, half), P(-size, -half));
+                break;
+            case ShapeArrow.Stealth:
+                Polygon(tip, P(-size, half), P(-size * 0.6, 0), P(-size, -half));
+                break;
+            case ShapeArrow.Diamond:
+                Polygon(P(half, 0), P(0, half), P(-half, 0), P(0, -half));
+                break;
+            case ShapeArrow.Oval:
+            {
+                const double Kappa = 0.5522847498;
+                var (cx, cy, r) = (tip.X, tip.Y, half);
+                _content.MoveTo(cx + r, cy)
+                    .CurveTo(cx + r, cy + Kappa * r, cx + Kappa * r, cy + r, cx, cy + r)
+                    .CurveTo(cx - Kappa * r, cy + r, cx - r, cy + Kappa * r, cx - r, cy)
+                    .CurveTo(cx - r, cy - Kappa * r, cx - Kappa * r, cy - r, cx, cy - r)
+                    .CurveTo(cx + Kappa * r, cy - r, cx + r, cy - Kappa * r, cx + r, cy)
+                    .ClosePath().Fill();
+                break;
+            }
+
+            default:
+            {
+                var (left, right) = (P(-size, half), P(-size, -half));
+                _content.MoveTo(left.Item1, left.Item2).LineTo(tip.X, tip.Y).LineTo(right.Item1, right.Item2).Stroke();
+                break;
+            }
+        }
     }
 
     /// <summary>The layout of a formula (ADR-0031) with the metrics of the document font.</summary>

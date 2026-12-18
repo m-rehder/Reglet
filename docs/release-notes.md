@@ -12,6 +12,14 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Arrowheads on lines
+
+`DrawingShape` has `StartArrow` and `EndArrow` (`ShapeArrow.None`, `Triangle`, `Stealth`, `Diamond`, `Oval`, `Open`) for a line
+or an open freeform. DOCX reads and writes them as `a:headEnd` and `a:tailEnd`, ODT as markers named as LibreOffice names its
+own (`Arrow`, `Arrow concave`, `Square 45`, `Circle`, `Line Arrow`; another marker is read as a triangle), and the PDF draws
+them in the outline colour, three times as wide as the line and at least 0.2 cm. They used to be dropped when reading. The HTML
+writer reports them as not written.
+
 ### Text boxes from RTF
 
 The RTF reader reads a text box (`\shp` with `\shptxt`, as Word and LibreOffice write it) as a floating `DrawingShape` of

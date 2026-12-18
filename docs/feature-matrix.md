@@ -671,7 +671,9 @@ text boxes. Charts, barcodes and equations have their own sections below.
 - [x] ODT reader: custom shapes (`draw:enhanced-geometry` with equations, modifiers and arcs), polygons, polylines, connectors, relative path commands, growing text frames, frame borders, default fill and outline (`OdtShapeGeometry`, 2026-12-17)
 - [x] Readers: pictures in text boxes; lists, tables and boxes in them as paragraphs (reported; 2026-12-17)
 - [x] PDF: shapes in table cells, turned shapes in groups (2026-12-17)
-- [ ] Not read from ODT: the Office Open XML arc command `G`, stretch points, text of connectors, arrowheads, single-sided frame borders
+- [x] Arrowheads (`DrawingShape.StartArrow`/`EndArrow`, `ShapeArrow`: triangle, stealth, diamond, oval, open) of lines and open paths: DOCX `a:headEnd`/`a:tailEnd` read and written (a line flipped horizontally swaps its ends), ODT `draw:marker-start`/`-end` read by the marker's name and written with LibreOffice's names, PDF drawn in the outline colour at three times the line width, at least 0.2 cm (2026-12-18)
+- [ ] Not read from ODT: the Office Open XML arc command `G`, stretch points, text of connectors, single-sided frame borders
+- [ ] Arrowheads: no sizes (`w`/`len`), the line is not shortened under a filled head, VML arrows (`v:stroke`) are not read, HTML leaves them out (reported)
 - [x] Swift port of the ODT custom shapes and the text box content (2026-12-17)
 - [x] Tests per format and a LibreOffice check per shape kind (Word checked by eye, 2026-11-13)
 - [x] Swift port (DOCX, ODT, PDF; cross-parity document `shapes`)
