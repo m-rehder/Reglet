@@ -1719,6 +1719,11 @@ internal static class DocxPackageBuilder
         writer.WriteEndElement();
         writer.WriteEndElement();
 
+        if (shape is { Kind: not ShapeKind.TextBox, Content: not null, HasLabelPlacement: true })
+        {
+            context.Handler.Report("DOCX: the alignment and offset of the label of a line are not written; Word draws no text on a line.");
+        }
+
         if (shape.Content is { } content)
         {
             writer.WriteStartElement("wps", "txbx", WordprocessingShapeNamespace);

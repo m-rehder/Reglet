@@ -2642,11 +2642,26 @@ public sealed class OdtDocumentReader : IDocumentReader
             }
         }
 
+        var (labelX, labelY) = ((HorizontalFloatAlignment.Center, 0.0), (VerticalFloatAlignment.Center, 0.0));
         if (shapeText.Count > 0 && kind != ShapeKind.TextBox)
         {
             if (kind is ShapeKind.Line or ShapeKind.Freeform)
             {
                 content = ReadText(shapeText);
+                // The text area is the box less its padding (negative: more); the label is aligned in it.
+                double Pad(string side) => ParseLength(Look(Fo + ("padding-" + side)) ?? Look(Fo + "padding"))?.Points ?? 0;
+                labelX = Look(draw + "textarea-horizontal-align") switch
+                {
+                    "left" => (HorizontalFloatAlignment.Left, Pad("left")),
+                    "right" => (HorizontalFloatAlignment.Right, -Pad("right")),
+                    _ => (HorizontalFloatAlignment.Center, (Pad("left") - Pad("right")) / 2),
+                };
+                labelY = Look(draw + "textarea-vertical-align") switch
+                {
+                    "top" => (VerticalFloatAlignment.Top, Pad("top")),
+                    "bottom" => (VerticalFloatAlignment.Bottom, -Pad("bottom")),
+                    _ => (VerticalFloatAlignment.Center, (Pad("top") - Pad("bottom")) / 2),
+                };
             }
             else
             {
@@ -2680,6 +2695,10 @@ public sealed class OdtDocumentReader : IDocumentReader
                 Dash = dash,
                 StartArrow = startArrow,
                 EndArrow = endArrow,
+                LabelHorizontalAlignment = labelX.Item1,
+                LabelOffsetX = Length.FromPoints(labelX.Item2),
+                LabelVerticalAlignment = labelY.Item1,
+                LabelOffsetY = Length.FromPoints(labelY.Item2),
                 Rotation = place.Rotation,
                 Wrap = wrap,
                 OffsetX = hasOffset ? Length.FromPoints(place.X) : null,

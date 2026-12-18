@@ -476,7 +476,7 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
         _out.Append("</div>\n");
     }
 
-    /// <summary>The label of a line or freeform in a positioned area: centred on the middle of its box, outside the box so that it is not clipped.</summary>
+    /// <summary>The label of a line or freeform in a positioned area: aligned in its box as in the PDF, outside the box so that it is not clipped.</summary>
     private void WriteLabel(DrawingShape item)
     {
         if (item.Kind == ShapeKind.TextBox || item.Content is not { } content)
@@ -484,9 +484,12 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
             return;
         }
 
-        _out.Append("<div style=\"position:absolute;transform:translate(-50%,-50%);white-space:nowrap;left:")
-            .Append(Pt(Length.FromPoints((item.OffsetX?.Points ?? 0) + (item.Width.Points / 2))))
-            .Append(";top:").Append(Pt(Length.FromPoints((item.OffsetY?.Points ?? 0) + (item.Height.Points / 2))))
+        // The aligned edge or middle of the label at the same place in the box, moved by its offsets.
+        var (across, shiftX) = item.LabelHorizontalAlignment switch { HorizontalFloatAlignment.Left => (0.0, "0"), HorizontalFloatAlignment.Right => (1.0, "-100%"), _ => (0.5, "-50%") };
+        var (down, shiftY) = item.LabelVerticalAlignment switch { VerticalFloatAlignment.Top => (0.0, "0"), VerticalFloatAlignment.Bottom => (1.0, "-100%"), _ => (0.5, "-50%") };
+        _out.Append("<div style=\"position:absolute;transform:translate(").Append(shiftX).Append(',').Append(shiftY).Append(");white-space:nowrap;left:")
+            .Append(Pt(Length.FromPoints((item.OffsetX?.Points ?? 0) + (item.Width.Points * across) + item.LabelOffsetX.Points)))
+            .Append(";top:").Append(Pt(Length.FromPoints((item.OffsetY?.Points ?? 0) + (item.Height.Points * down) + item.LabelOffsetY.Points)))
             .Append("\">\n");
         Blocks(content);
         _out.Append("</div>\n");

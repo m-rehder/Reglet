@@ -346,10 +346,46 @@ internal static class DrawingShapeChecks
         Require(text.Contains("Yes", StringComparison.Ordinal) && text.Contains("No", StringComparison.Ordinal) && text.Contains(Long, StringComparison.Ordinal),
             "PDF: the labels are drawn whole: " + text);
 
+        // Alignment and offset, as LibreOffice's text area: kept by ODT, reported by DOCX, applied by the PDF and HTML.
+        DrawingShape Placed(HorizontalFloatAlignment across, VerticalFloatAlignment down, double dx, double dy) => new(
+            ShapeKind.Line, Pt(100), Pt(0), new Block[] { new Paragraph(new TextRun("Lbl")) })
+        {
+            Outline = Color.Black, LabelHorizontalAlignment = across, LabelVerticalAlignment = down, LabelOffsetX = Pt(dx), LabelOffsetY = Pt(dy),
+        };
+        var placed = Placed(HorizontalFloatAlignment.Left, VerticalFloatAlignment.Bottom, -3, 2.5);
+        var placedDocument = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { placed }));
+        var odt = DocumentReader.Read(new MemoryStream(Write(placedDocument, new OdtDocumentWriter())), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+        Require((odt.LabelHorizontalAlignment, odt.LabelVerticalAlignment) == (HorizontalFloatAlignment.Left, VerticalFloatAlignment.Bottom)
+            && Math.Abs(odt.LabelOffsetX.Points + 3) < 0.05 && Math.Abs(odt.LabelOffsetY.Points - 2.5) < 0.05,
+            $"ODT: the label placement reads back: {odt.LabelHorizontalAlignment} {odt.LabelVerticalAlignment} {odt.LabelOffsetX.Points} {odt.LabelOffsetY.Points}");
+        using (var docx = new MemoryStream())
+        {
+            var result = new DocxDocumentWriter().WriteAsync(placedDocument, docx).GetAwaiter().GetResult();
+            Require(result.Warnings.Any(warning => warning.Message.Contains("label", StringComparison.Ordinal)), "DOCX: the label placement is reported");
+        }
+
+        // In the PDF the label starts at the left end of the line (plus 2 pt padding, minus the offset) or ends at its right end.
+        double LabelX(DrawingShape shape)
+        {
+            var stream = PdfStreams.Decompress(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { shape })), new PdfDocumentWriter()));
+            var match = System.Text.RegularExpressions.Regex.Matches(stream[..stream.IndexOf("(Lbl) Tj", StringComparison.Ordinal)], @"([\d.]+) [\d.]+ Td")[^1];
+            return double.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var leftX = LabelX(Placed(HorizontalFloatAlignment.Left, VerticalFloatAlignment.Center, 0, 0));
+        var movedX = LabelX(placed);
+        var rightX = LabelX(Placed(HorizontalFloatAlignment.Right, VerticalFloatAlignment.Center, 0, 0));
+        Require(Math.Abs(leftX - 74) < 0.5 && Math.Abs(movedX - 71) < 0.5 && rightX > 140 && rightX < 172, $"PDF: the label placement: {leftX} {movedX} {rightX}");
+
         // In HTML the label of the bent path stands on the middle of its box, not clipped by it.
         var bent = (DrawingShape)document.Sections[0].Blocks[1];
         var area = new PositionedArea(Pt(100), Pt(50), new[] { new DrawingShape(ShapeKind.Freeform, bent.Width, bent.Height, bent.Content, bent.Path) { Outline = Color.Black, OffsetX = Pt(10), OffsetY = Pt(5) } });
         var html = System.Text.Encoding.UTF8.GetString(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { area })), new HtmlDocumentWriter()));
+        var placedHtml = System.Text.Encoding.UTF8.GetString(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new PositionedArea(Pt(120), Pt(20), new[] { new DrawingShape(ShapeKind.Line, Pt(100), Pt(0), placed.Content) { Outline = Color.Black, OffsetX = Pt(10), OffsetY = Pt(10), LabelHorizontalAlignment = HorizontalFloatAlignment.Right, LabelOffsetY = Pt(-5) } }),
+        })), new HtmlDocumentWriter()));
+        Require(placedHtml.Contains("translate(-100%,-50%);white-space:nowrap;left:110pt;top:5pt", StringComparison.Ordinal), "HTML: the label placement: " + placedHtml);
         Require(html.Contains("left:40pt;top:20pt", StringComparison.Ordinal) && html.Contains(">No<", StringComparison.Ordinal), "HTML: the label on the middle of the box: " + html);
     }
 

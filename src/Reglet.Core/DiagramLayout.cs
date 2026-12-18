@@ -174,6 +174,10 @@ internal static class DiagramLayout
                 Dash = shape.Dash,
                 StartArrow = shape.StartArrow,
                 EndArrow = shape.EndArrow,
+                LabelHorizontalAlignment = shape.LabelHorizontalAlignment,
+                LabelVerticalAlignment = shape.LabelVerticalAlignment,
+                LabelOffsetX = S(shape.LabelOffsetX),
+                LabelOffsetY = S(shape.LabelOffsetY),
                 Rotation = shape.Rotation,
                 AltText = shape.AltText,
             };

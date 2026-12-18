@@ -523,6 +523,10 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `ShapeDash Dash { get; init; }` — The dash pattern of the outline.
 - `ShapeArrow StartArrow { get; init; }` — The mark at the start of a `ShapeKind.Line` (its top left end) or of an open `ShapeKind.Freeform` (its first point); other kinds draw none.
 - `ShapeArrow EndArrow { get; init; }` — The mark at the end of a line (its bottom right end) or of an open freeform (its last point).
+- `HorizontalFloatAlignment LabelHorizontalAlignment { get; init; }` — Where the label (`DrawingShape.Content` of a line or freeform) stands across its bounding box: centred by default.
+- `VerticalFloatAlignment LabelVerticalAlignment { get; init; }` — Where the label stands up and down its bounding box: centred by default.
+- `Length LabelOffsetX { get; init; }` — Moves the label from its aligned place to the right (negative: to the left), as the padding of LibreOffice's text area does; it may move the label outside the box.
+- `Length LabelOffsetY { get; init; }` — Moves the label from its aligned place down (negative: up).
 - `double Rotation { get; init; }` — Rotation in degrees, clockwise.
 - `ImageWrap Wrap { get; init; }` — Wrapping of the text; `ImageWrap.None` is inline.
 - `HorizontalAnchor HorizontalRelativeTo { get; init; }` — What `DrawingShape.OffsetX` or `DrawingShape.HorizontalAlignment` of a floating object counts from; the column by default.

@@ -439,9 +439,23 @@ internal sealed class PdfBlockRenderer
         }
         else if (shape.Content is { } content)
         {
-            // The label of a line, as wide as its longest line, centred on the middle of the box as LibreOffice centres it (also on a bent connector).
+            // The label of a line, as wide as its longest line, aligned in the box as LibreOffice aligns it (also on a bent connector);
+            // its offsets shrink with a shape drawn smaller.
             var (labelWidth, labelHeight) = MeasureLabel(content, 2);
-            DrawTextBoxContent(content, labelWidth, labelHeight, x + ((width - labelWidth) / 2), y + ((height - labelHeight) / 2), 2);
+            var scale = shape.Width.Points > 0 ? width / shape.Width.Points : shape.Height.Points > 0 ? height / shape.Height.Points : 1;
+            var left = x + (shape.LabelOffsetX.Points * scale) + shape.LabelHorizontalAlignment switch
+            {
+                HorizontalFloatAlignment.Left => 0,
+                HorizontalFloatAlignment.Right => width - labelWidth,
+                _ => (width - labelWidth) / 2,
+            };
+            var bottom = y - (shape.LabelOffsetY.Points * scale) + shape.LabelVerticalAlignment switch
+            {
+                VerticalFloatAlignment.Top => height - labelHeight,
+                VerticalFloatAlignment.Bottom => 0,
+                _ => (height - labelHeight) / 2,
+            };
+            DrawTextBoxContent(content, labelWidth, labelHeight, left, bottom, 2);
         }
 
         if (shape.Rotation != 0)

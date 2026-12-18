@@ -18,6 +18,9 @@ A `DrawingShape` of kind `Line` or `Freeform` may now hold `Content`: its label,
 box as LibreOffice draws the text of a connector (the PDF measures its lines; HTML places it beside the line in a positioned area). The ODT reader reads the text of lines, connectors, measure lines, paths,
 polylines and polygons as the label (it used to report the text of a line as not mapped and turned a path with text into a
 rectangular text box); the DOCX reader reads the text of a line or a custom path the same way. Both writers write it back.
+`LabelHorizontalAlignment`, `LabelVerticalAlignment`, `LabelOffsetX` and `LabelOffsetY` place the label elsewhere in the box, as
+LibreOffice's text area alignment and padding do; ODT reads and writes them, the PDF and HTML apply them, DOCX reports them as
+not written.
 
 ### Arrowheads on lines
 

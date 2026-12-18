@@ -215,6 +215,33 @@ public sealed class DrawingShape : Block
     /// <summary>The mark at the end of a line (its bottom right end) or of an open freeform (its last point).</summary>
     public ShapeArrow EndArrow { get; init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(EndArrow)); }
 
+    /// <summary>Where the label (<see cref="Content"/> of a line or freeform) stands across its bounding box: centred by default.</summary>
+    public HorizontalFloatAlignment LabelHorizontalAlignment
+    {
+        get;
+        init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(LabelHorizontalAlignment));
+    } = HorizontalFloatAlignment.Center;
+
+    /// <summary>Where the label stands up and down its bounding box: centred by default.</summary>
+    public VerticalFloatAlignment LabelVerticalAlignment
+    {
+        get;
+        init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(LabelVerticalAlignment));
+    } = VerticalFloatAlignment.Center;
+
+    /// <summary>
+    /// Moves the label from its aligned place to the right (negative: to the left), as the padding of LibreOffice's text area
+    /// does; it may move the label outside the box.
+    /// </summary>
+    public Length LabelOffsetX { get; init => field = double.IsFinite(value.Points) ? value : throw new ArgumentOutOfRangeException(nameof(LabelOffsetX)); }
+
+    /// <summary>Moves the label from its aligned place down (negative: up).</summary>
+    public Length LabelOffsetY { get; init => field = double.IsFinite(value.Points) ? value : throw new ArgumentOutOfRangeException(nameof(LabelOffsetY)); }
+
+    /// <summary>Whether the label stands elsewhere than on the middle of the box.</summary>
+    internal bool HasLabelPlacement => LabelHorizontalAlignment != HorizontalFloatAlignment.Center || LabelVerticalAlignment != VerticalFloatAlignment.Center
+        || LabelOffsetX.Points != 0 || LabelOffsetY.Points != 0;
+
     /// <summary>Rotation in degrees, clockwise.</summary>
     public double Rotation { get; init; }
 

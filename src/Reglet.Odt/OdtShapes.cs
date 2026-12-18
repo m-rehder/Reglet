@@ -75,8 +75,13 @@ internal static class OdtShapes
         var kind = shape.Kind == ShapeKind.TextBox ? "B" : "G";
         // Arrowheads only add to the name, so a shape without them keeps the name it always had.
         var arrows = HasArrows(shape) ? $"_A{(int)shape.StartArrow}{(int)shape.EndArrow}" : string.Empty;
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + (centered ? "_M" : string.Empty);
+        var label = HasLabelPlacement(shape)
+            ? FormattableString.Invariant($"_L{(int)shape.LabelHorizontalAlignment}{(int)shape.LabelVerticalAlignment}_{Math.Round(shape.LabelOffsetX.Points * 100)}_{Math.Round(shape.LabelOffsetY.Points * 100)}")
+            : string.Empty;
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + (centered ? "_M" : string.Empty);
     }
+
+    private static bool HasLabelPlacement(DrawingShape shape) => shape is { Kind: not ShapeKind.TextBox, Content: not null, HasLabelPlacement: true };
 
     /// <summary>The graphic style name of a floating group; it holds only the wrapping and the position.</summary>
     public static string GroupStyleName(IShapeGroup group) => "PDGroup_" + WrapName(group.Wrap, group.Placement);
@@ -134,6 +139,20 @@ internal static class OdtShapes
             }
 
             writer.WriteAttributeString("draw", "shadow", OdtNamespaces.Draw, "hidden");
+            if (HasLabelPlacement(shape))
+            {
+                // The text area is the box less the padding, so an offset is padding on the aligned side (half on each side when centred).
+                writer.WriteAttributeString("draw", "textarea-horizontal-align", OdtNamespaces.Draw, shape.LabelHorizontalAlignment.ToString().ToLowerInvariant());
+                writer.WriteAttributeString("draw", "textarea-vertical-align", OdtNamespaces.Draw, shape.LabelVerticalAlignment == VerticalFloatAlignment.Center ? "middle" : shape.LabelVerticalAlignment.ToString().ToLowerInvariant());
+                var (dx, dy) = (shape.LabelOffsetX.Points, shape.LabelOffsetY.Points);
+                var (left, right) = shape.LabelHorizontalAlignment switch { HorizontalFloatAlignment.Left => (dx, 0), HorizontalFloatAlignment.Right => (0, -dx), _ => (dx, -dx) };
+                var (top, bottom) = shape.LabelVerticalAlignment switch { VerticalFloatAlignment.Top => (dy, 0), VerticalFloatAlignment.Bottom => (0, -dy), _ => (dy, -dy) };
+                foreach (var (side, value) in new[] { ("left", left), ("right", right), ("top", top), ("bottom", bottom) })
+                {
+                    writer.WriteAttributeString("fo", "padding-" + side, OdtNamespaces.Fo, Cm(value));
+                }
+            }
+
             if (shape.Kind == ShapeKind.TextBox)
             {
                 writer.WriteAttributeString("draw", "auto-grow-height", OdtNamespaces.Draw, "false");
