@@ -275,6 +275,13 @@ internal sealed class OdtParagraphStyles
                     }
 
                     break;
+                case TableOfContents { Entries: { } entries }:
+                    foreach (var key in Enumerate(entries, spacing, breaks, styles, sourceStyles))
+                    {
+                        yield return key;
+                    }
+
+                    break;
                 case DrawingShape { Content: { } content }:
                     using (spacing.EnterCompact())
                     {

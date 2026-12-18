@@ -9,6 +9,10 @@ level, is written with LibreOffice's `loext:num-list-format` as well, and legal 
 `loext:is-legal`; the ODT reader reads both. They came back as "1.1", as the level's own number, and without legal numbering;
 LibreOffice shows them as written. Documents whose labels ODF keeps are written as before.
 
+The ODT writer writes the stored entries of a table of contents (`TableOfContents.Entries`), with their numbers, page numbers
+and links, as DOCX and RTF do; it built the entries from the `Heading` blocks instead, so contents over headings in styles of
+their own came back empty.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

@@ -873,7 +873,8 @@ internal static class OdtContentWriter
                 WriteTableBlock(writer, table, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields);
                 break;
             case TableOfContents toc:
-                WriteTableOfContents(writer, toc, paragraphStyles, xmlBehavior);
+                WriteTableOfContents(writer, toc, paragraphStyles, xmlBehavior,
+                    entry => WriteBlock(writer, entry, textStyles, paragraphStyles, images, availableWidth, xmlBehavior, state, numbering, fields));
                 break;
             case TableOfFigures figures:
                 WriteTableOfFigures(writer, figures, paragraphStyles, xmlBehavior);
@@ -1553,7 +1554,8 @@ internal static class OdtContentWriter
         XmlWriter writer,
         TableOfContents toc,
         OdtParagraphStyles paragraphStyles,
-        InvalidXmlCharacterBehavior xmlBehavior)
+        InvalidXmlCharacterBehavior xmlBehavior,
+        Action<Block> writeEntry)
     {
         writer.WriteStartElement("text", "table-of-content", OdtNamespaces.Text);
         writer.WriteAttributeString("text", "name", OdtNamespaces.Text, "TOC");
@@ -1567,14 +1569,25 @@ internal static class OdtContentWriter
             WriteTocParagraph(writer, "TOCHeading", toc.Title!, xmlBehavior);
         }
 
-        foreach (var (level, text) in paragraphStyles.Headings)
+        if (toc.Entries is { Count: > 0 } entries)
         {
-            if (level > toc.MaxLevel)
+            // The entries the source showed, with their numbers, page numbers and links, as DOCX and RTF write them.
+            foreach (var entry in entries)
             {
-                continue;
+                writeEntry(entry);
             }
+        }
+        else
+        {
+            foreach (var (level, text) in paragraphStyles.Headings)
+            {
+                if (level > toc.MaxLevel)
+                {
+                    continue;
+                }
 
-            WriteTocParagraph(writer, "TOC" + Math.Min(level, 6).ToString(CultureInfo.InvariantCulture), text, xmlBehavior);
+                WriteTocParagraph(writer, "TOC" + Math.Min(level, 6).ToString(CultureInfo.InvariantCulture), text, xmlBehavior);
+            }
         }
 
         writer.WriteEndElement();

@@ -274,6 +274,13 @@ internal static class OdtAutomaticStyles
                     }
 
                     break;
+                case TableOfContents { Entries: { } entries }:
+                    foreach (var entry in EnumerateTextRuns(entries))
+                    {
+                        yield return entry;
+                    }
+
+                    break;
             }
         }
     }

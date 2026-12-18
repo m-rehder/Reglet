@@ -15,6 +15,7 @@ internal static class CorpusFindingChecks
             ReadsRowsAndCellsInContentControls();
             ReadsOdtWithDamagedMeta();
             ReadsBodyOutlineLevelAsBodyText();
+            WritesOdtContentsEntries();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -509,6 +510,21 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void WritesOdtContentsEntries()
+    {
+        // The ODT writer built the entries from the Heading blocks and dropped the stored ones: contents over headings in
+        // styles of their own came back empty, and numbers and page numbers of the entries were lost.
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new TableOfContents { Title = "Contents", Entries = [new Paragraph(new TextRun("1\tChapter in its own style\t5")), new Paragraph(new TextRun("2\tSecond\t9"))] },
+            new Paragraph(new TextRun("Chapter in its own style")),
+        }));
+        var back = DocumentReader.Read(new MemoryStream(Write(document, DocumentFormat.Odt)), DocumentFormat.Odt).Document;
+        var entries = back.Sections[0].Blocks.OfType<TableOfContents>().Single().Entries ?? [];
+        Require(entries.Select(entry => string.Concat(entry.Inlines.OfType<TextRun>().Select(run => run.Text))).SequenceEqual(["1\tChapter in its own style\t5", "2\tSecond\t9"]),
+            "ODT keeps the stored entries of a table of contents: " + string.Join(" | ", entries.Select(entry => string.Concat(entry.Inlines.OfType<TextRun>().Select(run => run.Text)))));
     }
 
     private static void ReadsBodyOutlineLevelAsBodyText()
