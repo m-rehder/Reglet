@@ -12,6 +12,13 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Labels on lines and connectors
+
+A `DrawingShape` of kind `Line` or `Freeform` may now hold `Content`: its label, drawn centred on the middle of its bounding
+box as LibreOffice draws the text of a connector. The ODT reader reads the text of lines, connectors, measure lines, paths,
+polylines and polygons as the label (it used to report the text of a line as not mapped and turned a path with text into a
+rectangular text box); the DOCX reader reads the text of a line or a custom path the same way. Both writers write it back.
+
 ### Arrowheads on lines
 
 `DrawingShape` has `StartArrow` and `EndArrow` (`ShapeArrow.None`, `Triangle`, `Stealth`, `Diamond`, `Oval`, `Open`) for a line

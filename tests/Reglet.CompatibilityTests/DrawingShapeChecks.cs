@@ -16,6 +16,7 @@ internal static class DrawingShapeChecks
             ReadsOdt();
             RendersPdf();
             KeepsArrowheads();
+            KeepsLabels();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
         }
@@ -68,6 +69,7 @@ internal static class DrawingShapeChecks
         Throws(() => new DrawingShape(ShapeKind.TextBox, Pt(10), Pt(10), new Block[] { new PageBreak() }));
         Throws(() => new DrawingShape(ShapeKind.Freeform, Pt(10), Pt(10), path: new[] { new ShapePathStep(ShapePathCommand.LineTo, Pt(1), Pt(1)) }));
         Throws(() => new DrawingShape(ShapeKind.Rectangle, Pt(10), Pt(10)) { OutlineWidth = Pt(0) });
+        Throws(() => new DrawingShape(ShapeKind.Ellipse, Pt(10), Pt(10), new Block[] { new Paragraph(new TextRun("No label")) }));
     }
 
     private static string Part(byte[] package, string name)
@@ -308,6 +310,34 @@ internal static class DrawingShapeChecks
         static int Ops(string stream, string op) => stream.Split('\n').Count(line => line.Trim() == op || line.EndsWith(" " + op, StringComparison.Ordinal));
         Require(Ops(content, "f") - Ops(without, "f") == 4 && Ops(content, "S") - Ops(without, "S") == 1,
             "PDF: four filled heads and an open one: " + content);
+    }
+
+    /// <summary>The label of a line or an open path (the text of an ODT connector): DOCX, ODT and the PDF.</summary>
+    private static void KeepsLabels()
+    {
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[]
+        {
+            new DrawingShape(ShapeKind.Line, Pt(0), Pt(40), new Block[] { new Paragraph(new TextRun("Yes")) }) { Outline = Color.Black, EndArrow = ShapeArrow.Triangle },
+            new DrawingShape(ShapeKind.Freeform, Pt(60), Pt(30), new Block[] { new Paragraph(new TextRun("No")) }, new[]
+            {
+                new ShapePathStep(ShapePathCommand.MoveTo, Pt(0), Pt(0)),
+                new ShapePathStep(ShapePathCommand.LineTo, Pt(60), Pt(0)),
+                new ShapePathStep(ShapePathCommand.LineTo, Pt(60), Pt(30)),
+            }) { Outline = Color.Black },
+            new Paragraph(new TextRun("After")),
+        }));
+        static string[] Labels(PortableDocument read) => read.Sections[0].Blocks.OfType<DrawingShape>()
+            .Select(shape => $"{shape.Kind}:{string.Concat(shape.Content?.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<TextRun>()).Select(run => run.Text) ?? [])}").ToArray();
+        string[] expected = ["Line:Yes", "Freeform:No"];
+        foreach (var (writer, format) in new (IDocumentWriter, DocumentFormat)[] { (new DocxDocumentWriter(), DocumentFormat.Docx), (new OdtDocumentWriter(), DocumentFormat.Odt) })
+        {
+            var read = DocumentReader.Read(new MemoryStream(Write(document, writer)), format);
+            Require(Labels(read.Document).SequenceEqual(expected), $"{format}: the labels read back: " + string.Join("|", Labels(read.Document)));
+            Require(!read.Warnings.Any(), $"{format}: no warning: " + string.Join("|", read.Warnings.Select(warning => warning.Message)));
+        }
+
+        var text = string.Join("\n", DocumentReader.ReadPdfPages(new MemoryStream(Write(document, new PdfDocumentWriter()))));
+        Require(text.Contains("Yes", StringComparison.Ordinal) && text.Contains("No", StringComparison.Ordinal), "PDF: the labels are drawn: " + text);
     }
 
     private static byte[] Write(PortableDocument document, IDocumentWriter writer)

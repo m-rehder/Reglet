@@ -99,7 +99,10 @@ public sealed class DrawingShape : Block
     /// <param name="kind">The kind.</param>
     /// <param name="width">The width of the bounding box (may be zero for a vertical line).</param>
     /// <param name="height">The height of the bounding box (may be zero for a horizontal line).</param>
-    /// <param name="content">The paragraphs, headings and form fields of a <see cref="ShapeKind.TextBox"/>; null for another kind.</param>
+    /// <param name="content">
+    /// The paragraphs, headings and form fields of a <see cref="ShapeKind.TextBox"/>; the label of a <see cref="ShapeKind.Line"/>
+    /// or <see cref="ShapeKind.Freeform"/>, or null; null for another kind.
+    /// </param>
     /// <param name="path">The steps of a <see cref="ShapeKind.Freeform"/>; null for another kind.</param>
     /// <exception cref="ArgumentOutOfRangeException">The kind is unknown or a size is negative or not finite.</exception>
     /// <exception cref="ArgumentException">
@@ -123,9 +126,9 @@ public sealed class DrawingShape : Block
             throw new ArgumentException("Only a line may have a size of zero in one direction.");
         }
 
-        if ((content is not null) != (kind == ShapeKind.TextBox))
+        if (kind == ShapeKind.TextBox ? content is null : content is not null && kind is not (ShapeKind.Line or ShapeKind.Freeform))
         {
-            throw new ArgumentException("Only a text box has content, and a text box needs it.", nameof(content));
+            throw new ArgumentException("A text box needs content; only a line or freeform may have it as a label.", nameof(content));
         }
 
         if ((path is not null) != (kind == ShapeKind.Freeform))
@@ -142,7 +145,7 @@ public sealed class DrawingShape : Block
             // A form field in a text box places it in a positioned area (ADR-0051).
             if (Content.Any(block => block is not (Paragraph or Heading or FormField)))
             {
-                throw new ArgumentException("A text box holds paragraphs, headings and form fields only.", nameof(content));
+                throw new ArgumentException("A text box or label holds paragraphs, headings and form fields only.", nameof(content));
             }
         }
 
@@ -169,7 +172,10 @@ public sealed class DrawingShape : Block
     /// <summary>The height of the bounding box.</summary>
     public Length Height { get; }
 
-    /// <summary>The paragraphs of a text box; null for another kind.</summary>
+    /// <summary>
+    /// The paragraphs of a text box, or the label of a line or freeform: text centred on the middle of its bounding box, as
+    /// LibreOffice draws the text of a connector. Null for a shape without text.
+    /// </summary>
     public IReadOnlyList<Block>? Content { get; }
 
     /// <summary>The path of a freeform; null for another kind.</summary>

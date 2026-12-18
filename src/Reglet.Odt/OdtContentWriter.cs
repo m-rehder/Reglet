@@ -1232,9 +1232,8 @@ internal static class OdtContentWriter
             writer.WriteAttributeString("svg", "d", OdtNamespaces.Svg, data);
         }
 
-        if (shape.Kind == ShapeKind.TextBox)
+        void WriteContent()
         {
-            writer.WriteStartElement("draw", "text-box", OdtNamespaces.Draw);
             var listDepth = state.ListDepth;
             state.ListDepth = 0; // the lists of a box are its own
             using (paragraphStyles.Spacing.EnterCompact())
@@ -1246,7 +1245,12 @@ internal static class OdtContentWriter
             }
 
             state.ListDepth = listDepth;
+        }
 
+        if (shape.Kind == ShapeKind.TextBox)
+        {
+            writer.WriteStartElement("draw", "text-box", OdtNamespaces.Draw);
+            WriteContent();
             writer.WriteEndElement();
         }
 
@@ -1255,6 +1259,12 @@ internal static class OdtContentWriter
             var altText = XmlText.Clean(shape.AltText, xmlBehavior);
             writer.WriteElementString("svg", "title", OdtNamespaces.Svg, altText);
             writer.WriteElementString("svg", "desc", OdtNamespaces.Svg, altText);
+        }
+
+        // The label of a line or path is its own text, after the title (ODF 10.3.1).
+        if (shape.Kind != ShapeKind.TextBox && shape.Content is not null)
+        {
+            WriteContent();
         }
 
         writer.WriteEndElement();

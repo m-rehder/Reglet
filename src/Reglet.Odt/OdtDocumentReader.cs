@@ -2527,7 +2527,29 @@ public sealed class OdtDocumentReader : IDocumentReader
             shapeText.Clear();
         }
 
-        if (shape == "frame" || shapeText.Count > 0 && shape is not ("line" or "connector" or "measure") && place is { Width: > 0, Height: > 0 })
+        List<Block> ReadText(IEnumerable<XElement> children)
+        {
+            var blocks = new List<Block>();
+            foreach (var child in children)
+            {
+                var read = new List<Block>();
+                ReadBlock(context, child, read);
+                // A picture at the start of a paragraph, as in a frame with a caption, stands above the text.
+                var above = child.Nodes().FirstOrDefault() is XElement first && (IsDrawing(first) || first.Name.LocalName == "a" && first.Name.Namespace == OdtNamespaces.Draw);
+                blocks.AddRange(above ? read.OrderBy(block => block is ImageBlock ? 0 : 1) : read);
+            }
+
+            var flat = TextBoxContent.Flatten(blocks, out var simplified);
+            if (simplified)
+            {
+                Warn(warnings, "ODT: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
+            }
+
+            return flat;
+        }
+
+        // The text of a line or a path is its label (a path of the model has no text box).
+        if (shape == "frame" || shapeText.Count > 0 && shape is not ("line" or "connector" or "measure" or "path" or "polyline" or "polygon") && place is { Width: > 0, Height: > 0 })
         {
             // A shape with text is a text box, as in DOCX; the model has text in no other outline.
             kind = ShapeKind.TextBox;
@@ -2541,21 +2563,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 Warn(warnings, "ODT: a shape with text is read as a rectangular text box.");
             }
 
-            var blocks = new List<Block>();
-            foreach (var child in element.Element(draw + "text-box")?.Elements() ?? shapeText)
-            {
-                var read = new List<Block>();
-                ReadBlock(context, child, read);
-                // A picture at the start of a paragraph, as in a frame with a caption, stands above the text.
-                var above = child.Nodes().FirstOrDefault() is XElement first && (IsDrawing(first) || first.Name.LocalName == "a" && first.Name.Namespace == OdtNamespaces.Draw);
-                blocks.AddRange(above ? read.OrderBy(block => block is ImageBlock ? 0 : 1) : read);
-            }
-
-            content = TextBoxContent.Flatten(blocks, out var simplified);
-            if (simplified)
-            {
-                Warn(warnings, "ODT: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
-            }
+            content = ReadText(element.Element(draw + "text-box")?.Elements() ?? shapeText);
 
             if (shape == "frame" && element.Attribute(svg + "width") is null)
             {
@@ -2571,11 +2579,6 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
         else
         {
-            if (shapeText.Count > 0)
-            {
-                Warn(warnings, "ODT: the text of a line is not mapped when reading.");
-            }
-
             switch (shape)
             {
                 case "ellipse" or "circle":
@@ -2636,6 +2639,18 @@ public sealed class OdtDocumentReader : IDocumentReader
                     }
 
                     break;
+            }
+        }
+
+        if (shapeText.Count > 0 && kind != ShapeKind.TextBox)
+        {
+            if (kind is ShapeKind.Line or ShapeKind.Freeform)
+            {
+                content = ReadText(shapeText);
+            }
+            else
+            {
+                Warn(warnings, "ODT: the text of a shape without a size is not mapped when reading.");
             }
         }
 

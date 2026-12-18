@@ -433,9 +433,17 @@ internal sealed class PdfBlockRenderer
         }
 
         _page.DrawShape(shape, width, height, x, y);
-        if (shape.Content is { } content)
+        if (shape.Kind == ShapeKind.TextBox)
         {
-            DrawTextBoxContent(content, width, height, x, y, inset ?? 4);
+            DrawTextBoxContent(shape.Content!, width, height, x, y, inset ?? 4);
+        }
+        else if (shape.Content is { } content)
+        {
+            // The label of a line: a box around the middle, wide enough for a short label beside a vertical line.
+            // shortcut: the box is at least 144 pt wide and its height estimated; measure the text when long labels are cut off.
+            var labelWidth = Math.Max(width, 144);
+            var labelHeight = TextBoxContent.EstimateHeight(content, labelWidth - 4, _defaults.FontSize) + 4;
+            DrawTextBoxContent(content, labelWidth, labelHeight, x + ((width - labelWidth) / 2), y + ((height - labelHeight) / 2), 2);
         }
 
         if (shape.Rotation != 0)
@@ -2338,7 +2346,7 @@ internal sealed class PdfBlockRenderer
                     var shapeHeight = shape.Height.Points * shapeScale;
                     lines.Add(new CellLine(null, shapeWidth, Math.Max(1, shapeHeight), (x, top) => DrawTurnedShape(shape, shapeWidth, shapeHeight, x, top - shapeHeight))
                     {
-                        Figure = shape.Content is null,
+                        Figure = shape.Kind != ShapeKind.TextBox,
                         AltText = shape.AltText,
                     });
                     break;

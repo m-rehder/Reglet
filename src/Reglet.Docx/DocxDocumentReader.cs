@@ -2738,7 +2738,9 @@ public sealed class DocxDocumentReader : IDocumentReader
             var preset = spPr?.Element(A + "prstGeom")?.Attribute("prst")?.Value;
             var custom = spPr?.Element(A + "custGeom")?.Element(A + "pathLst")?.Element(A + "path");
 
-            ShapeKind? kind = content is not null ? ShapeKind.TextBox : custom is not null ? ShapeKind.Freeform : preset switch
+            // The text of a line or a custom path is its label.
+            ShapeKind? kind = content is not null && custom is null && preset is not ("line" or "straightConnector1") ? ShapeKind.TextBox
+                : custom is not null ? ShapeKind.Freeform : preset switch
             {
                 "rect" => ShapeKind.Rectangle,
                 "roundRect" => ShapeKind.RoundRectangle,
@@ -2818,10 +2820,10 @@ public sealed class DocxDocumentReader : IDocumentReader
             var rotation = long.TryParse(spPr?.Element(A + "xfrm")?.Attribute("rot")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rot)
                 ? rot / 60000.0 : 0;
             var placement = ImagePlacement(anchor);
-            if (blocks is not null && fill is null && outline is null && rotation == 0 && placement.OffsetX is { } at
+            if (kind == ShapeKind.TextBox && fill is null && outline is null && rotation == 0 && placement.OffsetX is { } at
                 && wsp.Element(Wps + "bodyPr")?.Attribute("wrap")?.Value == "none")
             {
-                (width, placement) = FitUnwrapped(blocks, width.Value, at.Points, placement);
+                (width, placement) = FitUnwrapped(blocks!, width.Value, at.Points, placement);
             }
 
             try
