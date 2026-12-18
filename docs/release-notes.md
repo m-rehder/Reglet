@@ -12,6 +12,11 @@ the tracks and the items. A row moves to the next page whole when it fits there,
 breaks of items apply to their row. The text keeps the order of the document. `subgrid` is reported and not applied.
 `place-content`, `place-items` and `place-self` also apply to flexbox.
 
+### Pictures written once
+
+- A picture that stands twice in a document, as two `ImageBlock`s or two `<img>` with the same data, is written once into the PDF;
+  it was written for each.
+
 ### CSS fallbacks in HTML
 
 - **Fixed:** an invalid or unsupported value no longer takes away the valid one before it: `width: 300px; width: min(100%, 20em)`

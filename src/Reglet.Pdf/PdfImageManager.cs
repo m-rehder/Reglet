@@ -19,6 +19,10 @@ internal sealed class PdfImageManager
     private readonly bool _pdfA;
     private readonly Dictionary<ImageBlock, PdfImageHandle> _images = new();
 
+    // The resource of each picture written, by its type and bytes: two blocks of one picture (an image that stands twice in an
+    // HTML document) share it.
+    private readonly Dictionary<string, string> _written = new(StringComparer.Ordinal);
+
     public PdfImageManager(PdfFileWriter file, PdfResourceManager resources, ResourceLimits limits, UnsupportedFeatureHandler handler, bool pdfA = false)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -43,19 +47,24 @@ internal sealed class PdfImageManager
 
         var (width, height) = ImageLayout.Resolve(image);
         Check(image);
-        var objectNumber = _file.ReserveObject();
         var data = image.RawData;
-
-        if (image.MediaType == ImageMediaType.Jpeg)
+        var key = image.MediaType + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data.Span));
+        if (!_written.TryGetValue(key, out var resourceName))
         {
-            WriteJpeg(objectNumber, data.Span);
-        }
-        else
-        {
-            WritePng(objectNumber, data.Span);
+            var objectNumber = _file.ReserveObject();
+            if (image.MediaType == ImageMediaType.Jpeg)
+            {
+                WriteJpeg(objectNumber, data.Span);
+            }
+            else
+            {
+                WritePng(objectNumber, data.Span);
+            }
+
+            resourceName = _resources.AddImage($"image:{_written.Count + 1}", objectNumber);
+            _written[key] = resourceName;
         }
 
-        var resourceName = _resources.AddImage($"image:{_images.Count + 1}", objectNumber);
         var handle = new PdfImageHandle(resourceName, width.Points, height.Points);
         _images[image] = handle;
         return handle;

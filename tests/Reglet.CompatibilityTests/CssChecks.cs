@@ -337,6 +337,18 @@ internal static class CssChecks
         var below = Enumerable.Range(50, 150).First(y => page.Is(100, y, 255, 0, 0));
         Require(page.Is(91, below + 5, 255, 0, 0) && page.Is(88, below + 5, 255, 255, 255), "block image centred");
         Require(result.Warnings.Count == 0, "no warnings");
+
+        // The same picture twice is written once; another one keeps its own colour.
+        static int Images(byte[] pdf) => System.Text.RegularExpressions.Regex.Count(System.Text.Encoding.Latin1.GetString(pdf), "/Subtype /Image");
+        for (var i = 0; i < 16; i++)
+        {
+            (pixels[i * 4], pixels[i * 4 + 2]) = (0, 255);
+        }
+
+        var blue = Convert.ToBase64String(PngEncoder.Encode(4, 4, pixels, alpha: false));
+        var two = Write($"<style>{Square} img {{ display: block; width: 40pt }}</style><img src='data:image/png;base64,{png}'><p><img src='data:image/png;base64,{blue}'>").Pdf;
+        Require(Images(pdf) == 1 && Images(two) == 2 && Page(two).Is(20, 20, 255, 0, 0) && Page(two).Is(20, 60, 0, 0, 255),
+            $"one picture once, two pictures each in its colour: {Images(pdf)}, {Images(two)}");
         var (missing, missingResult) = Write("<img src='https://example.com/a.png' alt='Alt text'>");
         Require(Texts(missing)[0].Contains("Alt text", StringComparison.Ordinal) && missingResult.Warnings.Any(w => w.Message.Contains("data: URI", StringComparison.Ordinal)), "remote image: alt text and a warning");
     }
