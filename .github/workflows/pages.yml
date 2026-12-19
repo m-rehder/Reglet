@@ -1,12 +1,12 @@
 name: Pages
 
-# The website in site/ (static HTML, no build step) published on GitHub Pages, which exists on GitHub only:
+# The website in site/ (static HTML) plus the browser converter (apps/Reglet.Converter, published to /convert/) on GitHub Pages, which exists on GitHub only:
 # Forgejo reads .github/workflows too, so the job runs only on github.com (and Forgejo ignores a job with a
 # permissions block anyway).
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', 'apps/Reglet.Converter/**', 'src/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 concurrency:
@@ -22,6 +22,17 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      # Trimmed publish; GitHub Pages compresses on the fly, so no .br/.gz copies. The app lives under /Reglet/convert/.
+      - name: Converter
+        run: |
+          dotnet publish apps/Reglet.Converter -c Release -o "$RUNNER_TEMP/converter" -p:CompressionEnabled=false
+          cp -r "$RUNNER_TEMP/converter/wwwroot" site/convert
+          sed -i 's|<base href="/" />|<base href="/Reglet/convert/" />|' site/convert/index.html
+          grep -q '<base href="/Reglet/convert/" />' site/convert/index.html
+          du -sh site/convert/_framework
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
