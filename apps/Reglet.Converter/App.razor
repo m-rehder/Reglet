@@ -1,0 +1,138 @@
+@inject IJSRuntime JS
+
+<header class="top">
+  <a class="brand" href="https://m-rehder.github.io/Reglet/"><img src="reglet-128.png" width="28" height="28" alt="">Reglet</a>
+  <span class="product">Converter</span>
+  <span class="private"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.6 8 11 4.6-1.4 8-6 8-11V5l-8-3Z"/></svg>Runs locally – files never leave your computer</span>
+</header>
+
+<main class="@(_name is null ? "start" : "loaded")">
+  @if (_name is null)
+  {
+    <h1>Convert documents in your browser</h1>
+    <p class="lead">Word, LibreOffice, PDF, RTF, HTML and Markdown – read, preview and save in another format.</p>
+  }
+
+  <div class="toolbar">
+    <label class="drop" id="drop">
+      <InputFile OnChange="LoadAsync" accept=".docx,.doc,.odt,.pdf,.rtf,.html,.htm,.md,.markdown,.txt,.xml" />
+      @if (_name is null)
+      {
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3"/></svg>
+        <strong>Drop a document here</strong>
+        <span>or <u>choose a file</u></span>
+        <span class="chips">@foreach (var f in Sources) { <span>@f</span> }</span>
+      }
+      else
+      {
+        <span class="badge">@Path.GetExtension(_name).TrimStart('.').ToUpperInvariant()</span>
+        <span class="file"><strong title="@_name">@_name</strong><small>@_size · drop or click to change</small></span>
+      }
+    </label>
+
+    @if (_name is not null)
+    {
+      <fieldset class="targets" disabled="@(_document is null || _busy)">
+        <legend>Save as</legend>
+        @foreach (var (format, label, _) in Targets)
+        {
+          <label><input type="radio" name="target" checked="@(_target == format)" @onchange="() => _target = format" />@label</label>
+        }
+      </fieldset>
+      <button class="primary" @onclick="DownloadAsync" disabled="@(_document is null || _busy)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Download
+      </button>
+    }
+  </div>
+
+  @if (_error is not null)
+  {
+    <p class="message error" role="alert">@_error</p>
+  }
+  else if (_status.Length > 0)
+  {
+    <p class="message" aria-live="polite">@if (_busy) { <span class="spinner"></span> }@_status</p>
+  }
+
+  <div class="preview" @ref="_preview" role="region" aria-label="Preview" hidden="@(_name is null)"></div>
+</main>
+
+@code {
+    private const long MaxBytes = 50 * 1024 * 1024; // shortcut: whole file in memory, enough for office documents
+
+    private static readonly (DocumentFormat Format, string Label, string Extension)[] Targets =
+    [
+        (DocumentFormat.Pdf, "PDF", ".pdf"),
+        (DocumentFormat.Docx, "DOCX", ".docx"),
+        (DocumentFormat.Odt, "ODT", ".odt"),
+        (DocumentFormat.Rtf, "RTF", ".rtf"),
+        (DocumentFormat.Html, "HTML", ".html"),
+        (DocumentFormat.Markdown, "Markdown", ".md"),
+        (DocumentFormat.Text, "Text", ".txt"),
+    ];
+
+    private static readonly string[] Sources = ["DOCX", "DOC", "ODT", "PDF", "RTF", "HTML", "Markdown", "TXT"];
+
+    private string? _name;
+    private string _size = "";
+    private PortableDocument? _document;
+    private DocumentFormat _target = DocumentFormat.Pdf;
+    private string _status = "";
+    private string? _error;
+    private bool _busy;
+    private ElementReference _preview;
+
+    private async Task LoadAsync(InputFileChangeEventArgs e)
+    {
+        _name = e.File.Name;
+        _size = e.File.Size < 1024 * 1024 ? $"{e.File.Size / 1024.0:0.#} KB" : $"{e.File.Size / 1048576.0:0.#} MB";
+        _document = null;
+        await RunAsync("Reading …", async () =>
+        {
+            var format = DocumentReader.FormatFromPath(_name);
+            using var input = new MemoryStream();
+            await e.File.OpenReadStream(MaxBytes).CopyToAsync(input);
+            input.Position = 0;
+            var read = DocumentReader.Read(input, format);
+            _document = read.Document;
+
+            // A PDF is shown as it is; everything else as the PDF Reglet makes from it.
+            var pdf = format == DocumentFormat.Pdf ? input.ToArray() : await WriteAsync(DocumentFormat.Pdf);
+            await JS.InvokeVoidAsync("showPdf", _preview, pdf);
+            return read.Warnings.Count == 0 ? "" : $"Ready, {read.Warnings.Count} warning(s): {read.Warnings[0].Message}";
+        });
+    }
+
+    private Task DownloadAsync() => RunAsync("Converting …", async () =>
+    {
+        var extension = Targets.First(t => t.Format == _target).Extension;
+        var bytes = await WriteAsync(_target);
+        await JS.InvokeVoidAsync("download", Path.ChangeExtension(_name, extension), bytes);
+        return $"Saved {bytes.Length / 1024.0:0.0} KB";
+    });
+
+    private async Task<byte[]> WriteAsync(DocumentFormat format)
+    {
+        using var output = new MemoryStream();
+        await DocumentWriter.WriteAsync(_document!, output, format);
+        return output.ToArray();
+    }
+
+    private async Task RunAsync(string working, Func<Task<string>> work)
+    {
+        _busy = true;
+        _error = null;
+        _status = working;
+        StateHasChanged();
+        await Task.Delay(1); // let the status paint before the single browser thread is busy
+        try
+        {
+            _status = await work();
+        }
+        catch (Exception exception)
+        {
+            _error = exception.Message;
+        }
+        _busy = false;
+    }
+}

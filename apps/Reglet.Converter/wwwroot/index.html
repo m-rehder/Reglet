@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reglet converter</title>
+  <base href="/" />
+  <link rel="icon" href="reglet-128.png" />
+  <style>
+    :root { --text: #1f2328; --muted: #59636e; --line: #d8dee4; --teal: #2ba39a; --teal-dark: #1f7f78; --teal-soft: #e6f5f3; --orange: #f28c38; --bg: #f6f8fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg); font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    svg { width: 1.1em; height: 1.1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+    .top { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1.5rem; background: #fff; border-bottom: 1px solid var(--line); }
+    .brand { display: flex; align-items: center; gap: 0.5rem; color: var(--text); font-weight: 600; font-size: 1.125rem; text-decoration: none; }
+    .product { color: var(--teal-dark); font-weight: 500; padding-left: 0.75rem; border-left: 1px solid var(--line); }
+    .private { margin-left: auto; display: flex; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.875rem; }
+    .private svg { color: var(--teal); }
+
+    main { display: flex; flex-direction: column; gap: 1rem; max-width: 72rem; margin: 0 auto; padding: 1.5rem; }
+    main.start { max-width: 44rem; padding-top: 12vh; text-align: center; }
+    main.loaded { height: calc(100vh - 3.6rem); }
+    h1 { font-size: 2.25rem; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+    .lead { margin: 0 0 1rem; color: var(--muted); font-size: 1.125rem; }
+
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+    .loaded .toolbar { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem; box-shadow: 0 1px 2px rgb(31 35 40 / 4%); }
+
+    .drop { position: relative; display: flex; align-items: center; gap: 0.75rem; border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
+    .drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+    .start .drop { flex: 1; flex-direction: column; gap: 0.35rem; padding: 3rem 1.5rem; background: #fff; border: 2px dashed #b7c3cc; }
+    .start .drop .icon { width: 3rem; height: 3rem; color: var(--teal); stroke-width: 1.5; margin-bottom: 0.5rem; }
+    .start .drop strong { font-size: 1.25rem; }
+    .start .drop u { color: var(--teal-dark); text-underline-offset: 3px; }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; margin-top: 1rem; }
+    .chips span { font-size: 0.75rem; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; }
+    .drop:hover, .drop:focus-within, .drop.over { border-color: var(--teal); background: var(--teal-soft); }
+    .loaded .drop { flex: 1 1 16rem; min-width: 0; padding: 0.4rem 0.6rem; border: 1px dashed transparent; }
+    .badge { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 8px; background: var(--teal); color: #fff; font-size: 0.75rem; font-weight: 700; flex: none; }
+    .file { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+    .file strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file small { color: var(--muted); }
+
+    .targets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0; padding: 0; border: 0; }
+    .targets legend { float: left; margin-right: 0.4rem; color: var(--muted); font-size: 0.875rem; }
+    .targets label { position: relative; padding: 0.35rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.875rem; font-weight: 500; cursor: pointer; background: #fff; transition: background .15s, border-color .15s; }
+    .targets input { position: absolute; opacity: 0; }
+    .targets label:hover { border-color: var(--teal); }
+    .targets label:has(:checked) { background: var(--teal-soft); border-color: var(--teal); color: var(--teal-dark); }
+    .targets label:has(:focus-visible) { outline: 2px solid var(--teal); outline-offset: 2px; }
+    .targets:disabled label { opacity: 0.5; cursor: default; }
+
+    .primary { display: flex; align-items: center; gap: 0.5rem; font: inherit; font-weight: 600; color: #fff; background: var(--teal); border: 0; border-radius: 8px; padding: 0.6rem 1.2rem; cursor: pointer; transition: background .15s; }
+    .primary:hover { background: var(--teal-dark); }
+    .primary:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+    .primary:disabled { opacity: 0.5; cursor: default; }
+
+    .message { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--muted); font-size: 0.875rem; }
+    .error { color: #b00020; white-space: pre-wrap; }
+    .spinner { width: 0.9rem; height: 0.9rem; border: 2px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: spin .7s linear infinite; }
+    @keyframes spin { to { transform: rotate(1turn); } }
+
+    .preview { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 300px; border: 1px solid var(--line); border-radius: 12px; background: #525659; }
+    .preview[hidden] { display: none; }
+    .preview iframe { flex: 1; border: 0; background: #fff; }
+    .preview canvas { display: block; width: 100%; background: #fff; }
+
+    @media (max-width: 720px) {
+      .private { display: none; }
+      main.start { padding-top: 2rem; }
+      main.loaded { height: auto; }
+      .preview { min-height: 70vh; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 2s !important; } }
+  </style>
+</head>
+<body>
+  <div id="app">Loading …</div>
+  <script>
+    // Highlight the drop zone while a file is dragged over it (CSS cannot see drag state).
+    for (const type of ["dragenter", "dragleave", "drop"])
+      document.addEventListener(type, e => e.target.closest?.(".drop")?.classList.toggle("over", type === "dragenter"));
+
+    window.download = (name, bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes]));
+      Object.assign(document.createElement("a"), { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    // Native viewer on desktop; pdf.js where the browser has none or shows only page 1
+    // (iOS Safari reports a viewer but renders the iframe as a static image). ?viewer=pdfjs forces it.
+    const pdfjsUrl = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
+    const forced = new URLSearchParams(location.search).get("viewer");
+    const useNative = forced ? forced === "native"
+      : navigator.pdfViewerEnabled && !matchMedia("(pointer: coarse)").matches;
+    let pdfjs;
+    let generation = 0;
+
+    // A dynamic import takes no integrity attribute, so the CDN file is checked here (SHA-256, base64).
+    async function verified(file, expected) {
+      const content = await (await fetch(pdfjsUrl + file)).arrayBuffer();
+      const digest = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", content))));
+      if (digest !== expected) throw new Error(`pdf.js: unexpected content of ${file}`);
+      return URL.createObjectURL(new Blob([content], { type: "text/javascript" }));
+    }
+
+    window.showPdf = async (host, bytes) => {
+      if (useNative) {
+        const frame = host.querySelector("iframe") ?? host.appendChild(Object.assign(document.createElement("iframe"), { title: "PDF preview" }));
+        const old = frame.dataset.url;
+        frame.dataset.url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        frame.src = frame.dataset.url + "#view=FitH";
+        if (old) URL.revokeObjectURL(old);
+        return;
+      }
+
+      const run = ++generation;
+      pdfjs ??= await import(await verified("pdf.min.mjs", "J/wqBXoA+SpDNK0G4X29clmRKVTp+392QAvMpf0ZCpw=")).then(async module => {
+        module.GlobalWorkerOptions.workerSrc = await verified("pdf.worker.min.mjs", "G6oYRMicgKWyeXyRbnWrKSVL5G2OnLU8tjZNeq2EvjY=");
+        return module;
+      });
+      const doc = await pdfjs.getDocument({ data: bytes }).promise;
+      try {
+        // Render off-screen and swap at the end so the preview does not flicker while typing.
+        const pages = [];
+        for (let number = 1; number <= doc.numPages; number++) {
+          const page = await doc.getPage(number);
+          const scale = host.clientWidth / page.getViewport({ scale: 1 }).width * devicePixelRatio;
+          const viewport = page.getViewport({ scale });
+          const canvas = Object.assign(document.createElement("canvas"), { width: viewport.width, height: viewport.height });
+          canvas.setAttribute("role", "img");
+          canvas.setAttribute("aria-label", `Page ${number} of ${doc.numPages}`);
+          await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+          if (run !== generation) return; // a newer PDF is on its way
+          pages.push(canvas);
+        }
+        host.replaceChildren(...pages);
+      } finally {
+        doc.destroy();
+      }
+    };
+  </script>
+  <script src="_framework/blazor.webassembly.js"></script>
+</body>
+</html>
