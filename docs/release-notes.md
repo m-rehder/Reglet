@@ -24,6 +24,12 @@ signature without the declarations of the root, so the prefix the attribute need
 and `/DSS`, the AcroForm's `/SigFlags`); the signature fields stay empty. They copied the signatures, which no longer
 matched the new file, so viewers reported the document as tampered with (found in phase 13b).
 
+Found with LibreOffice's own templates (phase 13c): the ODT reader reads a template of styles only (no `content.xml`, like
+LibreOffice's Default, Modern and Simple) as an empty document with a warning instead of refusing it; the DOCX reader reads a
+temporary content control that shows its placeholder (how LibreOffice writes its placeholder fields) as its text in the line
+instead of an empty form field before the paragraph; the plain text writer shows the value of a `DocVariableField`, as the PDF
+writer does.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

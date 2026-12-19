@@ -17,6 +17,7 @@ internal static class CorpusFindingChecks
             ReadsBodyOutlineLevelAsBodyText();
             WritesOdtContentsEntries();
             KeepsShownDocumentDates();
+            ReadsLibreOfficeTemplates();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -511,6 +512,40 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void ReadsLibreOfficeTemplates()
+    {
+        // Phase 13c, LibreOffice's own templates: a template of styles only has no content.xml (it was refused) ...
+        using var package = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(package, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Entry(string name, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(text);
+            }
+
+            Entry("mimetype", "application/vnd.oasis.opendocument.text-template");
+            Entry("styles.xml", "<office:document-styles xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0' office:version='1.3'/>");
+        }
+
+        var empty = DocumentReader.Read(new MemoryStream(package.ToArray()), DocumentFormat.Odt);
+        Require(empty.Document.Sections.Count == 1 && empty.Warnings.Any(warning => warning.Message.Contains("no content.xml", StringComparison.Ordinal)),
+            "A template of styles only is read as an empty document, with a warning.");
+
+        // ... and a placeholder LibreOffice writes into DOCX (a temporary control showing its placeholder) became an
+        // empty form field before the paragraph; it is its text in the line, as text:placeholder is in ODT.
+        var paragraph = (Paragraph)Docx("<w:p><w:r><w:t xml:space='preserve'>To </w:t></w:r><w:sdt><w:sdtPr><w:temporary/><w:showingPlcHdr/><w:text/></w:sdtPr>"
+            + "<w:sdtContent><w:r><w:t>Recipient's name</w:t></w:r></w:sdtContent></w:sdt></w:p>").Sections[0].Blocks.Single();
+        Require(string.Concat(paragraph.Inlines.OfType<TextRun>().Select(run => run.Text)) == "To Recipient's name",
+            "A LibreOffice placeholder is read as text in its line.");
+
+        // The plain text shows the value of a document variable, as the PDF does.
+        var document = new PortableDocument(new DocumentMetadata { Variables = new Dictionary<string, string> { ["Kind"] = "Important!" } },
+            new Section(new Paragraph(new DocVariableField("Kind"))));
+        Require(System.Text.Encoding.UTF8.GetString(Write(document, DocumentFormat.Text)).Contains("Important!", StringComparison.Ordinal),
+            "The plain text shows the value of a document variable.");
     }
 
     private static void KeepsShownDocumentDates()

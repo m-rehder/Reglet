@@ -119,11 +119,11 @@ public sealed class TextDocumentWriter : IDocumentWriter
                         switch (block)
                         {
                             case Paragraph paragraph:
-                                text.Append(prefix).Append(Inlines(paragraph.Inlines, Report)).Append('\n');
+                                text.Append(prefix).Append(Inlines(paragraph.Inlines, Report, document.Metadata.Variables)).Append('\n');
                                 prefix = Continuation(prefix);
                                 break;
                             case Heading heading:
-                                text.Append(prefix).Append(Inlines(heading.Inlines, Report)).Append('\n');
+                                text.Append(prefix).Append(Inlines(heading.Inlines, Report, document.Metadata.Variables)).Append('\n');
                                 prefix = Continuation(prefix);
                                 break;
                             case ListBlock list:
@@ -216,7 +216,7 @@ public sealed class TextDocumentWriter : IDocumentWriter
     /// <summary>The indentation of the lines after a list item's first: its tabs, without the marker.</summary>
     private static string Continuation(string prefix) => new('\t', prefix.Count(c => c == '\t'));
 
-    private static string Inlines(IEnumerable<Inline> inlines, Action<string> report)
+    private static string Inlines(IEnumerable<Inline> inlines, Action<string> report, IReadOnlyDictionary<string, string>? variables)
     {
         var text = new StringBuilder();
         foreach (var inline in inlines)
@@ -227,10 +227,14 @@ public sealed class TextDocumentWriter : IDocumentWriter
                     text.Append(run.Text.Replace("\r\n", "\n", StringComparison.Ordinal));
                     break;
                 case Hyperlink link:
-                    text.Append(Inlines(link.Inlines, report));
+                    text.Append(Inlines(link.Inlines, report, variables));
                     break;
                 case Field { Result: { } result }:
                     text.Append(result.ReplaceLineEndings("\n"));
+                    break;
+                case DocVariableField variable when variables?.TryGetValue(variable.Name, out var value) == true:
+                    // The value the field shows, as the PDF writer resolves it.
+                    text.Append(value.ReplaceLineEndings("\n"));
                     break;
                 case AlignmentTab:
                     text.Append('\t');

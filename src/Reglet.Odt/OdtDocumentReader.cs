@@ -100,8 +100,7 @@ public sealed class OdtDocumentReader : IDocumentReader
             metadata = new DocumentMetadata();
         }
 
-        var content = ReadXml(zip, "content.xml")
-            ?? throw new DocumentValidationException("The ODT package contains no content.xml.");
+        var content = ReadXml(zip, "content.xml") ?? EmptyContent(zip, warnings);
         metadata = metadata with { Variables = ReadUserFields(content) };
         var styles = ReadXml(zip, "styles.xml");
 
@@ -3961,6 +3960,22 @@ public sealed class OdtDocumentReader : IDocumentReader
             && double.TryParse(value.AsSpan(0, value.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var points)
             ? points
             : null;
+
+    /// <summary>
+    /// A template of styles only (LibreOffice's Default, Modern and Simple) has no content.xml; LibreOffice opens it as an
+    /// empty document with its styles and page layout. Without styles.xml either the package holds no document.
+    /// </summary>
+    private static XElement EmptyContent(ZipArchive zip, List<ReadWarning> warnings)
+    {
+        if (zip.GetEntry("styles.xml") is null)
+        {
+            throw new DocumentValidationException("The ODT package contains no content.xml.");
+        }
+
+        ReaderGuard.Warn(warnings, "ODT: the package has no content.xml (a template of styles only); it is read as an empty document.");
+        XNamespace office = OdtNamespaces.Office;
+        return new XElement(office + "document-content", new XElement(office + "body", new XElement(office + "text")));
+    }
 
     private static XElement? ReadXml(ZipArchive zip, string part)
     {

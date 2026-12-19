@@ -180,6 +180,13 @@ internal static class DocxFormControls
             return null;
         }
 
+        // A temporary control showing its placeholder is a placeholder in the text (LibreOffice writes its placeholder
+        // fields so): it is read as its text, as the ODT reader reads text:placeholder, not as an empty form field.
+        if (properties.Element(W + "temporary") is not null && properties.Element(W + "showingPlcHdr") is not null)
+        {
+            return null;
+        }
+
         var content = sdt.Element(W + "sdtContent");
         var tag = properties.Element(W + "tag")?.Attribute(W + "val")?.Value;
         var id = properties.Element(W + "id")?.Attribute(W + "val")?.Value;
