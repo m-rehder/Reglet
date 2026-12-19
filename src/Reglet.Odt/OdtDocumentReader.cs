@@ -2983,7 +2983,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         XElement root;
         try
         {
-            root = ReaderGuard.LoadXml(context.Media.Read(entry, ResourceLimits.Default.MaxImageBytes)).Root!;
+            root = WithOdfNamespaces(ReaderGuard.LoadXml(context.Media.Read(entry, ResourceLimits.Default.MaxImageBytes)).Root)!;
         }
         catch (Exception exception) when (exception is DocumentValidationException or System.Xml.XmlException)
         {
@@ -3986,7 +3986,40 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
 
         using var stream = ReaderGuard.OpenBounded(entry);
-        return ReaderGuard.LoadXml(stream).Root;
+        return WithOdfNamespaces(ReaderGuard.LoadXml(stream).Root);
+    }
+
+    /// <summary>
+    /// Older documents (among them templates LibreOffice still ships) declare fo: and svg: with the W3C namespaces;
+    /// LibreOffice reads them as the ODF ones. Without this the positions, sizes, margins and fonts in them were lost.
+    /// </summary>
+    internal static XElement? WithOdfNamespaces(XElement? root)
+    {
+        XNamespace w3cFo = "http://www.w3.org/1999/XSL/Format", w3cSvg = "http://www.w3.org/2000/svg";
+        XNamespace? Odf(XNamespace ns) => ns == w3cFo ? Fo : ns == w3cSvg ? OdtNamespaces.Svg : null;
+        if (root is null || !root.DescendantsAndSelf().SelectMany(element => element.Attributes()).Any(attribute => attribute.IsNamespaceDeclaration
+            && (attribute.Value == w3cFo.NamespaceName || attribute.Value == w3cSvg.NamespaceName)))
+        {
+            return root;
+        }
+
+        foreach (var element in root.DescendantsAndSelf())
+        {
+            if (Odf(element.Name.Namespace) is { } elementNamespace)
+            {
+                element.Name = elementNamespace + element.Name.LocalName;
+            }
+
+            if (element.Attributes().Any(attribute => attribute.IsNamespaceDeclaration || Odf(attribute.Name.Namespace) is not null))
+            {
+                element.ReplaceAttributes(element.Attributes()
+                    .Where(attribute => !(attribute.IsNamespaceDeclaration && Odf(attribute.Value) is not null))
+                    .Select(attribute => Odf(attribute.Name.Namespace) is { } ns ? new XAttribute(ns + attribute.Name.LocalName, attribute.Value) : attribute)
+                    .ToList());
+            }
+        }
+
+        return root;
     }
 
     private sealed record SectionProps(

@@ -35,6 +35,21 @@ internal static class OfficeSmokeChecks
                 }
             }
 
+            // Phase 13c: LibreOffice opens what Reglet writes from LibreOffice's own templates.
+            foreach (var file in LibreOfficeTemplateChecks.Files())
+            {
+                var template = DocumentReader.Read(file).Document;
+                foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt })
+                {
+                    using var written = new MemoryStream();
+                    DocumentWriter.WriteAsync(template, written, format).GetAwaiter().GetResult();
+                    if (!Converts(soffice, Path.GetFileNameWithoutExtension(file) + "-" + format, format, written.ToArray()))
+                    {
+                        failures++;
+                    }
+                }
+            }
+
             if (failures > 0)
             {
                 throw new InvalidOperationException($"{failures} office smoke case(s) failed.");

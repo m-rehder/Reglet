@@ -29,6 +29,9 @@ LibreOffice's Default, Modern and Simple) as an empty document with a warning in
 temporary content control that shows its placeholder (how LibreOffice writes its placeholder fields) as its text in the line
 instead of an empty form field before the paragraph; the plain text writer shows the value of a `DocVariableField`, as the PDF
 writer does.
+The ODT reader reads `fo:` and `svg:` in the W3C namespaces (`http://www.w3.org/1999/XSL/Format`,
+`http://www.w3.org/2000/svg`) as the ODF ones, as LibreOffice does; 23 of LibreOffice's 75 Writer templates declare them
+so, and their frames, sizes, margins and fonts were lost.
 
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 

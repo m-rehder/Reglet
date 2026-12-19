@@ -546,6 +546,18 @@ internal static class CorpusFindingChecks
             new Section(new Paragraph(new DocVariableField("Kind"))));
         Require(System.Text.Encoding.UTF8.GetString(Write(document, DocumentFormat.Text)).Contains("Important!", StringComparison.Ordinal),
             "The plain text shows the value of a document variable.");
+
+        // Older templates declare svg: and fo: with the W3C namespaces; their frames had no place and were dropped.
+        var frame = "<draw:frame text:anchor-type='page' svg:x='2cm' svg:y='5cm' svg:width='10cm'><draw:text-box fo:min-height='1cm'><text:p>Important!</text:p></draw:text-box></draw:frame>";
+        var w3c = Odt(frame);
+        var aliased = DocumentReader.Read(new MemoryStream(Package(
+            ("styles.xml", "<office:document-styles xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0'/>"),
+            ("content.xml", "<office:document-content xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0' xmlns:text='urn:oasis:names:tc:opendocument:xmlns:text:1.0'"
+                + " xmlns:draw='urn:oasis:names:tc:opendocument:xmlns:drawing:1.0' xmlns:svg='http://www.w3.org/2000/svg' xmlns:fo='http://www.w3.org/1999/XSL/Format'>"
+                + "<office:body><office:text>" + frame + "</office:text></office:body></office:document-content>"))), DocumentFormat.Odt).Document;
+        Require(aliased.Sections[0].Blocks.OfType<DrawingShape>().SingleOrDefault() is { OffsetX.Points: > 56 and < 57, Width.Points: > 283 and < 284 },
+            "A frame in the W3C svg namespace is read with its place: " + string.Join(", ", aliased.Sections[0].Blocks.Select(block => block.GetType().Name)));
+        Require(w3c.Document.Sections[0].Blocks.OfType<DrawingShape>().Count() == 1, "The same frame in the ODF namespaces.");
     }
 
     private static void KeepsShownDocumentDates()
