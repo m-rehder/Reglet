@@ -20,6 +20,7 @@ internal static class CorpusFindingChecks
             ReadsLibreOfficeTemplates();
             ReadsWordBandsAsWordShowsThem();
             KeepsFurtherParagraphsOfListItemsInDocx();
+            KeepsPlaceholdersOfFormFields();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -544,6 +545,32 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void KeepsPlaceholdersOfFormFields()
+    {
+        // Word's placeholder ("[555.555.5555]" in Microsoft's fax template) is what an empty field shows; it was dropped
+        // when reading, so every other format showed an empty field.
+        var field = new FormField(FormFieldKind.Text, "Phone") { Placeholder = "[555.555.5555]" };
+        var document = new PortableDocument(new DocumentMetadata(), new Section(field));
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Html })
+        {
+            var back = DocumentReader.Read(new MemoryStream(Write(document, format)), format).Document;
+            var read = back.Sections.SelectMany(section => section.Blocks).OfType<FormField>().Single();
+            Require(read is { Placeholder: "[555.555.5555]", Value: null }, $"{format} keeps the placeholder of a form field, not as a value: {read.Placeholder} / {read.Value}");
+        }
+
+        // Reglet's own stand-in for an empty field (its name) is no placeholder.
+        var plain = new PortableDocument(new DocumentMetadata(), new Section(new FormField(FormFieldKind.Text, "Phone")));
+        Require(DocumentReader.Read(new MemoryStream(Write(plain, DocumentFormat.Docx)), DocumentFormat.Docx).Document.Sections[0].Blocks.OfType<FormField>().Single().Placeholder is null,
+            "DOCX: the name written for an empty field is not read as its placeholder.");
+
+        // The PDF draws it grey in the empty field; ODT has no place for it and says so.
+        string Png(PortableDocument source) => Convert.ToBase64String(PdfRasterizer.RenderPage(new MemoryStream(Write(source, DocumentFormat.Pdf)), 1, new PdfRasterOptions { Resolution = 72 }).Png);
+        Require(Png(document) != Png(plain), "PDF: the empty field shows its placeholder.");
+        using var odt = new MemoryStream();
+        var result = new OdtDocumentWriter().WriteAsync(document, odt).GetAwaiter().GetResult();
+        Require(result.Warnings.Any(warning => warning.Message.Contains("placeholder", StringComparison.Ordinal)), "ODT reports that the placeholder is not written.");
     }
 
     private static void KeepsFurtherParagraphsOfListItemsInDocx()

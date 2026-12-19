@@ -21,6 +21,11 @@ indent and no first-line indent of its own, as Word and Reglet write it. It was 
 split the list. `DocxSignatureReadOptions.Password` reads the signatures of an encrypted DOCX; without it such a package is
 refused instead of being read as damaged.
 
+`FormField.Placeholder` is the text an empty text or choice field shows, such as "[555.555.5555]" in Microsoft's fax
+template. The DOCX reader reads Word's placeholder (`w:showingPlcHdr`; Reglet's own stand-in, the tooltip or the name, is
+not one) and the writer writes it; HTML reads and writes the `placeholder` attribute of a text field; the PDF draws it grey in
+the empty field. ODT reports it, as ODF form fields have none. Before, the placeholder was dropped when reading.
+
 New numbering definitions in a kept DOCX `numbering.xml` go after its last `w:num`, before Word's `w:numIdMacAtCleanup`; they
 were appended after it, outside the schema (found by the Swift port in a changed Word template).
 

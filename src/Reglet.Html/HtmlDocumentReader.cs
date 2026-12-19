@@ -694,6 +694,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         Required = field.Required,
         FontSize = field.FontSize,
         ToolTip = field.ToolTip,
+        Placeholder = field.Placeholder,
     };
 
     private FormField? ReadField(HtmlNode element, HtmlFormat format)
@@ -758,6 +759,7 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
                 MaxLength = maxLength,
                 ReadOnly = element.Attribute("readonly") is not null || element.Attribute("disabled") is not null,
                 Required = element.Attribute("required") is not null,
+                Placeholder = fieldKind == FormFieldKind.Text && element.Attribute("placeholder") is { Length: > 0 } hint ? hint : null,
                 ToolTip = element.Attribute("title") is { Length: > 0 } title ? title : null,
                 FontSize = format.Size is { } fontSize ? Length.FromPoints(fontSize) : null,
             };

@@ -405,6 +405,13 @@ internal sealed class PdfFormWriter
             text = string.Empty;
         }
 
+        // An empty field shows its placeholder in grey, as Word prints it; the value stays empty.
+        var color = Color.Black;
+        if (text.Length == 0 && field.Placeholder is { Length: > 0 } placeholder && font.CanEncode(placeholder))
+        {
+            (text, color) = (placeholder, new Color(128, 128, 128));
+        }
+
         content.SaveState().Rectangle(1, 1, Math.Max(0, width - 2), Math.Max(0, height - 2)).Clip().EndPath();
         var line = font.Metrics.LineHeightEm * fontSize;
 
@@ -415,7 +422,7 @@ internal sealed class PdfFormWriter
         var y = top;
         foreach (var part in text.Split('\n'))
         {
-            PdfPageRenderer.WriteLineTo(content, font, part.TrimEnd('\r'), fontSize, Color.Black, Padding + 1, y, 0, 100, null);
+            PdfPageRenderer.WriteLineTo(content, font, part.TrimEnd('\r'), fontSize, color, Padding + 1, y, 0, 100, null);
             y -= line;
         }
 

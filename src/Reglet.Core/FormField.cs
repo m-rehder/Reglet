@@ -142,4 +142,11 @@ public sealed class FormField : Block
 
     /// <summary>The name a screen reader or tooltip shows (the PDF entry <c>TU</c>).</summary>
     public string? ToolTip { get; init; }
+
+    /// <summary>
+    /// The text a text or choice field shows while it is empty, such as Word's "[Phone]" or "Click here to enter text."
+    /// (DOCX <c>w:showingPlcHdr</c>, the HTML <c>placeholder</c>, drawn grey in the PDF). It is not a value. ODT and RTF
+    /// form fields have none. Null for none.
+    /// </summary>
+    public string? Placeholder { get; init; }
 }

@@ -856,6 +856,10 @@ internal static class OdtPackageBuilder
         }
 
         TableScan.ReportEmptyTables(document, handler, "ODT");
+        if (OdtForms.Collect(document).Keys.Any(field => field.Placeholder is not null))
+        {
+            handler.Report("ODT: the placeholder of a form field is not written; ODF form fields have none.");
+        }
 
         if (TableScan.Enumerate(document).Any(TableLayout.UsesAutoFit))
         {

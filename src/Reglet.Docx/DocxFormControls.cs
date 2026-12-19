@@ -38,7 +38,7 @@ internal static class DocxFormControls
         var placeholder = !checkBox && text.Length == 0;
         if (placeholder)
         {
-            text = field.ToolTip ?? field.Name;
+            text = field.Placeholder ?? field.ToolTip ?? field.Name;
         }
 
         writer.WriteStartElement("w", "p", Wml);
@@ -194,6 +194,9 @@ internal static class DocxFormControls
         var showingPlaceholder = properties.Element(W + "showingPlcHdr") is not null;
         var shown = showingPlaceholder ? null : TextOf(content);
         var name = FieldName(tag, alias, id);
+        // The placeholder Word shows; Reglet's own stand-in (the tooltip or the name) is not one.
+        var placeholderText = showingPlaceholder ? TextOf(content) : null;
+        var placeholder = string.IsNullOrWhiteSpace(placeholderText) || placeholderText == alias || placeholderText == name ? null : placeholderText;
         var readOnly = properties.Element(W + "lock")?.Attribute(W + "val")?.Value is "sdtContentLocked" or "contentLocked";
         var size = content?.Descendants(W + "sz").Select(sz => (double?)ParseHalfPoints(sz.Attribute(W + "val")?.Value)).FirstOrDefault(v => v is > 0);
         var fontSize = size is { } points ? Length.FromPoints(points) : (Length?)null;
@@ -227,6 +230,7 @@ internal static class DocxFormControls
                     ReadOnly = readOnly,
                     ToolTip = alias,
                     FontSize = fontSize,
+                    Placeholder = placeholder,
                 };
             }
 
@@ -247,6 +251,7 @@ internal static class DocxFormControls
                     ReadOnly = readOnly,
                     ToolTip = alias,
                     FontSize = fontSize,
+                    Placeholder = placeholder,
                 };
             }
         }

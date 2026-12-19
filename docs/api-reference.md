@@ -711,6 +711,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `bool Required { get; init; }` — Whether the field must be filled in before the form is submitted.
 - `Length? FontSize { get; init; }` — The font size of the text; 10 pt when null.
 - `string? ToolTip { get; init; }` — The name a screen reader or tooltip shows (the PDF entry `TU`).
+- `string? Placeholder { get; init; }` — The text a text or choice field shows while it is empty, such as Word's "[Phone]" or "Click here to enter text." (DOCX `w:showingPlcHdr`, the HTML `placeholder`, drawn grey in the PDF). It is not a value. ODT and RTF form fields have none. Null for none.
 
 #### FormFieldKind
 

@@ -180,6 +180,11 @@ internal sealed class HtmlBuilder(PortableDocument document, HtmlWriteOptions op
             _out.Append(" title=\"").Append(Escape(toolTip)).Append('"');
         }
 
+        if (field.Kind == FormFieldKind.Text && field.Placeholder is { } placeholder)
+        {
+            _out.Append(" placeholder=\"").Append(Escape(placeholder)).Append('"');
+        }
+
         var css = $"width:{Pt(field.Width)};height:{Pt(field.Height)}" + (field.FontSize is { } size ? $";font-size:{Pt(size)}" : string.Empty);
         _out.Append(" style=\"").Append(css).Append("\">");
         switch (tag)
