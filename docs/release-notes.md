@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.19.0
 
 ### Tables and lists in text boxes
 
