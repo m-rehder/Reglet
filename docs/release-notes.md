@@ -20,6 +20,10 @@ ODT signatures no longer carry `dsig:version` on `document-signatures`, as Libre
 signature without the declarations of the root, so the prefix the attribute needs made it report the signature as invalid
 (found in phase 13a; Reglet's own reader and other verifiers accepted it).
 
+`PdfPageOperations` and `PdfRewriter` leave out the signatures of a signed PDF (the signature value, the catalog's `/Perms`
+and `/DSS`, the AcroForm's `/SigFlags`); the signature fields stay empty. They copied the signatures, which no longer
+matched the new file, so viewers reported the document as tampered with (found in phase 13b).
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

@@ -2490,7 +2490,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### PdfPageOperations
 
-`static class PdfPageOperations` — page-level operations on existing PDF files (phase AC): extract a page range or merge several PDFs. The reachable object graph is copied and the page tree rebuilt; inherited page attributes are pushed down. Outlines, forms, names and metadata are not carried over.
+`static class PdfPageOperations` — page-level operations on existing PDF files (phase AC): extract a page range or merge several PDFs. The reachable object graph is copied and the page tree rebuilt; inherited page attributes are pushed down. Outlines, forms, names and metadata are not carried over. Signatures do not survive: their values are left out and the signature fields stay empty.
 
 - `static void Extract(Stream source, int fromPage, int toPage, Stream destination)` — Extracts the 1-based page range `fromPage`..`toPage`.
 - `static void Extract(Stream source, IReadOnlyList<int> pages, Stream destination)` — Extracts the given 1-based pages (in the given order).
@@ -2533,7 +2533,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 `static class PdfRewriter` — rewrites a PDF while preserving the whole reachable object graph (phase AF, AF15) and optionally replaces the document metadata (AF16). Unlike `PdfPageOperations` the catalog is copied as-is, so outlines, name trees, metadata and forms survive; the output is normalised (classic xref, filters kept). An encrypted source is decrypted with the password from the options and the output is **not** re-encrypted.
 
-- `static void Rewrite(Stream source, Stream destination, PdfReadOptions? options = null)` — Reads `source` and writes an equivalent, normalised PDF.
+- `static void Rewrite(Stream source, Stream destination, PdfReadOptions? options = null)` — Reads `source` and writes an equivalent, normalised PDF. Signatures do not survive the rewrite: their values are left out and the signature fields stay empty.
 - `static void Rewrite(Stream source, Stream destination, DocumentMetadata metadata, PdfReadOptions? options = null)` — Reads `source` and writes a normalised PDF with the Info dictionary and the catalog's XMP metadata replaced by `metadata`; everything else is preserved.
 
 #### PdfSignatureInfo

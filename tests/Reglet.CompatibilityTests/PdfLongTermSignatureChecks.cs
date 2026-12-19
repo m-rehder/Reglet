@@ -150,6 +150,19 @@ internal static class PdfLongTermSignatureChecks
         using var extracted = new MemoryStream();
         PdfPageOperations.Extract(new MemoryStream(withStore), 1, 1, extracted);
         Require(extracted.Length > 0, "The page can be extracted from the updated file.");
+
+        // The copies break the signature: it is left out (with the DSS), not kept for viewers to report as tampered with.
+        using var merged = new MemoryStream();
+        PdfPageOperations.Merge([new MemoryStream(withStore), new MemoryStream(withStore)], merged);
+        using var rewritten = new MemoryStream();
+        PdfRewriter.Rewrite(new MemoryStream(withStore), rewritten);
+        foreach (var (label, copy) in new[] { ("extracted", extracted), ("merged", merged), ("rewritten", rewritten) })
+        {
+            var bytes = copy.ToArray();
+            Require(PdfSignatureReader.Read(bytes).Count == 0, $"No broken signature is left in the {label} file.");
+            Require(!System.Text.Encoding.Latin1.GetString(bytes).Contains("/DSS", StringComparison.Ordinal), $"The {label} file has no DSS.");
+            Require(new PdfDocumentReader().Read(new MemoryStream(bytes)).Document.Sections.Count > 0, $"The {label} file is readable.");
+        }
     }
 
     private static void RequiresPades()

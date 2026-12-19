@@ -9,7 +9,10 @@ namespace Reglet;
 /// </summary>
 public static class PdfRewriter
 {
-    /// <summary>Reads <paramref name="source"/> and writes an equivalent, normalised PDF.</summary>
+    /// <summary>
+    /// Reads <paramref name="source"/> and writes an equivalent, normalised PDF. Signatures do not survive the rewrite:
+    /// their values are left out and the signature fields stay empty.
+    /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="destination"/> is null.</exception>
     /// <exception cref="DocumentValidationException">The PDF is invalid or the password is wrong or missing.</exception>
     public static void Rewrite(Stream source, Stream destination, PdfReadOptions? options = null)
@@ -89,8 +92,9 @@ public static class PdfRewriter
         {
             PdfReference reference => new PdfReference(CopyReference(reference.ObjectNumber)),
             PdfArray array => new PdfArray(array.Items.Select(Remap).ToList()),
-            PdfDictionary dictionary => new PdfDictionary(dictionary.Entries.ToDictionary(
-                pair => pair.Key, pair => Remap(pair.Value), StringComparer.Ordinal)),
+            PdfDictionary dictionary => new PdfDictionary(dictionary.Entries
+                .Where(pair => !PdfPageOperations.IsBrokenSignature(file, dictionary, pair))
+                .ToDictionary(pair => pair.Key, pair => Remap(pair.Value), StringComparer.Ordinal)),
             PdfStreamValue stream => new PdfStreamValue((PdfDictionary)Remap(stream.Dictionary), stream.Raw),
             _ => value,
         };

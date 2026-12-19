@@ -6,6 +6,7 @@ namespace Reglet;
 /// page-level operations on existing PDF files (phase AC): extract a page range or merge
 /// several PDFs. The reachable object graph is copied and the page tree rebuilt; inherited
 /// page attributes are pushed down. Outlines, forms, names and metadata are not carried over.
+/// Signatures do not survive: their values are left out and the signature fields stay empty.
 /// </summary>
 public static class PdfPageOperations
 {
@@ -237,7 +238,7 @@ public static class PdfPageOperations
             PdfReference reference => RemapReference(file, reference),
             PdfArray array => new PdfArray(array.Items.Select(item => Remap(file, item)).ToList()),
             PdfDictionary dictionary => new PdfDictionary(dictionary.Entries
-                .Where(pair => !LeavesCopiedAnnotations(file, dictionary, pair))
+                .Where(pair => !LeavesCopiedAnnotations(file, dictionary, pair) && !IsBrokenSignature(file, dictionary, pair))
                 .ToDictionary(pair => pair.Key, pair => Remap(file, pair.Value), StringComparer.Ordinal)),
             PdfStreamValue stream => new PdfStreamValue((PdfDictionary)Remap(file, stream.Dictionary), stream.Raw),
             _ => value,
@@ -859,6 +860,20 @@ public static class PdfPageOperations
         entries.Remove("Parent");
         return new PdfDictionary(entries);
     }
+
+    /// <summary>
+    /// Whether an entry belongs to a signature the copy breaks: the signature value of a field (it covers the bytes of
+    /// the source file), the catalog's /Perms and /DSS, and the AcroForm's /SigFlags. Left out, the field stays as an
+    /// empty signature field; kept, viewers showed the document as tampered with.
+    /// </summary>
+    internal static bool IsBrokenSignature(PdfFile file, PdfDictionary dictionary, KeyValuePair<string, PdfValue> pair)
+        => pair.Key switch
+        {
+            "V" => file.Dictionary(pair.Value)?.Get("ByteRange") is not null,
+            "Perms" or "DSS" => dictionary.Get("Type") is PdfName { Name: "Catalog" },
+            "SigFlags" => dictionary.Get("Fields") is not null,
+            _ => false,
+        };
 
     internal static string SerializeDictionary(PdfDictionary dictionary)
     {
