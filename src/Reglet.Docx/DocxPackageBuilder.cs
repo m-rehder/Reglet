@@ -4126,9 +4126,26 @@ internal static class DocxPackageBuilder
             anchor = abstractNum;
         }
 
+        // CT_Numbering ends with w:numIdMacAtCleanup (Word writes it): the new w:num go after the last one, before it.
+        var lastNum = merged.Elements(w + "num").LastOrDefault();
         foreach (var num in generated.Elements(w + "num").ToList())
         {
             num.Remove();
+            if (lastNum is not null)
+            {
+                lastNum.AddAfterSelf(num);
+                lastNum = num;
+                continue;
+            }
+
+            var cleanup = merged.Element(w + "numIdMacAtCleanup");
+            if (cleanup is not null)
+            {
+                cleanup.AddBeforeSelf(num);
+                lastNum = num;
+                continue;
+            }
+
             merged.Add(num);
         }
 

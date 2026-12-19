@@ -1,5 +1,10 @@
 # Reglet – Release notes
 
+## Unreleased
+
+New numbering definitions in a kept DOCX `numbering.xml` go after its last `w:num`, before Word's `w:numIdMacAtCleanup`; they
+were appended after it, outside the schema (found by the Swift port in a changed Word template).
+
 ## 1.18.0
 
 ### List labels in ODT

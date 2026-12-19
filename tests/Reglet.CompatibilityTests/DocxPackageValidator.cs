@@ -55,6 +55,14 @@ internal static class DocxPackageValidator
 
         ValidateContentTypes(errors, entries, documents);
         ValidateRelationships(errors, entries, documents);
+
+        // CT_Numbering: w:numIdMacAtCleanup comes after every w:num.
+        if (documents.TryGetValue("word/numbering.xml", out var numbering)
+            && numbering.Root?.Elements().SkipWhile(element => element.Name.LocalName != "numIdMacAtCleanup").Skip(1).Any(element => element.Name.LocalName == "num") == true)
+        {
+            errors.Add("word/numbering.xml: a w:num after w:numIdMacAtCleanup.");
+        }
+
         return errors;
     }
 
