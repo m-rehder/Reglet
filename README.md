@@ -1,6 +1,6 @@
 <p align="center"><img src="https://raw.githubusercontent.com/m-rehder/Reglet/main/docs/logo/reglet-128.png" width="96" alt="Reglet logo"></p>
 
-<h1 align="center">Reglet</h1>
+<h1 align="center">Reglet for .NET</h1>
 
 <p align="center"><b>Create, read, convert and validate Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files, read Word 97–2003 files, lay out HTML as PDF with CSS, render pages as images and fill PDF forms in .NET — with no dependencies.</b></p>
 
@@ -13,6 +13,8 @@ needs nothing but the .NET base class library: no Office installation, no LibreO
 libraries.
 
 **Guides with examples:** [m-rehder.github.io/Reglet](https://m-rehder.github.io/Reglet/) — HTML to PDF, Word, conversion to PDF, PDF forms, PDF/UA and Excel.
+
+**Other platforms:** [Reglet for Java](https://github.com/m-rehder/Reglet-Java) and [Reglet for Swift](https://github.com/m-rehder/Reglet-Swift) port the same library.
 
 *A reglet is the strip of wood a printer puts between paragraphs of metal type.*
 

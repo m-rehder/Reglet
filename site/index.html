@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Reglet – create, read and convert Word, Excel, PDF and HTML in .NET</title>
-  <meta name="description" content="Reglet is a free .NET library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
+  <title>Reglet for .NET – create, read and convert Word, Excel, PDF and HTML in C#</title>
+  <meta name="description" content="Reglet for .NET is a free C# library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
   <link rel="canonical" href="https://m-rehder.github.io/Reglet/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Reglet – create, read and convert Word, Excel, PDF and HTML in .NET">
-  <meta property="og:description" content="Reglet is a free .NET library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
+  <meta property="og:title" content="Reglet for .NET – create, read and convert Word, Excel, PDF and HTML in C#">
+  <meta property="og:description" content="Reglet for .NET is a free C# library with no dependencies: create Word (DOCX), Excel (XLSX), LibreOffice and PDF files, convert between them, lay out HTML as PDF with CSS and fill PDF forms. MIT license.">
   <meta property="og:url" content="https://m-rehder.github.io/Reglet/">
   <meta property="og:image" content="https://m-rehder.github.io/Reglet/images/reglet-128.png">
   <link rel="icon" href="images/reglet-128.png">
   <link rel="stylesheet" href="style.css">
   <script type="application/ld+json">
-  {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Reglet",
+  {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Reglet for .NET", "alternateName": "Reglet",
    "description": "Create, read and convert Word, Excel, LibreOffice, PDF, HTML, Markdown and RTF files in .NET with no dependencies.",
    "codeRepository": "https://github.com/m-rehder/Reglet", "programmingLanguage": "C#", "license": "https://opensource.org/licenses/MIT",
    "runtimePlatform": ".NET 10"}
@@ -73,6 +73,11 @@ await DocumentWriter.WriteAsync(document, "report.pdf");</code></pre>
     <p>The MCP server <code>Reglet.Mcp</code> lets AI agents create, convert, read, fill and validate the same files:
     <code>dotnet tool install -g Reglet.Mcp</code>. A summary for language models is in
     <a href="https://github.com/m-rehder/Reglet/blob/main/llms.txt">llms.txt</a>.</p>
+
+    <h2>Java and Swift</h2>
+    <p>The same library is ported to two more platforms, with the same model and byte-identical DOCX and ODT output:
+    <a href="https://github.com/m-rehder/Reglet-Java">Reglet for Java</a> (Maven Central, <code>com.maganati:reglet</code>) and
+    <a href="https://github.com/m-rehder/Reglet-Swift">Reglet for Swift</a> (Swift Package Manager).</p>
   </main>
   <footer>
     <p>Reglet is free software under the MIT license. <a href="https://github.com/m-rehder/Reglet">Source on GitHub</a> · <a href="https://www.nuget.org/packages/Reglet">NuGet</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/api-reference.md">API reference</a> · <a href="https://github.com/m-rehder/Reglet/blob/main/docs/release-notes.md">Release notes</a></p>

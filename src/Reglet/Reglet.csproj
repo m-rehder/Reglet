@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsShippedLibrary>true</IsShippedLibrary>
-    <Description>Reglet: create, read and convert DOCX, ODT, PDF, HTML, Markdown, plain text and RTF documents and read Word 97–2003 (.doc) files. The facade with the builder, DocumentWriter and DocumentReader.</Description>
+    <Description>Reglet for .NET: create, read and convert DOCX, ODT, PDF, HTML, Markdown, plain text and RTF documents and read Word 97–2003 (.doc) files. The facade with the builder, DocumentWriter and DocumentReader.</Description>
   </PropertyGroup>
 
   <ItemGroup>
