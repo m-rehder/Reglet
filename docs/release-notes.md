@@ -38,6 +38,11 @@ it (DOCX `a:bodyPr` `lIns`/`tIns`/`rIns`/`bIns` and VML `inset`, Word's defaults
 without it; RTF `dxTextLeft` and the like), and DOCX, ODT, RTF and PDF write and draw it. Without it every format used its own
 default, and the text of a narrow ODT frame written to DOCX wrapped and was cut off. Unset, the output is unchanged.
 
+`DrawingShape.GrowsWithText` marks a text box that grows with its text; its `Height` is then the least height. It is read from
+ODT (`fo:min-height` on the text box, `draw:auto-grow-height`), DOCX (`a:spAutoFit`, VML `mso-fit-shape-to-text`) and RTF
+(`fFitShapeToText`) and written back; the PDF draws the box as tall as its text needs. The ODT reader no longer estimates a
+grown height for such a frame. Before, a growing box was written with a fixed height and LibreOffice cut off its last lines.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

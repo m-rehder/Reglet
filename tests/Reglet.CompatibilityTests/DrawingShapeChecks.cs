@@ -19,6 +19,7 @@ internal static class DrawingShapeChecks
             KeepsLabels();
             KeepsArrowSizes();
             KeepsTextInsets();
+            GrowsWithText();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
         }
@@ -470,10 +471,32 @@ internal static class DrawingShapeChecks
         Require(pdf.Length > 0, "The PDF is written.");
     }
 
-    private static DrawingShape WithInsets(DrawingShape box, PageMargins insets) => new(box.Kind, box.Width, box.Height, box.Content)
+    private static DrawingShape WithInsets(DrawingShape box, PageMargins insets, bool grows = false) => new(box.Kind, box.Width, box.Height, box.Content)
     {
         Fill = box.Fill, Outline = box.Outline, Wrap = box.Wrap, OffsetX = box.OffsetX, OffsetY = box.OffsetY, AltText = box.AltText, TextInsets = insets,
+        GrowsWithText = grows,
     };
+
+    private static void GrowsWithText()
+    {
+        // Phase 13c: a box that grows with its text (ODT fo:min-height, DOCX a:spAutoFit) was written with a fixed height,
+        // and LibreOffice cut off its last lines.
+        var tall = new DrawingShape(ShapeKind.TextBox, Pt(100), Pt(10), Enumerable.Range(1, 6).Select(n => (Block)new Paragraph(new TextRun("Line " + n))).ToArray());
+        var box = WithInsets(tall, new PageMargins(Pt(0)), grows: true);
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { box }));
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Rtf })
+        {
+            using var buffer = new MemoryStream();
+            DocumentWriter.WriteAsync(document, buffer, format).GetAwaiter().GetResult();
+            var back = DocumentReader.Read(new MemoryStream(buffer.ToArray()), format).Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+            Require(back.GrowsWithText && Near(back.Height, 10), $"{format} keeps a box that grows with its text and its least height: {back.GrowsWithText} {back.Height.Points}");
+        }
+
+        // The PDF draws all six lines; clipped at 10 pt it showed one (the text is in the page either way, so the picture tells).
+        string Png(bool grows) => Convert.ToBase64String(PdfRasterizer.RenderPage(new MemoryStream(Write(new PortableDocument(new DocumentMetadata(),
+            new Section(new Block[] { WithInsets(tall, new PageMargins(Pt(0)), grows) })), new PdfDocumentWriter())), 1, new PdfRasterOptions { Resolution = 72 }).Png);
+        Require(Png(grows: true) != Png(grows: false), "The PDF draws more of a box that grows with its text.");
+    }
 
     private static bool Near(Length length, double points) => Math.Abs(length.Points - points) < 0.05;
 

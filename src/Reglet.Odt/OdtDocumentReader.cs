@@ -2554,6 +2554,7 @@ public sealed class OdtDocumentReader : IDocumentReader
         }
 
         ShapeKind kind;
+        var grows = false;
         List<Block>? content = null;
         List<ShapePathStep>? steps = null;
         var geometry = element.Element(draw + "enhanced-geometry");
@@ -2609,9 +2610,14 @@ public sealed class OdtDocumentReader : IDocumentReader
                     .Select(paragraph => paragraph.Inlines.OfType<TextRun>().Sum(run => run.Text.Length * (run.FontSize ?? paragraph.Style.FontSize ?? context.DefaultFontSize).Points * 0.6)).DefaultIfEmpty().Max())));
             }
 
-            if (shape == "frame" && element.Attribute(svg + "height") is null)
+            // A frame whose text box states a least height, or a shape set to grow, is as tall as its text needs.
+            grows = Least(element.Element(draw + "text-box"), "min-height") is not null && element.Attribute(svg + "height") is null
+                || (string?)properties?.Attribute(draw + "auto-grow-height") == "true"
+                || shape == "frame" && properties?.Attribute(Fo + "min-height") is not null;
+            if (grows && height.Points <= 0)
             {
-                height = Length.FromPoints(Math.Max(height.Points, TextBoxContent.EstimateHeight(content, width.Points, context.DefaultFontSize)));
+                // A least height of zero (fo:min-height="0cm"): the box is only as tall as its text, the model needs a size.
+                height = Length.FromPoints(1);
             }
         }
         else
@@ -2755,6 +2761,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 VerticalAlignment = placement.VerticalAlignment,
                 AltText = element.Element(svg + "title")?.Value,
                 TextInsets = kind == ShapeKind.TextBox ? TextInsets(properties, shape == "frame") : null,
+                GrowsWithText = kind == ShapeKind.TextBox && grows,
             };
         }
         catch (ArgumentException)

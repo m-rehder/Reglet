@@ -643,19 +643,20 @@ internal sealed class PdfBlockRenderer
         string? tag = shape.Kind == ShapeKind.TextBox ? "Div" : null;
         void Draw(double width, double height, double x, double y) => DrawTurnedShape(shape, width, height, x, y);
 
+        var shapeHeight = HeightOf(shape);
         if (shape.Wrap != ImageWrap.None)
         {
             RenderFloating(
                 shape.Wrap, FloatPlacement.Of(shape), shape.AltText, null, () => null,
-                shape.Width.Points, Math.Max(shape.Height.Points, 1), Draw, tag ?? "Figure");
+                shape.Width.Points, Math.Max(shapeHeight, 1), Draw, tag ?? "Figure");
             return;
         }
 
         var spacing = Math.Min(6, _page.ContentHeight / 10);
         var scale = Math.Min(1, Math.Min(Math.Max(1, _page.ContentWidth - indent) / Math.Max(1, shape.Width.Points),
-            Math.Max(1, _page.ContentHeight - spacing) / Math.Max(1, shape.Height.Points)));
+            Math.Max(1, _page.ContentHeight - spacing) / Math.Max(1, shapeHeight)));
         var boxWidth = shape.Width.Points * scale;
-        var boxHeight = shape.Height.Points * scale;
+        var boxHeight = shapeHeight * scale;
         _page.EnsureSpace(boxHeight + spacing);
         var y = _page.CursorY - boxHeight;
         _page.BeginStructure(tag ?? "Figure", shape.AltText);
@@ -729,6 +730,28 @@ internal sealed class PdfBlockRenderer
         DrawRowSlice(rows[0], x, y + height, height, [0], [cell.Lines.Count], atPageTop: false, tagged: true, "Div", default);
         _page.EndClip();
         _page.EndContainer();
+    }
+
+    /// <summary>The height of a shape: for a text box that grows with its text, at least what its text needs inside the insets.</summary>
+    private double HeightOf(DrawingShape shape)
+    {
+        if (shape is not { Kind: ShapeKind.TextBox, GrowsWithText: true, Content: { } content })
+        {
+            return shape.Height.Points;
+        }
+
+        var (left, right, top, bottom) = shape.TextInsets is { } insets ? (insets.Left.Points, insets.Right.Points, insets.Top.Points, insets.Bottom.Points) : (4.0, 4.0, 4.0, 4.0);
+        var width = Math.Max(1, shape.Width.Points - left - right);
+        var table = new TableBlock([new TableRow(new TableCell(content) { Padding = Length.Zero })])
+        {
+            ColumnWidths = [Length.FromPoints(width)],
+            Border = new ParagraphBorder(BorderStyle.None),
+        };
+        var headingIndex = _headingIndex;
+        var rows = LayoutTable(table, width, depth: 0);
+        _headingIndex = headingIndex;
+        var needed = rows is [var row, ..] ? row.Cells[0].Lines.Sum(row.HeightOf) + top + bottom : 0;
+        return Math.Max(shape.Height.Points, needed);
     }
 
     /// <summary>The size a label needs: its lines laid out at most as wide as the column, the longest one and the padding.</summary>

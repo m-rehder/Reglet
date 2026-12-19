@@ -2528,6 +2528,7 @@ internal sealed class RtfReader
             OutlineWidth = Length.FromPoints(Number("lineWidth") is > 0 and var emu ? emu / 12700.0 : 0.75),
             // The text insets in EMU; a missing one is Word's default (0.1 in left and right, 0.05 in top and bottom).
             TextInsets = new PageMargins(Inset("dyTextTop", 45720), Inset("dxTextRight", 91440), Inset("dyTextBottom", 45720), Inset("dxTextLeft", 91440)),
+            GrowsWithText = Number("fFitShapeToText") is 1,
             Wrap = shape.Wrap switch
             {
                 1 => ImageWrap.TopAndBottom,

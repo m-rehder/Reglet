@@ -86,7 +86,8 @@ internal static class OdtShapes
         var insets = shape is { Kind: ShapeKind.TextBox, TextInsets: { } i }
             ? FormattableString.Invariant($"_I{(long)Math.Round(i.Top.Points * 100)}_{(long)Math.Round(i.Right.Points * 100)}_{(long)Math.Round(i.Bottom.Points * 100)}_{(long)Math.Round(i.Left.Points * 100)}")
             : string.Empty;
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + insets + (centered ? "_M" : string.Empty);
+        var grows = shape is { Kind: ShapeKind.TextBox, GrowsWithText: true } ? "_G" : string.Empty;
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + insets + grows + (centered ? "_M" : string.Empty);
     }
 
     private static bool HasLabelPlacement(DrawingShape shape) => shape is { Kind: not ShapeKind.TextBox, Content: not null, HasLabelPlacement: true };
@@ -163,7 +164,7 @@ internal static class OdtShapes
 
             if (shape.Kind == ShapeKind.TextBox)
             {
-                writer.WriteAttributeString("draw", "auto-grow-height", OdtNamespaces.Draw, "false");
+                writer.WriteAttributeString("draw", "auto-grow-height", OdtNamespaces.Draw, shape.GrowsWithText ? "true" : "false");
                 if (shape.TextInsets is { } insets)
                 {
                     foreach (var (side, value) in new[] { ("left", insets.Left), ("right", insets.Right), ("top", insets.Top), ("bottom", insets.Bottom) })
@@ -341,7 +342,11 @@ internal static class OdtShapes
         }
 
         writer.WriteAttributeString("svg", "width", OdtNamespaces.Svg, Cm(shape.Width.Points));
-        writer.WriteAttributeString("svg", "height", OdtNamespaces.Svg, Cm(shape.Height.Points));
+        if (shape is not { Kind: ShapeKind.TextBox, GrowsWithText: true })
+        {
+            // A box that grows with its text states its least height on its text box instead (as LibreOffice does).
+            writer.WriteAttributeString("svg", "height", OdtNamespaces.Svg, Cm(shape.Height.Points));
+        }
         if (shape.Rotation == 0)
         {
             if (anchored)

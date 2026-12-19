@@ -307,6 +307,12 @@ public sealed class DrawingShape : Block
     /// </summary>
     public PageMargins? TextInsets { get; init; }
 
+    /// <summary>
+    /// Whether a <see cref="ShapeKind.TextBox"/> grows with its text: <see cref="Height"/> is then the least height and the
+    /// box is as tall as its text needs (ODT fo:min-height, DOCX a:spAutoFit). Without it the text is cut off at the height.
+    /// </summary>
+    public bool GrowsWithText { get; init; }
+
     private static void CheckSize(Length size, string name)
     {
         if (!double.IsFinite(size.Points) || size.Points < 0)

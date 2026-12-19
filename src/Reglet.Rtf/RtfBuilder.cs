@@ -1278,6 +1278,11 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             Property("dyTextBottom", (long)Math.Round(insets.Bottom.Points * 12700));
         }
 
+        if (shape.GrowsWithText)
+        {
+            Property("fFitShapeToText", 1);
+        }
+
         _out.Append(@"{\shptxt ");
 
         // The box's paragraphs are not in the table or list around its anchor.

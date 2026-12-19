@@ -1251,6 +1251,11 @@ internal static class OdtContentWriter
         if (shape.Kind == ShapeKind.TextBox)
         {
             writer.WriteStartElement("draw", "text-box", OdtNamespaces.Draw);
+            if (shape.GrowsWithText)
+            {
+                writer.WriteAttributeString("fo", "min-height", OdtNamespaces.Fo, CentimetersText(shape.Height.Points));
+            }
+
             WriteContent();
             writer.WriteEndElement();
         }

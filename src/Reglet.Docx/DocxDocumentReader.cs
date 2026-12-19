@@ -2870,6 +2870,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                     VerticalAlignment = placement.VerticalAlignment,
                     AltText = drawing.Descendants(WP + "docPr").FirstOrDefault()?.Attribute("descr")?.Value,
                     TextInsets = kind == ShapeKind.TextBox ? BodyInsets(wsp.Element(Wps + "bodyPr")) : null,
+                    GrowsWithText = kind == ShapeKind.TextBox && wsp.Element(Wps + "bodyPr")?.Element(A + "spAutoFit") is not null,
                 });
             }
             catch (ArgumentException)
@@ -2996,6 +2997,9 @@ public sealed class DocxDocumentReader : IDocumentReader
                     Outline = outline,
                     OutlineWidth = Length.FromPoints(VmlLength((string?)shape.Attribute("strokeweight")) is > 0 and var weight ? weight : 0.75),
                     TextInsets = VmlInsets((string?)shape.Element(vml + "textbox")!.Attribute("inset")),
+                    // mso-fit-shape-to-text sits in the style of v:textbox.
+                    GrowsWithText = ((string?)shape.Element(vml + "textbox")!.Attribute("style"))?.Replace(" ", string.Empty, StringComparison.Ordinal)
+                        .Split(';').Any(part => part is "mso-fit-shape-to-text:t" or "mso-fit-shape-to-text:true") == true,
                     Wrap = _inGroup ? ImageWrap.None : VmlWrap(shape, style),
                     OffsetX = placement.OffsetX,
                     OffsetY = placement.OffsetY,

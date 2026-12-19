@@ -460,8 +460,12 @@ internal static class CorpusFindingChecks
         var read = Odt("<text:p>x<draw:frame svg:width=\"100pt\"><draw:text-box fo:min-height=\"20pt\"><text:p>" + words + "</text:p>"
             + "<table:table><table:table-column/><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"
             + "</draw:text-box></draw:frame></text:p><text:p>y<draw:frame><draw:text-box fo:min-height=\"90pt\" fo:min-width=\"1pt\"><text:p>short</text:p></draw:text-box></draw:frame></text:p>");
-        Require(read.Document.Sections[0].Blocks is [Paragraph, DrawingShape { Kind: ShapeKind.TextBox, Width.Points: > 99.9 and < 100.1, Height.Points: > 100 and < 200, Content: [Paragraph, Paragraph { Inlines: [TextRun { Text: "cell" }] }] },
-            Paragraph, DrawingShape { Width.Points: > 25 and < 60, Height.Points: > 89.9 and < 90.1 }], "A frame that grows with its text.");
+        // The least height stays the height; the box grows with its text (it was an estimate of the grown height).
+        Require(read.Document.Sections[0].Blocks is [Paragraph, DrawingShape { Kind: ShapeKind.TextBox, GrowsWithText: true, Width.Points: > 99.9 and < 100.1, Height.Points: > 19.9 and < 20.1, Content: [Paragraph, Paragraph { Inlines: [TextRun { Text: "cell" }] }] },
+            Paragraph, DrawingShape { GrowsWithText: true, Width.Points: > 25 and < 60, Height.Points: > 89.9 and < 90.1 }], "A frame that grows with its text.");
+        var zero = Odt("<text:p>x<draw:frame svg:width=\"100pt\"><draw:text-box fo:min-height=\"0cm\"><text:p>grows from nothing</text:p></draw:text-box></draw:frame></text:p>");
+        Require(zero.Document.Sections[0].Blocks.OfType<DrawingShape>().SingleOrDefault() is { GrowsWithText: true, Height.Points: > 0 },
+            "A frame with a least height of zero is read: " + string.Join("; ", zero.Warnings.Select(warning => warning.Message)));
         Require(read.Warnings.Any(warning => warning.Message.Contains("give their paragraphs", StringComparison.Ordinal)), "The table in the frame is reported.");
 
         // The border and the background of a frame; the colours of a shape among the defaults.

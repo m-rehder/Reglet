@@ -541,6 +541,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `Length? OffsetY { get; init; }` — Vertical offset of an anchored shape; null means 0.
 - `string? AltText { get; init; }` — Alternative text for accessibility.
 - `PageMargins? TextInsets { get; init; }` — The space between the edge of a `ShapeKind.TextBox` and its text. Null means the default of the format written: Word's 0.1 in left and right and 0.05 in top and bottom in DOCX and RTF, 0.14 cm (4 pt) in ODT and PDF. The readers set it as the source means it, so a text box keeps the room for its text across formats.
+- `bool GrowsWithText { get; init; }` — Whether a `ShapeKind.TextBox` grows with its text: `DrawingShape.Height` is then the least height and the box is as tall as its text needs (ODT fo:min-height, DOCX a:spAutoFit). Without it the text is cut off at the height.
 
 #### EmbeddedObject
 

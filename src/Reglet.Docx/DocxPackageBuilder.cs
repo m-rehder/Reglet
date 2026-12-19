@@ -1763,6 +1763,12 @@ internal static class DocxPackageBuilder
             }
         }
 
+        if (shape is { Kind: ShapeKind.TextBox, GrowsWithText: true })
+        {
+            // The box grows with its text; its extent is the least height.
+            writer.WriteElementString("a", "spAutoFit", DocxConstants.DrawingMainNamespace, null);
+        }
+
         writer.WriteEndElement();
         writer.WriteEndElement();
     }
