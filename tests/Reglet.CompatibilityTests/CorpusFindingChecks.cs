@@ -456,18 +456,44 @@ internal static class CorpusFindingChecks
 
     private static void ReadsGrowingOdtFrames()
     {
-        // A frame of LibreOffice states its least height; a list and a table in it give their paragraphs.
+        // A frame of LibreOffice states its least height; a table in it stays a table.
         var words = string.Join(' ', Enumerable.Repeat("word", 40));
         var read = Odt("<text:p>x<draw:frame svg:width=\"100pt\"><draw:text-box fo:min-height=\"20pt\"><text:p>" + words + "</text:p>"
             + "<table:table><table:table-column/><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"
             + "</draw:text-box></draw:frame></text:p><text:p>y<draw:frame><draw:text-box fo:min-height=\"90pt\" fo:min-width=\"1pt\"><text:p>short</text:p></draw:text-box></draw:frame></text:p>");
         // The least height stays the height; the box grows with its text (it was an estimate of the grown height).
-        Require(read.Document.Sections[0].Blocks is [Paragraph, DrawingShape { Kind: ShapeKind.TextBox, GrowsWithText: true, Width.Points: > 99.9 and < 100.1, Height.Points: > 19.9 and < 20.1, Content: [Paragraph, Paragraph { Inlines: [TextRun { Text: "cell" }] }] },
+        Require(read.Document.Sections[0].Blocks is [Paragraph, DrawingShape { Kind: ShapeKind.TextBox, GrowsWithText: true, Width.Points: > 99.9 and < 100.1, Height.Points: > 19.9 and < 20.1, Content: [Paragraph, TableBlock { Rows: [{ Cells: [{ Blocks: [Paragraph { Inlines: [TextRun { Text: "cell" }] }] }] }] }] },
             Paragraph, DrawingShape { GrowsWithText: true, Width.Points: > 25 and < 60, Height.Points: > 89.9 and < 90.1 }], "A frame that grows with its text.");
         var zero = Odt("<text:p>x<draw:frame svg:width=\"100pt\"><draw:text-box fo:min-height=\"0cm\"><text:p>grows from nothing</text:p></draw:text-box></draw:frame></text:p>");
         Require(zero.Document.Sections[0].Blocks.OfType<DrawingShape>().SingleOrDefault() is { GrowsWithText: true, Height.Points: > 0 },
             "A frame with a least height of zero is read: " + string.Join("; ", zero.Warnings.Select(warning => warning.Message)));
-        Require(read.Warnings.Any(warning => warning.Message.Contains("give their paragraphs", StringComparison.Ordinal)), "The table in the frame is reported.");
+        Require(!read.Warnings.Any(warning => warning.Message.Contains("inside a text box", StringComparison.Ordinal)), "A table in a frame is no longer reported.");
+
+        // A frame in a list item in a frame (LibreOffice's letter template tdf131621): the inner frame gives its paragraphs,
+        // so every format keeps the address; RTF dropped it, as a text box holds no box.
+        var nested = Odt("<text:p>x<draw:frame svg:width=\"100pt\" svg:height=\"80pt\"><draw:text-box><text:list><text:list-item>"
+            + "<text:p><draw:frame svg:width=\"60pt\" svg:height=\"20pt\"><draw:text-box><text:p>Detmolder Str.</text:p></draw:text-box></draw:frame></text:p>"
+            + "</text:list-item></text:list></draw:text-box></draw:frame></text:p>").Document;
+        Require(nested.Sections[0].Blocks.OfType<DrawingShape>().Single().Content is [ListBlock { Items: [{ Blocks: [Paragraph { Inlines: [TextRun { Text: "Detmolder Str." }] }] }] }],
+            "A frame in a list item of a frame gives its paragraphs.");
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Rtf })
+        {
+            var back = DocumentReader.Read(new MemoryStream(Write(nested, format)), format).Document;
+            Require(System.Text.Encoding.UTF8.GetString(Write(back, DocumentFormat.Text)).Contains("Detmolder Str.", StringComparison.Ordinal), format + " keeps the text of a list in a box.");
+        }
+
+        var refused = false;
+        try
+        {
+            _ = new DrawingShape(ShapeKind.TextBox, Length.FromPoints(10), Length.FromPoints(10),
+                [new ListBlock("N", [new ListItem(new DrawingShape(ShapeKind.TextBox, Length.FromPoints(5), Length.FromPoints(5), [new Paragraph(new TextRun("in"))]))])]);
+        }
+        catch (ArgumentException)
+        {
+            refused = true;
+        }
+
+        Require(refused, "A text box holds no box, not even in a list item.");
 
         // The border and the background of a frame; the colours of a shape among the defaults.
         var frame = Odt("<text:p><draw:frame draw:style-name=\"f\" svg:width=\"50pt\" svg:height=\"50pt\"><draw:text-box><text:p>x</text:p></draw:text-box></draw:frame></text:p>").Document.Sections[0].Blocks.OfType<DrawingShape>().Single();

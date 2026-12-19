@@ -1972,9 +1972,12 @@ internal static class OdtContentWriter
     {
         var widths = new List<double>();
         var styleNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (blocks, available) in groups)
+        // The tables of a text box are laid out across the box, as WriteContent writes them.
+        var all = groups.ToList();
+        all.AddRange(all.SelectMany(group => TextBoxes(group.Blocks)).Select(box => ((IEnumerable<Block>)box.Content!, box.Width.Points)).ToList());
+        foreach (var (blocks, available) in all)
         {
-            foreach (var table in EnumerateTables(blocks))
+            foreach (var table in EnumerateTables(blocks, intoShapes: false))
             {
                 var columns = TableLayout.LogicalColumns(table);
                 foreach (var width in TableLayout.ResolveColumnWidthsWithPercent(table, columns, available))
@@ -2008,7 +2011,33 @@ internal static class OdtContentWriter
         }
     }
 
-    private static IEnumerable<TableBlock> EnumerateTables(IEnumerable<Block> blocks)
+    /// <summary>The text boxes among the blocks, at any depth, boxes in boxes included.</summary>
+    private static IEnumerable<DrawingShape> TextBoxes(IEnumerable<Block> blocks)
+    {
+        foreach (var block in blocks)
+        {
+            if (block is DrawingShape { Content: not null } box)
+            {
+                yield return box;
+            }
+
+            IEnumerable<Block> inner = block switch
+            {
+                DrawingShape { Content: { } content } => content,
+                PositionedArea area => area.Items,
+                IShapeGroup group => group.Shapes.Select(placed => placed.Shape),
+                TableBlock table => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Blocks),
+                ListBlock list => list.Items.SelectMany(item => item.Blocks),
+                _ => [],
+            };
+            foreach (var nested in TextBoxes(inner))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private static IEnumerable<TableBlock> EnumerateTables(IEnumerable<Block> blocks, bool intoShapes = true)
     {
         foreach (var block in blocks)
         {
@@ -2020,7 +2049,7 @@ internal static class OdtContentWriter
                     {
                         foreach (var cell in row.Cells)
                         {
-                            foreach (var nested in EnumerateTables(cell.Blocks))
+                            foreach (var nested in EnumerateTables(cell.Blocks, intoShapes))
                             {
                                 yield return nested;
                             }
@@ -2031,10 +2060,32 @@ internal static class OdtContentWriter
                 case ListBlock list:
                     foreach (var item in list.Items)
                     {
-                        foreach (var nested in EnumerateTables(item.Blocks))
+                        foreach (var nested in EnumerateTables(item.Blocks, intoShapes))
                         {
                             yield return nested;
                         }
+                    }
+
+                    break;
+                case DrawingShape { Content: { } content } when intoShapes:
+                    // A text box holds tables and lists of its own (ADR-0022).
+                    foreach (var nested in EnumerateTables(content, intoShapes))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case PositionedArea area when intoShapes:
+                    foreach (var nested in EnumerateTables(area.Items.SelectMany(item => item.Content ?? [])))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case IShapeGroup group when intoShapes:
+                    foreach (var nested in EnumerateTables(group.Shapes.SelectMany(placed => placed.Shape.Content ?? [])))
+                    {
+                        yield return nested;
                     }
 
                     break;

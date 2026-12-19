@@ -2580,7 +2580,7 @@ public sealed class OdtDocumentReader : IDocumentReader
             var flat = TextBoxContent.Flatten(blocks, out var simplified);
             if (simplified)
             {
-                Warn(warnings, "ODT: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
+                Warn(warnings, "ODT: a box or picture inside a text box gives its blocks when read; other content in it is not mapped.");
             }
 
             return flat;

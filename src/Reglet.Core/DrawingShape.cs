@@ -105,7 +105,7 @@ public readonly record struct ShapePathStep(
 
 /// <summary>
 /// A vector shape or a text box (ADR-0022), inline or anchored like an <see cref="ImageBlock"/>. In
-/// version 1 the fill is a solid color, a text box holds paragraphs, headings and form fields.
+/// version 1 the fill is a solid color; a text box holds paragraphs, headings, form fields, lists and tables.
 /// </summary>
 public sealed class DrawingShape : Block
 {
@@ -116,8 +116,9 @@ public sealed class DrawingShape : Block
     /// <param name="width">The width of the bounding box (may be zero for a vertical line).</param>
     /// <param name="height">The height of the bounding box (may be zero for a horizontal line).</param>
     /// <param name="content">
-    /// The paragraphs, headings and form fields of a <see cref="ShapeKind.TextBox"/>; the label of a <see cref="ShapeKind.Line"/>
-    /// or <see cref="ShapeKind.Freeform"/>, or null; null for another kind.
+    /// The paragraphs, headings, form fields, lists and tables of a <see cref="ShapeKind.TextBox"/>; the label of a
+    /// <see cref="ShapeKind.Line"/> or <see cref="ShapeKind.Freeform"/> (paragraphs, headings and form fields), or null; null
+    /// for another kind.
     /// </param>
     /// <param name="path">The steps of a <see cref="ShapeKind.Freeform"/>; null for another kind.</param>
     /// <exception cref="ArgumentOutOfRangeException">The kind is unknown or a size is negative or not finite.</exception>
@@ -159,9 +160,10 @@ public sealed class DrawingShape : Block
         {
             Content = ModelCollections.Snapshot(content, nameof(content));
             // A form field in a text box places it in a positioned area (ADR-0051).
-            if (Content.Any(block => block is not (Paragraph or Heading or FormField)))
+            // A text box holds lists and tables too (Word's and LibreOffice's templates put tables in boxes); a label does not.
+            if (kind == ShapeKind.TextBox ? !TextBoxContent.Holds(Content) : Content.Any(block => block is not (Paragraph or Heading or FormField)))
             {
-                throw new ArgumentException("A text box or label holds paragraphs, headings and form fields only.", nameof(content));
+                throw new ArgumentException("A text box holds paragraphs, headings, form fields, and lists and tables of them only; a label paragraphs, headings and form fields.", nameof(content));
             }
         }
 

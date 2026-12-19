@@ -113,6 +113,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         var resources = new DocxResources(zip, ReadRelationships(zip), ExternalRelationships: ReadExternalRelationships(zip))
         {
             HeadingStyles = ReadHeadingStyles(stylesPart),
+            Numbering = numbering,
             DefaultFontSize = ReadDocumentDefaults(stylesPart).FontSize,
             TableStyles = ReadTableStyles(stylesPart),
             ParagraphDefaults = paragraphDefaults,
@@ -178,6 +179,9 @@ public sealed class DocxDocumentReader : IDocumentReader
 
         /// <summary>Whether the settings turn on different bands for even pages (<c>w:evenAndOddHeaders</c>); Word ignores the even bands otherwise.</summary>
         public bool EvenAndOddHeaders => _evenAndOddHeaders ??= ReadXml(Zip, DocxConstants.SettingsPart)?.Element(W + "evenAndOddHeaders") is { } setting && IsOn(setting);
+
+        /// <summary>The numbering definitions (numbering.xml), for the lists inside text boxes.</summary>
+        public IReadOnlyDictionary<string, NumberingDefinition> Numbering { get; init; } = new Dictionary<string, NumberingDefinition>(StringComparer.Ordinal);
 
         /// <summary>Paragraph style id → heading level 1–6 (from styles.xml).</summary>
         public IReadOnlyDictionary<string, int> HeadingStyles { get; init; } = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -2958,13 +2962,13 @@ public sealed class DocxDocumentReader : IDocumentReader
             var collector = new BlockCollector();
             foreach (var child in content.Elements())
             {
-                ParseBodyElement(child, collector, new Dictionary<string, NumberingDefinition>(), resources, warnings);
+                ParseBodyElement(child, collector, resources.Numbering, resources, warnings);
             }
 
             var blocks = TextBoxContent.Flatten(collector.ToList(), out var simplified);
             if (simplified)
             {
-                Warn(warnings, "DOCX: a text box holds only paragraphs when read; lists, tables and boxes in it give their paragraphs, other content is not mapped.");
+                Warn(warnings, "DOCX: a box or picture inside a text box gives its blocks when read; other content in it is not mapped.");
             }
 
             return blocks;

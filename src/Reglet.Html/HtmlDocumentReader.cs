@@ -843,10 +843,10 @@ internal sealed class HtmlConverter(List<ReadWarning> warnings, CancellationToke
         var fill = HtmlStyles.ParseColor(style.GetValueOrDefault("background-color") ?? style.GetValueOrDefault("background"));
         var blocks = new List<Block>();
         Container(child, HtmlStyles.Apply(format, child, BaseSize), HtmlStyles.ParagraphOf(child, null), blocks, depth, listDepth);
-        if (blocks.Any(block => block is not (Paragraph or Heading or FormField)))
+        if (!TextBoxContent.Holds(blocks))
         {
-            Warn("HTML: a positioned box holds paragraphs, headings and form fields only; lists, tables and images in it are not read.");
-            blocks.RemoveAll(block => block is not (Paragraph or Heading or FormField));
+            Warn("HTML: a positioned box holds paragraphs, headings, form fields, and lists and tables of them; a picture in it stands in a paragraph, other content is not read.");
+            blocks = TextBoxContent.Flatten(blocks, out _);
         }
 
         // A box that holds only a field is the field's frame (ADR-0051): the field takes the box's size.

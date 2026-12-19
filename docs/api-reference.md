@@ -509,7 +509,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 
 #### DrawingShape
 
-`sealed class DrawingShape : Block` — A vector shape or a text box (ADR-0022), inline or anchored like an `ImageBlock`. In version 1 the fill is a solid color, a text box holds paragraphs, headings and form fields.
+`sealed class DrawingShape : Block` — A vector shape or a text box (ADR-0022), inline or anchored like an `ImageBlock`. In version 1 the fill is a solid color; a text box holds paragraphs, headings, form fields, lists and tables.
 
 - `new DrawingShape(ShapeKind kind, Length width, Length height, IEnumerable<Block>? content = null, IEnumerable<ShapePathStep>? path = null)` — Creates a shape.
 - `ShapeKind Kind { get; }` — The kind of the shape.

@@ -63,6 +63,28 @@ internal static class ListScan
                     }
 
                     break;
+                case DrawingShape { Content: { } content }:
+                    // A text box holds tables and lists of its own (ADR-0022).
+                    foreach (var nested in Collect(content))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case PositionedArea area:
+                    foreach (var nested in Collect(area.Items.SelectMany(item => item.Content ?? [])))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case IShapeGroup group:
+                    foreach (var nested in Collect(group.Shapes.SelectMany(placed => placed.Shape.Content ?? [])))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
             }
         }
     }

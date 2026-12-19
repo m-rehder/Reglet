@@ -48,3 +48,12 @@ SVG image (a documented subset), and DOCX/ODT embed that SVG as a picture.
 - Estimate: L, not XL, because the SVG path renderer and the cell layout exist; the cost is the three
   writers and the readers, plus tests per format and a LibreOffice check for each shape kind.
 - Word is not automated; DrawingML output is checked against the schema and LibreOffice only.
+
+## Amendment 2026-12-19: lists and tables in a text box
+
+A `TextBox` also holds lists and tables (`ListBlock`, `TableBlock`); a label of a line or freeform still holds paragraphs,
+headings and form fields only. Reason: real templates put tables in boxes (Microsoft's EquityLetter, EquityResume and
+AcademicFax templates, LibreOffice's business cards); 43 of the 3,723 files of the corpus did, and the readers flattened them
+into paragraphs. Every writer already writes a box's content through its block writer (DOCX `w:txbxContent`, ODT
+`draw:text-box`, RTF `\shptxt`, HTML, and the PDF lays it out as a table cell), so the change is the constructor and the
+readers. Pictures and boxes inside a box still give their blocks.

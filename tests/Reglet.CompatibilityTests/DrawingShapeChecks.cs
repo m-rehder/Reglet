@@ -19,6 +19,7 @@ internal static class DrawingShapeChecks
             KeepsLabels();
             KeepsArrowSizes();
             KeepsTextInsets();
+            HoldsTablesAndLists();
             GrowsWithText();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
@@ -469,6 +470,79 @@ internal static class DrawingShapeChecks
         // The PDF lays the text out inside the insets.
         var pdf = System.Text.Encoding.Latin1.GetString(Write(document, new PdfDocumentWriter()));
         Require(pdf.Length > 0, "The PDF is written.");
+    }
+
+    private static void HoldsTablesAndLists()
+    {
+        // A text box holds lists and tables (Word's own templates such as EquityLetter.dotx and LibreOffice's business cards
+        // put tables in boxes); they were read as their paragraphs, so the table was flattened.
+        var table = new TableBlock(new[]
+        {
+            new TableRow(new TableCell("Name"), new TableCell("Ada")),
+            new TableRow(new TableCell("Phone"), new TableCell("123")),
+        });
+        var list = new ListBlock("B", [new ListItem(new Paragraph(new TextRun("First"))), new ListItem(new Paragraph(new TextRun("Second")))]);
+        var box = new DrawingShape(ShapeKind.TextBox, Pt(200), Pt(120), new Block[] { new Paragraph(new TextRun("Card")), table, list })
+        {
+            Wrap = ImageWrap.Square,
+            Outline = new Color(200, 0, 0),
+        };
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { box, new Paragraph(new TextRun("After")) }))
+        {
+            Numbering = [new NumberingDefinition("B", [new NumberingLevel { Kind = ListKind.Bullet }])],
+        };
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Rtf, DocumentFormat.Html })
+        {
+            // HTML writes boxes in a positioned area only.
+            var source = format != DocumentFormat.Html ? document : document with
+            {
+                Sections = [new Section(new Block[] { new PositionedArea(Pt(220), Pt(140), [new DrawingShape(ShapeKind.TextBox, Pt(200), Pt(120), box.Content)]) })],
+            };
+            using var buffer = new MemoryStream();
+            DocumentWriter.WriteAsync(source, buffer, format).GetAwaiter().GetResult();
+            var bytes = buffer.ToArray();
+            if (format != DocumentFormat.Html)
+            {
+                var errors = format == DocumentFormat.Docx ? DocxPackageValidator.Validate(bytes) : format == DocumentFormat.Odt ? OdtPackageValidator.Validate(bytes) : [];
+                Require(errors.Count == 0, $"{format}: a box with a table is valid: {string.Join("; ", errors)}");
+            }
+
+            var read = DocumentReader.Read(new MemoryStream(bytes), format);
+            var back = read.Document.Sections.SelectMany(section => section.Blocks).OfType<DrawingShape>().FirstOrDefault()
+                ?? read.Document.Sections.SelectMany(section => section.Blocks).OfType<PositionedArea>().SelectMany(area => area.Items).OfType<DrawingShape>().FirstOrDefault();
+            Require(back?.Content is { } content
+                && content.OfType<TableBlock>().SingleOrDefault() is { Rows.Count: 2 } kept && kept.Rows[1].Cells.Count == 2
+                && content.OfType<ListBlock>().SingleOrDefault() is { Items.Count: 2 },
+                $"{format} keeps the table and the list of a text box: {string.Join(", ", back?.Content?.Select(block => block.GetType().Name) ?? [])}");
+            if (format == DocumentFormat.Odt)
+            {
+                // A Writer text frame (parent "Frame"): LibreOffice reads any other frame as a drawing shape and drops the
+                // table. Its outline is the frame's border; the column styles are laid out across the box and declared.
+                var xml = Entry(bytes, "content.xml");
+                Require(Entry(bytes, "styles.xml").Contains("style:name=\"Frame\"", StringComparison.Ordinal)
+                    && xml.Contains("style:parent-style-name=\"Frame\"", StringComparison.Ordinal)
+                    && xml.Contains("fo:border=\"0.035cm solid #C80000\"", StringComparison.Ordinal), "ODT: the box is a text frame with its outline as border.");
+                var used = System.Text.RegularExpressions.Regex.Matches(xml, "table:style-name=\"(co[^\"]+)\"").Select(match => match.Groups[1].Value).Distinct();
+                Require(used.All(name => xml.Contains("style:name=\"" + name + "\"", StringComparison.Ordinal)), "ODT: the column styles of a table in a box are declared.");
+                Require(back!.Outline == new Color(200, 0, 0), "ODT: the outline of the frame is read back.");
+            }
+        }
+
+        // The PDF lays the table out inside the box.
+        var pdf = DocumentReader.Read(new MemoryStream(Write(document, new PdfDocumentWriter())), DocumentFormat.Pdf).Document;
+        var text = System.Text.Encoding.UTF8.GetString(Write(pdf, new TextDocumentWriter()));
+        Require(text.Contains("Phone", StringComparison.Ordinal) && text.Contains("Second", StringComparison.Ordinal), "The PDF draws the table and the list of the box: " + text);
+        var refused = false;
+        try
+        {
+            _ = new DrawingShape(ShapeKind.Line, Pt(100), Pt(0), new Block[] { table });
+        }
+        catch (ArgumentException)
+        {
+            refused = true;
+        }
+
+        Require(refused, "A label holds no table.");
     }
 
     private static DrawingShape WithInsets(DrawingShape box, PageMargins insets, bool grows = false) => new(box.Kind, box.Width, box.Height, box.Content)

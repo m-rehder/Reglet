@@ -1285,12 +1285,12 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
 
         _out.Append(@"{\shptxt ");
 
-        // The box's paragraphs are not in the table or list around its anchor.
-        var (depth, inBody, last, pendingBreak) = (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak);
-        (_tableDepth, _pendingBreak) = (0, null);
+        // The box's paragraphs are not in the table or list around its anchor; a list in it starts at the top level.
+        var (depth, inBody, last, pendingBreak, listLevel) = (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak, _listLevel);
+        (_tableDepth, _pendingBreak, _listLevel) = (0, null, 0);
         Blocks(shape.Content!, shape.Width.Points);
         FlushBreak();
-        (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak) = (depth, inBody, last, pendingBreak);
+        (_tableDepth, _inBody, _lastParagraphEnd, _pendingBreak, _listLevel) = (depth, inBody, last, pendingBreak, listLevel);
         _out.Append("}}}");
     }
 

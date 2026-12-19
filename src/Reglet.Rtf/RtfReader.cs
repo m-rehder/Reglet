@@ -2489,21 +2489,10 @@ internal sealed class RtfReader
 
         var width = (shape.Right - shape.Left) / 20.0;
         var height = (shape.Bottom - shape.Top) / 20.0;
-        var blocks = new List<Block>();
-        foreach (var block in content)
+        var blocks = TextBoxContent.Flatten(content, out var simplified);
+        if (simplified)
         {
-            switch (block)
-            {
-                case Paragraph or Heading or FormField:
-                    blocks.Add(block);
-                    break;
-                case ListBlock list:
-                    blocks.AddRange(list.Items.SelectMany(item => item.Blocks).Where(inner => inner is Paragraph or Heading));
-                    break;
-                default:
-                    Warn("RTF: a table or picture block in a text box is left out.");
-                    break;
-            }
+            Warn("RTF: a box or picture inside a text box gives its blocks when read; other content in it is not mapped.");
         }
 
         if (width <= 0 || height <= 0)

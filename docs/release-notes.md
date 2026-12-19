@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Tables and lists in text boxes
+
+A text box (`DrawingShape` of kind `TextBox`) holds lists and tables as well (ADR-0022 amendment). The DOCX, ODT, RTF and HTML
+readers keep them; before, a table or list in a box was read as its paragraphs, as in Microsoft's letter and résumé templates
+and LibreOffice's business cards. The writers write and the PDF lays them out inside the box. The label of a line or
+freeform still holds paragraphs, headings and form fields only, and a box holds no box (a box or picture inside it, also in
+its lists and tables, gives its blocks when read). The ODT writer writes a box with a table or list as a Writer text frame
+(style parent `Frame`, outline as `fo:border`), because LibreOffice reads any other frame as a drawing shape and drops the
+table; tables and lists inside boxes get their column and list styles. The DOCX reader reads a list in a box with the
+document's numbering, and the RTF writer starts a list in a box at the top level.
+
 New numbering definitions in a kept DOCX `numbering.xml` go after its last `w:num`, before Word's `w:numIdMacAtCleanup`; they
 were appended after it, outside the schema (found by the Swift port in a changed Word template).
 

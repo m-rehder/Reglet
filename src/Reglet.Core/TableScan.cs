@@ -72,6 +72,28 @@ internal static class TableScan
                     }
 
                     break;
+                case DrawingShape { Content: { } content }:
+                    // A text box holds tables and lists of its own (ADR-0022).
+                    foreach (var nested in Enumerate(content))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case PositionedArea area:
+                    foreach (var nested in Enumerate(area.Items.SelectMany(item => item.Content ?? []).ToList()))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
+                case IShapeGroup group:
+                    foreach (var nested in Enumerate(group.Shapes.SelectMany(placed => placed.Shape.Content ?? []).ToList()))
+                    {
+                        yield return nested;
+                    }
+
+                    break;
             }
         }
     }

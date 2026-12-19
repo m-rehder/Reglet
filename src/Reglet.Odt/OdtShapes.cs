@@ -66,6 +66,25 @@ internal static class OdtShapes
         }
     }
 
+    /// <summary>
+    /// A text box holding a table or a list is a Writer text frame (its style has the parent "Frame"): LibreOffice reads any
+    /// other frame as a drawing shape with text, which drops a table and shows a list without its labels. Its outline is
+    /// then the frame's fo:border.
+    /// </summary>
+    public static bool IsTextFrame(DrawingShape shape) => shape is { Kind: ShapeKind.TextBox, Content: { } content } && content.Any(block => block is TableBlock or ListBlock);
+
+    /// <summary>The parent of the text frames' styles (styles.xml), when there is such a frame.</summary>
+    public static void WriteFrameStyle(XmlWriter writer, PortableDocument document)
+    {
+        if (Enumerate(document).Any(entry => IsTextFrame(entry.Shape)))
+        {
+            writer.WriteStartElement("style", "style", OdtNamespaces.Style);
+            writer.WriteAttributeString("style", "name", OdtNamespaces.Style, "Frame");
+            writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "graphic");
+            writer.WriteEndElement();
+        }
+    }
+
     /// <summary>The graphic style name of a shape; it encodes everything the style contains.</summary>
     public static string StyleName(DrawingShape shape, bool centered = false)
     {
@@ -87,7 +106,8 @@ internal static class OdtShapes
             ? FormattableString.Invariant($"_I{(long)Math.Round(i.Top.Points * 100)}_{(long)Math.Round(i.Right.Points * 100)}_{(long)Math.Round(i.Bottom.Points * 100)}_{(long)Math.Round(i.Left.Points * 100)}")
             : string.Empty;
         var grows = shape is { Kind: ShapeKind.TextBox, GrowsWithText: true } ? "_G" : string.Empty;
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + insets + grows + (centered ? "_M" : string.Empty);
+        var frame = IsTextFrame(shape) ? "_F" : string.Empty;
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + insets + grows + frame + (centered ? "_M" : string.Empty);
     }
 
     private static bool HasLabelPlacement(DrawingShape shape) => shape is { Kind: not ShapeKind.TextBox, Content: not null, HasLabelPlacement: true };
@@ -119,6 +139,11 @@ internal static class OdtShapes
             writer.WriteStartElement("style", "style", OdtNamespaces.Style);
             writer.WriteAttributeString("style", "name", OdtNamespaces.Style, StyleName(shape, centered));
             writer.WriteAttributeString("style", "family", OdtNamespaces.Style, "graphic");
+            if (IsTextFrame(shape))
+            {
+                writer.WriteAttributeString("style", "parent-style-name", OdtNamespaces.Style, "Frame");
+            }
+
             writer.WriteStartElement("style", "graphic-properties", OdtNamespaces.Style);
             writer.WriteAttributeString("draw", "fill", OdtNamespaces.Draw, shape.Fill is null ? "none" : "solid");
             if (shape.Fill is { } fill)
@@ -177,7 +202,9 @@ internal static class OdtShapes
                     writer.WriteAttributeString("fo", "padding", OdtNamespaces.Fo, "0.14cm");
                 }
 
-                writer.WriteAttributeString("fo", "border", OdtNamespaces.Fo, "none");
+                writer.WriteAttributeString("fo", "border", OdtNamespaces.Fo, IsTextFrame(shape) && shape.Outline is { } frameLine
+                    ? $"{Cm(shape.OutlineWidth.Points)} {(shape.Dash switch { ShapeDash.Dash => "dashed", ShapeDash.Dot => "dotted", _ => "solid" })} {frameLine}"
+                    : "none");
                 if (centered)
                 {
                     writer.WriteAttributeString("draw", "textarea-vertical-align", OdtNamespaces.Draw, "middle");
