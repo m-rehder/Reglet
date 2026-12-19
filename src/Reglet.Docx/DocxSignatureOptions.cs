@@ -87,4 +87,10 @@ public sealed record DocxSignatureReadOptions
     /// <see cref="X509RevocationMode.Online"/> and accepts the network access.
     /// </summary>
     public X509RevocationMode RevocationMode { get; init; } = X509RevocationMode.NoCheck;
+
+    /// <summary>
+    /// The password of an encrypted DOCX (as Word writes it, Agile Encryption): its signatures are read from the
+    /// decrypted package. Null for a package that is not encrypted; an encrypted one without it is refused.
+    /// </summary>
+    public string? Password { get; init; }
 }

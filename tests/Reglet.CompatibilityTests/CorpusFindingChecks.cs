@@ -19,6 +19,7 @@ internal static class CorpusFindingChecks
             KeepsShownDocumentDates();
             ReadsLibreOfficeTemplates();
             ReadsWordBandsAsWordShowsThem();
+            KeepsFurtherParagraphsOfListItemsInDocx();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -543,6 +544,21 @@ internal static class CorpusFindingChecks
         }
 
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
+    }
+
+    private static void KeepsFurtherParagraphsOfListItemsInDocx()
+    {
+        // A further paragraph of a list item has no number and the item's text indent (Word's own way, and Reglet's); it
+        // was read as a paragraph after the list, so the item lost it and the list was split.
+        var document = Lists(new ListBlock("N", [new ListItem([new Paragraph(new TextRun("One")), new Paragraph(new TextRun("More"))]), new ListItem(new Paragraph(new TextRun("Two")))]), new Paragraph(new TextRun("After")));
+        var read = DocumentReader.Read(new MemoryStream(Write(document, DocumentFormat.Docx)), DocumentFormat.Docx).Document;
+        Require(read.Sections[0].Blocks is [ListBlock { Items: [{ Blocks: [Paragraph, Paragraph { Inlines: [TextRun { Text: "More" }], Style.LeftIndent: null }] }, { Blocks: [Paragraph] }] }, Paragraph],
+            "DOCX: a further paragraph of a list item stays in the item.");
+
+        // A paragraph after the list with an indent of its own stays outside.
+        var indented = Lists(new ListBlock("N", [new ListItem(new Paragraph(new TextRun("One")))]), new Paragraph(new TextRun("Quote")) { Style = new ParagraphStyle { LeftIndent = Length.FromPoints(72) } });
+        Require(DocumentReader.Read(new MemoryStream(Write(indented, DocumentFormat.Docx)), DocumentFormat.Docx).Document.Sections[0].Blocks is [ListBlock, Paragraph],
+            "DOCX: an indented paragraph after a list is not taken into it.");
     }
 
     private static void ReadsWordBandsAsWordShowsThem()

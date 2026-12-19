@@ -49,7 +49,14 @@ internal sealed class BlockCollector
     {
         CloseLevels(0);
         _blocks.Add(block);
+        ContinuationLeft = null;
     }
+
+    /// <summary>
+    /// The text indent (points) of the last list item a reader added, which a further paragraph of the item shares; null
+    /// after a block of its own.
+    /// </summary>
+    public double? ContinuationLeft { get; set; }
 
     /// <summary>
     /// Adds a list item. The level is the depth of the item inside the numbering; the items of

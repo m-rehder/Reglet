@@ -2126,6 +2126,7 @@ build documents with `PortableDocument.Create()` (a `PortableDocumentBuilder`). 
 - `static DocxSignatureReadOptions Default { get; }` — Default options: the signature is verified, the certificate chain is not evaluated.
 - `IReadOnlyList<X509Certificate2> TrustedRoots { get; init; }` — the trusted root certificates. Without them the cryptographic signature is checked, but a certificate is not judged trusted; with them the chain is built against exactly these roots.
 - `X509RevocationMode RevocationMode { get; init; }` — how the chain checks revocation. Default is `X509RevocationMode.NoCheck`, because the library never calls the network; a caller that wants revocation sets `X509RevocationMode.Online` and accepts the network access.
+- `string? Password { get; init; }` — The password of an encrypted DOCX (as Word writes it, Agile Encryption): its signatures are read from the decrypted package. Null for a package that is not encrypted; an encrypted one without it is refused.
 
 #### DocxSignatureReader
 

@@ -1399,6 +1399,7 @@ public sealed class DocxDocumentReader : IDocumentReader
             // its indent is the one Word lays it out with, stated against the level's (ItemStyle).
             var itemStyle = ItemStyle(pPr, styleName, effective, list.Definition.Levels[Math.Min(list.Level, NumberingDefinition.MaxLevels - 1)], Math.Min(list.Level, NumberingDefinition.MaxLevels - 1), resources);
             itemStyle = runFormat?.ApplyTo(itemStyle) ?? itemStyle;
+            var levelIndex = Math.Min(list.Level, NumberingDefinition.MaxLevels - 1);
             blocks.AddListItem(
                 list.Definition,
                 list.Level,
@@ -1406,6 +1407,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                 inlines.Count > 0 || IsEmptyParagraph(p)
                     ? new ListItem(new Paragraph(inlines) { Style = itemStyle })
                     : new ListItem(Array.Empty<Block>()));
+            blocks.ContinuationLeft = ListIndents.ItemLeft(list.Definition.Levels[levelIndex], levelIndex, itemStyle);
             return;
         }
 
@@ -1459,6 +1461,26 @@ public sealed class DocxDocumentReader : IDocumentReader
         }
 
         paragraphStyle = LiftMarkFont(paragraphStyle, segments, p);
+
+        // A further paragraph of a list item, as Word and Reglet write it: no number, the item's text indent and no
+        // first-line indent of its own. It joins the item instead of following the list.
+        if (blocks.InList && blocks.ContinuationLeft is { } itemLeft && segments.Count == 1 && (segments[0].Count > 0 || IsEmptyParagraph(p)))
+        {
+            var inheritedFormat = styleName is null
+                ? resources.ParagraphDefaults
+                : resources.ParagraphStyleFormatsWithDefaults.GetValueOrDefault(styleName) ?? resources.ParagraphDefaults;
+            var (ownLeft, ownFirst) = IndentOf(pPr?.Element(W + "ind"));
+            var (styleLeft, styleFirst) = IndentOf(inheritedFormat?.Element(W + "ind"));
+            if ((ownLeft ?? styleLeft) is { } left && Math.Abs(left - itemLeft) < 0.01 && Math.Abs(ownFirst ?? styleFirst ?? 0) < 0.01)
+            {
+                blocks.AddToLastItem(new Paragraph(segments[0])
+                {
+                    Style = paragraphStyle with { LeftIndent = null, FirstLineIndent = null },
+                    SourceStyleBase = sourceBase,
+                });
+                return;
+            }
+        }
 
         // An empty paragraph is a line of its own (its mark gives it height), unless it only carries a section boundary.
         // Only a paragraph empty in the file counts: one whose drawing, picture or object was not mapped stays away.

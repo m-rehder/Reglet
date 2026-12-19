@@ -61,6 +61,17 @@ public static class DocxSignatureReader
 
     private static IReadOnlyList<DocxSignatureInfo> ReadPackage(byte[] package, DocxSignatureReadOptions options)
     {
+        // An encrypted DOCX is a compound file; its signatures are in the package inside it.
+        if (DocxAgileEncryption.IsEncrypted(package))
+        {
+            if (string.IsNullOrEmpty(options.Password))
+            {
+                throw new DocumentValidationException("The DOCX is encrypted; a password is required.");
+            }
+
+            package = DocxAgileEncryption.Decrypt(package, options.Password);
+        }
+
         var parts = ReaderGuard.ReadPackageParts(package, "DOCX signature");
 
         var result = new List<DocxSignatureInfo>();

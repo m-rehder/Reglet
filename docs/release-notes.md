@@ -16,6 +16,11 @@ document's numbering, and the RTF writer starts a list in a box at the top level
 The ODT writer writes the default room inside a text box per side (`fo:padding-left` …); LibreOffice ignores the
 `fo:padding` shorthand on a frame it reads as a drawing shape, so the text touched the outline.
 
+The DOCX reader keeps a further paragraph of a list item in the item: a paragraph without a number that has the item's text
+indent and no first-line indent of its own, as Word and Reglet write it. It was read as a paragraph after the list, which
+split the list. `DocxSignatureReadOptions.Password` reads the signatures of an encrypted DOCX; without it such a package is
+refused instead of being read as damaged.
+
 New numbering definitions in a kept DOCX `numbering.xml` go after its last `w:num`, before Word's `w:numIdMacAtCleanup`; they
 were appended after it, outside the schema (found by the Swift port in a changed Word template).
 

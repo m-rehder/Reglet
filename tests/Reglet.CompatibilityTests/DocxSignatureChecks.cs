@@ -307,6 +307,11 @@ internal static class DocxSignatureChecks
 
         var signature = DocxSignatureReader.Read(decrypted).Single();
         Require(signature.IsValid, "The signature inside the encrypted package is valid: " + string.Join(" | ", signature.Problems));
+
+        // The reader decrypts with the password itself; without it an encrypted package is refused, not read as damaged.
+        var withPassword = DocxSignatureReader.Read(encrypted, new DocxSignatureReadOptions { Password = "Secret123" }).Single();
+        Require(withPassword.IsValid, "The signature of an encrypted package is read with its password.");
+        Throws<DocumentValidationException>(() => DocxSignatureReader.Read(encrypted));
     }
 
     private static void RejectsInvalidOptions()
