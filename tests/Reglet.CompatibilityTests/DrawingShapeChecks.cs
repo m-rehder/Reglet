@@ -463,7 +463,11 @@ internal static class DrawingShapeChecks
         var docx = DocumentReader.Read(new MemoryStream(plain.ToArray()), DocumentFormat.Docx).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().TextInsets;
         Require(docx is { } word && Near(word.Left, 7.2) && Near(word.Top, 3.6), "DOCX without insets: Word's defaults.");
         var odt = Rezip(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { Box("Frame") })), new OdtDocumentWriter()), "styles.xml", xml => xml);
-        odt = Rezip(odt, "content.xml", xml => xml.Replace("fo:padding=\"0.14cm\"", string.Empty, StringComparison.Ordinal));
+        // The default room is written per side: LibreOffice ignores the fo:padding shorthand on a frame it reads as a drawing
+        // shape, so the text touched the outline.
+        Require(Entry(odt, "content.xml") is var content && content.Contains("fo:padding-left=\"0.14cm\"", StringComparison.Ordinal)
+            && !content.Contains("fo:padding=", StringComparison.Ordinal), "ODT writes the default room of a box per side.");
+        odt = Rezip(odt, "content.xml", xml => System.Text.RegularExpressions.Regex.Replace(xml, "fo:padding-(left|right|top|bottom)=\"0.14cm\"", string.Empty));
         var frame = DocumentReader.Read(new MemoryStream(odt), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().TextInsets;
         Require(frame is { } none && Near(none.Left, 0) && Near(none.Top, 0), "An ODT frame without padding has none.");
 

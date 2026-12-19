@@ -13,6 +13,9 @@ its lists and tables, gives its blocks when read). The ODT writer writes a box w
 table; tables and lists inside boxes get their column and list styles. The DOCX reader reads a list in a box with the
 document's numbering, and the RTF writer starts a list in a box at the top level.
 
+The ODT writer writes the default room inside a text box per side (`fo:padding-left` …); LibreOffice ignores the
+`fo:padding` shorthand on a frame it reads as a drawing shape, so the text touched the outline.
+
 New numbering definitions in a kept DOCX `numbering.xml` go after its last `w:num`, before Word's `w:numIdMacAtCleanup`; they
 were appended after it, outside the schema (found by the Swift port in a changed Word template).
 

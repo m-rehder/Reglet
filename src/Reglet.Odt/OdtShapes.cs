@@ -199,7 +199,12 @@ internal static class OdtShapes
                 }
                 else
                 {
-                    writer.WriteAttributeString("fo", "padding", OdtNamespaces.Fo, "0.14cm");
+                    // Each side on its own: LibreOffice ignores the fo:padding shorthand on a frame it reads as a drawing
+                    // shape, and its text then touched the outline.
+                    foreach (var side in new[] { "left", "right", "top", "bottom" })
+                    {
+                        writer.WriteAttributeString("fo", "padding-" + side, OdtNamespaces.Fo, "0.14cm");
+                    }
                 }
 
                 writer.WriteAttributeString("fo", "border", OdtNamespaces.Fo, IsTextFrame(shape) && shape.Outline is { } frameLine
