@@ -82,7 +82,11 @@ internal static class OdtShapes
         var label = HasLabelPlacement(shape)
             ? FormattableString.Invariant($"_L{(int)shape.LabelHorizontalAlignment}{(int)shape.LabelVerticalAlignment}_{(long)Math.Round(shape.LabelOffsetX.Points * 100)}_{(long)Math.Round(shape.LabelOffsetY.Points * 100)}")
             : string.Empty;
-        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + (centered ? "_M" : string.Empty);
+        // Insets only add to the name, in hundredths of a point (top, right, bottom, left).
+        var insets = shape is { Kind: ShapeKind.TextBox, TextInsets: { } i }
+            ? FormattableString.Invariant($"_I{(long)Math.Round(i.Top.Points * 100)}_{(long)Math.Round(i.Right.Points * 100)}_{(long)Math.Round(i.Bottom.Points * 100)}_{(long)Math.Round(i.Left.Points * 100)}")
+            : string.Empty;
+        return $"PDShape_{kind}_{fill}_{outline}_{dash}_{WrapName(shape.Wrap, FloatPlacement.Of(shape))}" + arrows + label + insets + (centered ? "_M" : string.Empty);
     }
 
     private static bool HasLabelPlacement(DrawingShape shape) => shape is { Kind: not ShapeKind.TextBox, Content: not null, HasLabelPlacement: true };
@@ -160,7 +164,18 @@ internal static class OdtShapes
             if (shape.Kind == ShapeKind.TextBox)
             {
                 writer.WriteAttributeString("draw", "auto-grow-height", OdtNamespaces.Draw, "false");
-                writer.WriteAttributeString("fo", "padding", OdtNamespaces.Fo, "0.14cm");
+                if (shape.TextInsets is { } insets)
+                {
+                    foreach (var (side, value) in new[] { ("left", insets.Left), ("right", insets.Right), ("top", insets.Top), ("bottom", insets.Bottom) })
+                    {
+                        writer.WriteAttributeString("fo", "padding-" + side, OdtNamespaces.Fo, Cm(value.Points));
+                    }
+                }
+                else
+                {
+                    writer.WriteAttributeString("fo", "padding", OdtNamespaces.Fo, "0.14cm");
+                }
+
                 writer.WriteAttributeString("fo", "border", OdtNamespaces.Fo, "none");
                 if (centered)
                 {

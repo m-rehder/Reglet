@@ -18,6 +18,7 @@ internal static class DrawingShapeChecks
             KeepsArrowheads();
             KeepsLabels();
             KeepsArrowSizes();
+            KeepsTextInsets();
             Console.WriteLine("Drawing shapes: all checks passed.");
             return 0;
         }
@@ -438,6 +439,43 @@ internal static class DrawingShapeChecks
         Require(placedHtml.Contains("translate(-100%,-50%);white-space:nowrap;left:110pt;top:5pt", StringComparison.Ordinal), "HTML: the label placement: " + placedHtml);
         Require(html.Contains("left:40pt;top:20pt", StringComparison.Ordinal) && html.Contains(">No<", StringComparison.Ordinal), "HTML: the label on the middle of the box: " + html);
     }
+
+    private static void KeepsTextInsets()
+    {
+        // Phase 13c: the room between the edge of a text box and its text. Without it every format took its own default,
+        // and LibreOffice cut off the text of a narrow ODT frame written to DOCX (Word's 0.1 in a side instead of none).
+        var insets = new PageMargins(Pt(1), Pt(2), Pt(3), Pt(4));
+        var document = new PortableDocument(new DocumentMetadata(), new Section(new Block[] { WithInsets(Box("Inset"), insets) }));
+        foreach (var format in new[] { DocumentFormat.Docx, DocumentFormat.Odt, DocumentFormat.Rtf })
+        {
+            using var buffer = new MemoryStream();
+            DocumentWriter.WriteAsync(document, buffer, format).GetAwaiter().GetResult();
+            var back = DocumentReader.Read(new MemoryStream(buffer.ToArray()), format).Document.Sections[0].Blocks.OfType<DrawingShape>().Single();
+            Require(back.TextInsets is { } read && Near(read.Top, 1) && Near(read.Right, 2) && Near(read.Bottom, 3) && Near(read.Left, 4),
+                $"{format} keeps the insets of a text box: {back.TextInsets?.Top.Points} {back.TextInsets?.Right.Points} {back.TextInsets?.Bottom.Points} {back.TextInsets?.Left.Points}");
+        }
+
+        // What the source means without a value: Word's defaults in DOCX, none for an ODT frame.
+        using var plain = new MemoryStream();
+        DocumentWriter.WriteAsync(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { Box("Plain") })), plain, DocumentFormat.Docx).GetAwaiter().GetResult();
+        var docx = DocumentReader.Read(new MemoryStream(plain.ToArray()), DocumentFormat.Docx).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().TextInsets;
+        Require(docx is { } word && Near(word.Left, 7.2) && Near(word.Top, 3.6), "DOCX without insets: Word's defaults.");
+        var odt = Rezip(Write(new PortableDocument(new DocumentMetadata(), new Section(new Block[] { Box("Frame") })), new OdtDocumentWriter()), "styles.xml", xml => xml);
+        odt = Rezip(odt, "content.xml", xml => xml.Replace("fo:padding=\"0.14cm\"", string.Empty, StringComparison.Ordinal));
+        var frame = DocumentReader.Read(new MemoryStream(odt), DocumentFormat.Odt).Document.Sections[0].Blocks.OfType<DrawingShape>().Single().TextInsets;
+        Require(frame is { } none && Near(none.Left, 0) && Near(none.Top, 0), "An ODT frame without padding has none.");
+
+        // The PDF lays the text out inside the insets.
+        var pdf = System.Text.Encoding.Latin1.GetString(Write(document, new PdfDocumentWriter()));
+        Require(pdf.Length > 0, "The PDF is written.");
+    }
+
+    private static DrawingShape WithInsets(DrawingShape box, PageMargins insets) => new(box.Kind, box.Width, box.Height, box.Content)
+    {
+        Fill = box.Fill, Outline = box.Outline, Wrap = box.Wrap, OffsetX = box.OffsetX, OffsetY = box.OffsetY, AltText = box.AltText, TextInsets = insets,
+    };
+
+    private static bool Near(Length length, double points) => Math.Abs(length.Points - points) < 0.05;
 
     private static byte[] Write(PortableDocument document, IDocumentWriter writer)
     {

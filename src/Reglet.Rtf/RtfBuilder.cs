@@ -1270,6 +1270,14 @@ internal sealed class RtfBuilder(PortableDocument document, RtfWriteOptions opti
             Property("lineWidth", (long)Math.Round(shape.OutlineWidth.Points * 12700));
         }
 
+        if (shape.TextInsets is { } insets)
+        {
+            Property("dxTextLeft", (long)Math.Round(insets.Left.Points * 12700));
+            Property("dyTextTop", (long)Math.Round(insets.Top.Points * 12700));
+            Property("dxTextRight", (long)Math.Round(insets.Right.Points * 12700));
+            Property("dyTextBottom", (long)Math.Round(insets.Bottom.Points * 12700));
+        }
+
         _out.Append(@"{\shptxt ");
 
         // The box's paragraphs are not in the table or list around its anchor.

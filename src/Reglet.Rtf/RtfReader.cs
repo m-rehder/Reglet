@@ -2515,6 +2515,8 @@ internal sealed class RtfReader
         int? Number(string name) => shape.Properties.TryGetValue(name, out var value)
             && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
 
+        Length Inset(string name, int fallback) => Length.FromPoints((Number(name) is >= 0 and <= 51206400 and var emu ? emu : fallback) / 12700.0);
+
         // Colours are 0x00BBGGRR; a shape is filled white and outlined black unless fFilled or fLine say 0 (Word's defaults).
         static Color Bgr(int value) => Color.FromRgb((byte)(value & 0xFF), (byte)((value >> 8) & 0xFF), (byte)((value >> 16) & 0xFF));
         var level = _state.Para.InTable ? Math.Clamp(_state.Para.Depth == 0 ? 1 : _state.Para.Depth, 1, MaxTableDepth) : 0;
@@ -2524,6 +2526,8 @@ internal sealed class RtfReader
             Fill = Number("fFilled") == 0 ? null : Bgr(Number("fillColor") ?? 0xFFFFFF),
             Outline = Number("fLine") == 0 ? null : Bgr(Number("lineColor") ?? 0),
             OutlineWidth = Length.FromPoints(Number("lineWidth") is > 0 and var emu ? emu / 12700.0 : 0.75),
+            // The text insets in EMU; a missing one is Word's default (0.1 in left and right, 0.05 in top and bottom).
+            TextInsets = new PageMargins(Inset("dyTextTop", 45720), Inset("dxTextRight", 91440), Inset("dyTextBottom", 45720), Inset("dxTextLeft", 91440)),
             Wrap = shape.Wrap switch
             {
                 1 => ImageWrap.TopAndBottom,

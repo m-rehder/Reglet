@@ -300,6 +300,13 @@ public sealed class DrawingShape : Block
     /// <summary>Alternative text for accessibility.</summary>
     public string? AltText { get; init; }
 
+    /// <summary>
+    /// The space between the edge of a <see cref="ShapeKind.TextBox"/> and its text. Null means the default of the
+    /// format written: Word's 0.1 in left and right and 0.05 in top and bottom in DOCX and RTF, 0.14 cm (4 pt) in ODT and PDF.
+    /// The readers set it as the source means it, so a text box keeps the room for its text across formats.
+    /// </summary>
+    public PageMargins? TextInsets { get; init; }
+
     private static void CheckSize(Length size, string name)
     {
         if (!double.IsFinite(size.Points) || size.Points < 0)

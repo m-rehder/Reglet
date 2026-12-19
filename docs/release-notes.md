@@ -33,6 +33,11 @@ The ODT reader reads `fo:` and `svg:` in the W3C namespaces (`http://www.w3.org/
 `http://www.w3.org/2000/svg`) as the ODF ones, as LibreOffice does; 23 of LibreOffice's 75 Writer templates declare them
 so, and their frames, sizes, margins and fonts were lost.
 
+`DrawingShape.TextInsets` holds the space between the edge of a text box and its text. The readers set it as the source means
+it (DOCX `a:bodyPr` `lIns`/`tIns`/`rIns`/`bIns` and VML `inset`, Word's defaults when missing; ODT `fo:padding`, none for a frame
+without it; RTF `dxTextLeft` and the like), and DOCX, ODT, RTF and PDF write and draw it. Without it every format used its own
+default, and the text of a narrow ODT frame written to DOCX wrapped and was cut off. Unset, the output is unchanged.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

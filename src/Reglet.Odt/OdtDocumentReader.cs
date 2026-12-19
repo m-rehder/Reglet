@@ -2396,6 +2396,24 @@ public sealed class OdtDocumentReader : IDocumentReader
             : $"ODT: the drawing object 'draw:{element.Name.LocalName}' ('{name}') is not mapped when reading.");
     }
 
+    /// <summary>
+    /// The padding of a text box (fo:padding and its sides); a frame without one has none (the ODF default), another shape
+    /// with text keeps the default of the format it is written to.
+    /// </summary>
+    private static PageMargins? TextInsets(XElement? properties, bool frame)
+    {
+        var all = ParseLength((string?)properties?.Attribute(Fo + "padding"));
+        Length? Side(string side) => ParseLength((string?)properties?.Attribute(Fo + "padding-" + side)) ?? all;
+        var (top, right, bottom, left) = (Side("top"), Side("right"), Side("bottom"), Side("left"));
+        if (top is null && right is null && bottom is null && left is null && !frame)
+        {
+            return null;
+        }
+
+        static Length Valid(Length? length) => length is { Points: >= 0 and <= 4032 } value ? value : Length.Zero;
+        return new PageMargins(Valid(top), Valid(right), Valid(bottom), Valid(left));
+    }
+
     private static XElement? GraphicProperties(ReadContext context, XElement element)
     {
         var styles = element.Ancestors(Office + "document-styles").Any() ? context.BandGraphicStyles : context.GraphicStyles;
@@ -2736,6 +2754,7 @@ public sealed class OdtDocumentReader : IDocumentReader
                 HorizontalAlignment = placement.HorizontalAlignment,
                 VerticalAlignment = placement.VerticalAlignment,
                 AltText = element.Element(svg + "title")?.Value,
+                TextInsets = kind == ShapeKind.TextBox ? TextInsets(properties, shape == "frame") : null,
             };
         }
         catch (ArgumentException)

@@ -2869,12 +2869,34 @@ public sealed class DocxDocumentReader : IDocumentReader
                     HorizontalAlignment = placement.HorizontalAlignment,
                     VerticalAlignment = placement.VerticalAlignment,
                     AltText = drawing.Descendants(WP + "docPr").FirstOrDefault()?.Attribute("descr")?.Value,
+                    TextInsets = kind == ShapeKind.TextBox ? BodyInsets(wsp.Element(Wps + "bodyPr")) : null,
                 });
             }
             catch (ArgumentException)
             {
                 Warn(warnings, "DOCX: a shape with an invalid size or path is not mapped when reading.");
             }
+        }
+
+        /// <summary>
+        /// The insets of a text box (a:bodyPr lIns, tIns, rIns, bIns in EMU); a missing one is Word's default (0.1 in left
+        /// and right, 0.05 in top and bottom). An invalid value is the default too.
+        /// </summary>
+        /// <summary>The insets of a VML text box (v:textbox inset: left, top, right, bottom; a missing one is the default).</summary>
+        private static PageMargins VmlInsets(string? inset)
+        {
+            var parts = (inset ?? string.Empty).Split(',');
+            Length Part(int index, double fallback)
+                => Length.FromPoints(index < parts.Length && VmlLength(parts[index].Trim()) is >= 0 and <= 4032 and var points ? points : fallback);
+            return new PageMargins(Part(1, 3.6), Part(2, 7.2), Part(3, 3.6), Part(0, 7.2));
+        }
+
+        private static PageMargins BodyInsets(XElement? bodyPr)
+        {
+            Length Inset(string name, long fallback)
+                => Length.FromPoints((long.TryParse(bodyPr?.Attribute(name)?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var emu)
+                    && emu is >= 0 and <= 51206400 ? emu : fallback) / 12700.0);
+            return new PageMargins(Inset("tIns", 45720), Inset("rIns", 91440), Inset("bIns", 45720), Inset("lIns", 91440));
         }
 
         /// <summary>
@@ -2973,6 +2995,7 @@ public sealed class DocxDocumentReader : IDocumentReader
                     Fill = fill,
                     Outline = outline,
                     OutlineWidth = Length.FromPoints(VmlLength((string?)shape.Attribute("strokeweight")) is > 0 and var weight ? weight : 0.75),
+                    TextInsets = VmlInsets((string?)shape.Element(vml + "textbox")!.Attribute("inset")),
                     Wrap = _inGroup ? ImageWrap.None : VmlWrap(shape, style),
                     OffsetX = placement.OffsetX,
                     OffsetY = placement.OffsetY,

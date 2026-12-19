@@ -1745,7 +1745,16 @@ internal static class DocxPackageBuilder
         }
 
         writer.WriteStartElement("wps", "bodyPr", WordprocessingShapeNamespace);
-        if (insetScale < 1)
+        if (shape is { Kind: ShapeKind.TextBox, TextInsets: { } insets })
+        {
+            // The shape's own insets, shrunk with a shrunk diagram (an area's shapes keep theirs).
+            var scale = insetScale is > 0 and < 1 ? insetScale : 1;
+            foreach (var (name, inset) in new[] { ("lIns", insets.Left), ("tIns", insets.Top), ("rIns", insets.Right), ("bIns", insets.Bottom) })
+            {
+                writer.WriteAttributeString(name, DocxUnits.Emu(inset.Points * scale).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+        else if (insetScale < 1)
         {
             // A shrunk diagram shrinks the text margins too (Word's defaults: 0.1 in left and right, 0.05 in top and bottom).
             foreach (var (name, emu) in new[] { ("lIns", 91440), ("tIns", 45720), ("rIns", 91440), ("bIns", 45720) })

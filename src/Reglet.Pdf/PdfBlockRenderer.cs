@@ -433,7 +433,14 @@ internal sealed class PdfBlockRenderer
         }
 
         _page.DrawShape(shape, width, height, x, y);
-        if (shape.Kind == ShapeKind.TextBox)
+        if (shape is { Kind: ShapeKind.TextBox, TextInsets: { } insets })
+        {
+            // The insets of the box, shrunk with a box drawn smaller; the text is laid out in what is left.
+            var scale = shape.Width.Points > 0 ? width / shape.Width.Points : 1;
+            double left = insets.Left.Points * scale, right = insets.Right.Points * scale, top = insets.Top.Points * scale, bottom = insets.Bottom.Points * scale;
+            DrawTextBoxContent(shape.Content!, Math.Max(1, width - left - right), Math.Max(1, height - top - bottom), x + left, y + bottom, 0);
+        }
+        else if (shape.Kind == ShapeKind.TextBox)
         {
             DrawTextBoxContent(shape.Content!, width, height, x, y, inset ?? 4);
         }
