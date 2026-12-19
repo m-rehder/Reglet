@@ -43,6 +43,14 @@ ODT (`fo:min-height` on the text box, `draw:auto-grow-height`), DOCX (`a:spAutoF
 (`fFitShapeToText`) and written back; the PDF draws the box as tall as its text needs. The ODT reader no longer estimates a
 grown height for such a frame. Before, a growing box was written with a fixed height and LibreOffice cut off its last lines.
 
+Found with documents made by Word (phases 13b and 13c, public domain and OGL, now fixtures): the DOCX reader uses the even-page
+bands only when the settings turn them on (`w:evenAndOddHeaders`, as Word does) and gives a section without band references
+the bands of the section before it; LibreOffice showed empty headers on every second page and in such sections of what
+Reglet wrote. Kept source styles of an ODF 1.4 document (Word writes `draw:decorative`) are written as ODF 1.3 with
+`loext:decorative`; the output was invalid. Word's `[trash]` folder is no longer carried into a written DOCX (it holds the
+leftovers of deleted parts); an unchanged document is still written back byte for byte. The plain text shows the page number a
+page reference shows.
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,

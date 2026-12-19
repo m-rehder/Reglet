@@ -174,6 +174,11 @@ public sealed class DocxDocumentReader : IDocumentReader
         /// <summary>The theme colors (<c>dk1</c>, <c>accent1</c> …) as RGB hex, from <c>word/theme/theme1.xml</c> over the Office defaults.</summary>
         public IReadOnlyDictionary<string, string> ThemeColors => _themeColors ??= ReadThemeColors(Zip);
 
+        private bool? _evenAndOddHeaders;
+
+        /// <summary>Whether the settings turn on different bands for even pages (<c>w:evenAndOddHeaders</c>); Word ignores the even bands otherwise.</summary>
+        public bool EvenAndOddHeaders => _evenAndOddHeaders ??= ReadXml(Zip, DocxConstants.SettingsPart)?.Element(W + "evenAndOddHeaders") is { } setting && IsOn(setting);
+
         /// <summary>Paragraph style id → heading level 1–6 (from styles.xml).</summary>
         public IReadOnlyDictionary<string, int> HeadingStyles { get; init; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -968,6 +973,7 @@ public sealed class DocxDocumentReader : IDocumentReader
         var sections = new List<Section>();
         var currentBlocks = new BlockCollector();
         SectionProps? pendingSectionProps = null;
+        SectionProps? previousProps = null;
 
         // Only the last element before the body's sectPr can be the closing paragraph; checking every child was quadratic.
         var closing = body.Elements().LastOrDefault(element => element.Name != W + "sectPr") is { } last && IsBodyClosingParagraph(last) ? last : null;
@@ -986,7 +992,8 @@ public sealed class DocxDocumentReader : IDocumentReader
             {
                 // The paragraph with the section end may itself carry text.
                 ParseParagraph(child, currentBlocks, numbering, resources, warnings);
-                sections.Add(BuildSection(currentBlocks.ToList(), ParseSectionProperties(boundarySectPr), numbering, resources, warnings));
+                previousProps = Inherit(ParseSectionProperties(boundarySectPr), previousProps);
+                sections.Add(BuildSection(currentBlocks.ToList(), previousProps, numbering, resources, warnings));
                 currentBlocks = new BlockCollector();
                 continue;
             }
@@ -997,9 +1004,22 @@ public sealed class DocxDocumentReader : IDocumentReader
             }
         }
 
-        sections.Add(BuildSection(currentBlocks.ToList(), pendingSectionProps, numbering, resources, warnings));
+        sections.Add(BuildSection(currentBlocks.ToList(), Inherit(pendingSectionProps, previousProps), numbering, resources, warnings));
         return sections;
     }
+
+    /// <summary>
+    /// A section without a band reference of a kind shows the band of the section before it (Word); an explicit reference,
+    /// even to an empty band, stays its own.
+    /// </summary>
+    private static SectionProps? Inherit(SectionProps? props, SectionProps? previous)
+        => props is null || previous is null ? props : props with
+        {
+            HeaderReference = props.HeaderReference ?? previous.HeaderReference,
+            FooterReference = props.FooterReference ?? previous.FooterReference,
+            EvenHeaderReference = props.EvenHeaderReference ?? previous.EvenHeaderReference,
+            EvenFooterReference = props.EvenFooterReference ?? previous.EvenFooterReference,
+        };
 
     private static Section BuildSection(List<Block> blocks, SectionProps? props, IReadOnlyDictionary<string, NumberingDefinition> numbering, DocxResources resources, List<ReadWarning> warnings)
     {
@@ -1015,8 +1035,9 @@ public sealed class DocxDocumentReader : IDocumentReader
                 Footer = ReadBand(p.FooterReference, numbering, resources, warnings),
                 FirstHeader = ReadBand(p.FirstHeaderReference, numbering, resources, warnings, keepEmpty: true),
                 FirstFooter = ReadBand(p.FirstFooterReference, numbering, resources, warnings, keepEmpty: true),
-                EvenHeader = ReadBand(p.EvenHeaderReference, numbering, resources, warnings),
-                EvenFooter = ReadBand(p.EvenFooterReference, numbering, resources, warnings),
+                // Without w:evenAndOddHeaders Word shows the default bands on even pages too.
+                EvenHeader = resources.EvenAndOddHeaders ? ReadBand(p.EvenHeaderReference, numbering, resources, warnings) : null,
+                EvenFooter = resources.EvenAndOddHeaders ? ReadBand(p.EvenFooterReference, numbering, resources, warnings) : null,
                 TextColumns = p.TextColumns,
                 StartType = p.StartType,
                 PageBorders = p.PageBorders,

@@ -232,6 +232,10 @@ public sealed class TextDocumentWriter : IDocumentWriter
                 case Field { Result: { } result }:
                     text.Append(result.ReplaceLineEndings("\n"));
                     break;
+                case PageRefField { Result: { } page }:
+                    // The page number the source shows (the plain text has no pages of its own).
+                    text.Append(page);
+                    break;
                 case DocVariableField variable when variables?.TryGetValue(variable.Name, out var value) == true:
                     // The value the field shows, as the PDF writer resolves it.
                     text.Append(value.ReplaceLineEndings("\n"));

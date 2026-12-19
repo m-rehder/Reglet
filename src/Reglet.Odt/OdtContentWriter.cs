@@ -110,7 +110,7 @@ internal static class OdtContentWriter
         {
             foreach (var style in preservedStyles)
             {
-                style.WriteTo(writer);
+                AsOdf13(style).WriteTo(writer);
             }
         }
 
@@ -198,7 +198,7 @@ internal static class OdtContentWriter
                 // XML); everything else is generated from the model.
                 if (preservedBlocks is not null && preservedBlocks.TryGetValue(block, out var sourceElement))
                 {
-                    sourceElement.WriteTo(writer);
+                    AsOdf13(sourceElement).WriteTo(writer);
                 }
                 else
                 {
@@ -2044,6 +2044,29 @@ internal static class OdtContentWriter
 
     private static string ColumnStyleName(double points)
         => "co" + CentimetersText(points).Replace('.', '_');
+
+    /// <summary>
+    /// Kept source XML in the ODF 1.3 this writer declares: draw:decorative (ODF 1.4, Word writes it) becomes LibreOffice's
+    /// loext:decorative, so the mark stays and the package stays valid. The source element is not changed.
+    /// </summary>
+    private static XElement AsOdf13(XElement source)
+    {
+        XName decorative = XName.Get("decorative", OdtNamespaces.Draw);
+        if (!source.DescendantsAndSelf().Any(element => element.Attribute(decorative) is not null))
+        {
+            return source;
+        }
+
+        var copy = new XElement(source);
+        foreach (var element in copy.DescendantsAndSelf().Where(element => element.Attribute(decorative) is not null))
+        {
+            var value = element.Attribute(decorative)!.Value;
+            element.Attribute(decorative)!.Remove();
+            element.SetAttributeValue(XName.Get("decorative", OdtNamespaces.LibreOffice), value);
+        }
+
+        return copy;
+    }
 
     private static string CentimetersText(Length length) => CentimetersText(length.Points);
 

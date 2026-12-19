@@ -95,7 +95,8 @@ internal static class OdtPackageValidator
 
         var dataStart = 30 + nameLength + extraLength;
         var data = Encoding.ASCII.GetString(package, dataStart, (int)compressedSize);
-        if (data != MimeType)
+        // A text template (.ott) keeps its own type when it is read and written again.
+        if (data != MimeType && data != MimeType + "-template")
         {
             errors.Add($"mimetype content is '{data}'.");
         }

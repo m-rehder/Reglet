@@ -269,6 +269,13 @@ internal static class DocxPackageBuilder
                 continue;
             }
 
+            // Word's [trash] folder holds the leftovers of deleted parts: no content type, nothing points to them, and
+            // they may hold removed content.
+            if (name.StartsWith("[trash]/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             // Headers, notes, media and charts come from the model; a source copy nothing points to any more
             // would keep removed content in the package.
             if (ModelPartOwner(name) is { } owner && !reachable.Contains(owner))

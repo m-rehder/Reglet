@@ -50,8 +50,10 @@ internal static class DocxPreservedPackageWriter
         foreach (var entry in archive.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // (Word's [trash] folder holds the leftovers of deleted parts, which may hold removed content.)
             if (entry.FullName.EndsWith('/') || entry.Name.Length == 0
-                || entry.FullName.StartsWith(DocxSignatureWriter.Folder, StringComparison.OrdinalIgnoreCase))
+                || entry.FullName.StartsWith(DocxSignatureWriter.Folder, StringComparison.OrdinalIgnoreCase)
+                || entry.FullName.StartsWith("[trash]/", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

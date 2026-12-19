@@ -18,6 +18,7 @@ internal static class CorpusFindingChecks
             WritesOdtContentsEntries();
             KeepsShownDocumentDates();
             ReadsLibreOfficeTemplates();
+            ReadsWordBandsAsWordShowsThem();
             ReadsOrphanMergesAndSurplusGridColumns();
             ReadsStrictDocuments();
             ReadsVmlTextBoxes();
@@ -518,6 +519,20 @@ internal static class CorpusFindingChecks
         Require(System.Text.Encoding.Latin1.GetString(Write(landscape, DocumentFormat.Pdf)).Contains("/MediaBox [0 0 841.9 595.3", StringComparison.Ordinal), "A landscape PDF page.");
     }
 
+    private static void ReadsWordBandsAsWordShowsThem()
+    {
+        // A Word template (fixtures/word-documents, OGL): every section names an even header, but the settings do not turn
+        // on even pages, so Word shows the default header on all pages; the middle section names no header and shows the
+        // one before it. LibreOffice showed an empty header on every second page of what Reglet wrote, and none in it.
+        var path = Path.Combine(GoldenPaths.RepositoryRoot, "tests", "Reglet.CompatibilityTests", "fixtures", "word-documents", "impact-assessment-template-2023-reforms.docx");
+        var sections = DocumentReader.Read(path).Document.Sections;
+        string Text(HeaderFooter? band) => string.Concat(band?.Blocks.OfType<Paragraph>().SelectMany(paragraph => paragraph.Inlines).OfType<TextRun>().Select(run => run.Text) ?? []);
+        Require(sections.Count == 3 && sections.All(section => section.EvenHeader is null && section.EvenFooter is null),
+            "Without w:evenAndOddHeaders no section has even-page bands.");
+        Require(Text(sections[1].Header).Contains("final stage impact assessment", StringComparison.Ordinal),
+            "A section without band references shows the bands of the section before it: " + Text(sections[1].Header));
+    }
+
     private static void ReadsLibreOfficeTemplates()
     {
         // Phase 13c, LibreOffice's own templates: a template of styles only has no content.xml (it was refused) ...
@@ -550,6 +565,9 @@ internal static class CorpusFindingChecks
             new Section(new Paragraph(new DocVariableField("Kind"))));
         Require(System.Text.Encoding.UTF8.GetString(Write(document, DocumentFormat.Text)).Contains("Important!", StringComparison.Ordinal),
             "The plain text shows the value of a document variable.");
+        var contents = new PortableDocument(new DocumentMetadata(), new Section(new Paragraph(new Inline[] { new TextRun("Chapter\t"), new PageRefField("_Toc1") { Result = "7" } })));
+        Require(System.Text.Encoding.UTF8.GetString(Write(contents, DocumentFormat.Text)).Contains("Chapter\t7", StringComparison.Ordinal),
+            "The plain text shows the page number a page reference shows (Word's contents).");
 
         // Older templates declare svg: and fo: with the W3C namespaces; their frames had no place and were dropped.
         var frame = "<draw:frame text:anchor-type='page' svg:x='2cm' svg:y='5cm' svg:width='10cm'><draw:text-box fo:min-height='1cm'><text:p>Important!</text:p></draw:text-box></draw:frame>";
