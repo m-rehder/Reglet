@@ -1,6 +1,6 @@
 # Reglet – Release notes
 
-## Unreleased
+## 1.18.0
 
 ### List labels in ODT
 
