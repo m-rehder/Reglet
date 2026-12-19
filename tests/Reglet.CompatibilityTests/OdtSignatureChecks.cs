@@ -44,6 +44,12 @@ internal static class OdtSignatureChecks
         Require(signature.SignedParts.Contains("META-INF/manifest.xml", StringComparer.Ordinal),
             "The manifest is covered.");
 
+        // LibreOffice verifies the signature element rebuilt without the declarations of the root: a prefix declared
+        // there (dsig:version) changed the canonical SignedInfo, and LibreOffice reported the signature as invalid.
+        var root = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(Read(signed, "META-INF/documentsignatures.xml"))).Root!;
+        Require(root.Attributes().All(attribute => attribute.Name == "xmlns"),
+            "The signature file declares nothing but its namespace on the root: " + string.Join(" ", root.Attributes()));
+
         var read = new OdtDocumentReader().Read(new MemoryStream(signed));
         Require(Text(read.Document).Contains("Signed content", StringComparison.Ordinal),
             "The signed ODT is still readable.");

@@ -39,7 +39,9 @@ internal static class OdtSignatureWriter
         var entries = ReadEntries(archive);
         var encrypted = EncryptedParts(entries);
         var existingSignature = entries.FirstOrDefault(entry => entry.Name == SignaturePartName);
-        var signatures = existingSignature is null ? new XElement(Dsig + "document-signatures", new XAttribute(Dsig + "version", "1.2"))
+        // No dsig:version, as LibreOffice writes it: its prefix would be in scope of the signature, and LibreOffice
+        // verifies the signature element rebuilt without the declarations of the root, so it found the signature invalid.
+        var signatures = existingSignature is null ? new XElement(Dsig + "document-signatures")
             : ReaderGuard.ParseXmlIgnoringWhitespace(Encoding.UTF8.GetString(existingSignature.Data)).Root
                 ?? throw new DocumentValidationException("The ODF signature part has no root element.");
 

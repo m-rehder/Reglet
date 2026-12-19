@@ -16,6 +16,10 @@ their own came back empty.
 The RTF writer writes the value of a text or choice form field as text (RTF form fields are not written; they were left out).
 The DOCX reader keeps the date a locked date field and a `CREATEDATE` or `SAVEDATE` field show; it read them as today's date.
 
+ODT signatures no longer carry `dsig:version` on `document-signatures`, as LibreOffice writes them: LibreOffice verifies the
+signature without the declarations of the root, so the prefix the attribute needs made it report the signature as invalid
+(found in phase 13a; Reglet's own reader and other verifiers accepted it).
+
 ### Text boxes in RTF, damaged ODT metadata, wrap polygons
 
 The RTF writer writes a text box (a `DrawingShape` with content) as Word does, a shape group with its place, wrap, fill,
