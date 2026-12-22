@@ -1,4 +1,5 @@
 @inject IJSRuntime JS
+@inject HttpClient Http
 
 <header class="top">
   <a class="brand" href="https://m-rehder.github.io/Reglet/"><img src="reglet-128.png" width="28" height="28" alt="">Reglet</a>
@@ -80,6 +81,7 @@
     private string? _name;
     private string _size = "";
     private PortableDocument? _document;
+    private PdfWriteOptions? _pdfOptions; // with the fonts the document needs
     private DocumentFormat _target = DocumentFormat.Pdf;
     private string _status = "";
     private string? _error;
@@ -93,6 +95,7 @@
         _name = e.File.Name;
         _size = FormatSize(e.File.Size);
         _document = null;
+        _pdfOptions = null;
         await RunAsync("Reading …", async () =>
         {
             await JS.InvokeVoidAsync("clearPreview", _preview);
@@ -129,9 +132,28 @@
     private async Task<byte[]> WriteAsync(DocumentFormat format)
     {
         using var output = new MemoryStream();
-        var result = await DocumentWriter.WriteAsync(_document!, output, format);
+        var options = format == DocumentFormat.Pdf ? _pdfOptions ??= await LoadFontsAsync() : null;
+        var result = await DocumentWriter.WriteAsync(_document!, output, format, options);
         _warnings.AddRange(result.Warnings.Select(w => w.Message));
         return output.ToArray();
+    }
+
+    private async Task<PdfWriteOptions?> LoadFontsAsync()
+    {
+        try
+        {
+            return await PdfFonts.ForAsync(_document!, file =>
+            {
+                _status = "Loading fonts …";
+                StateHasChanged();
+                return Http.GetByteArrayAsync("fonts/" + file);
+            });
+        }
+        catch (Exception exception) when (exception is HttpRequestException or FontException) // the PDF is written all the same
+        {
+            _warnings.Add($"Fonts not loaded: {exception.Message}");
+            return null;
+        }
     }
 
     private static string FormatSize(long bytes)

@@ -49,7 +49,8 @@ build/check-zero-dependency.sh
 
 ## Fonts
 
-No font files are shipped. If a caller provides a TrueType file for Unicode, the license of
+No font files are shipped with the library (the browser converter has free ones of its own, see its
+`THIRD-PARTY-NOTICES.md`). If a caller provides a TrueType file for Unicode, the license of
 that file is the caller's sole responsibility. `FontFace.Embedding` and `FontFace.CanEmbed`
 show the embedding rights stored in the file (OS/2 `fsType`); the PDF writer reports fonts
 that must not be embedded.

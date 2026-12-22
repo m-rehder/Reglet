@@ -39,3 +39,13 @@ SOFTWARE.
 
 © Mozilla Foundation. Licensed under the Apache License, Version 2.0 (https://github.com/mozilla/pdf.js). Not part of this
 page: a browser without its own PDF viewer loads it from cdn.jsdelivr.net.
+
+## Fonts
+
+Loaded from `fonts/` only for a document with characters the PDF standard fonts lack; the PDF then holds the glyphs it uses.
+The files are unchanged.
+
+- Liberation Sans, Serif and Mono 2.1.5 (https://github.com/liberationfonts/liberation-fonts): © Google Corporation and
+  Red Hat, Inc., SIL Open Font License 1.1, text in `fonts/LICENSE-Liberation.txt`.
+- Droid Sans Fallback (Android 4.3, `data/fonts` of https://github.com/aosp-mirror/platform_frameworks_base, branch
+  `jb-mr2-release`): © The Android Open Source Project, Apache License 2.0, text in `fonts/NOTICE-DroidSansFallback.txt`.

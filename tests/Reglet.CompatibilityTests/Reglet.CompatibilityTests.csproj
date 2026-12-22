@@ -24,4 +24,9 @@
     <ProjectReference Include="..\..\src\Reglet.Validation\Reglet.Validation.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The converter itself needs Blazor; its choice of fonts does not. -->
+    <Compile Include="..\..\apps\Reglet.Converter\PdfFonts.cs" />
+  </ItemGroup>
+
 </Project>
