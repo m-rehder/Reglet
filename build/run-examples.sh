@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Builds and runs the example gallery (examples/Gallery) into a temporary directory. The gallery reads every file it
-# writes back, so a broken example fails here. The browser demo (examples/LivePreview) is only compiled.
+# writes back, so a broken example fails here. The browser apps (examples/LivePreview, apps/Reglet.Converter) are only
+# compiled.
 #
 # Usage:  build/run-examples.sh
 #
@@ -15,8 +16,9 @@ trap 'rm -rf "$out"' EXIT
 
 dotnet build Reglet.sln --configuration Release --verbosity quiet --nologo
 
-# Not run here (it needs a browser), but it has to keep compiling.
+# Not run here (they need a browser), but they have to keep compiling; the converter is published from main.
 dotnet build examples/LivePreview --configuration Release --verbosity quiet --nologo
+dotnet build apps/Reglet.Converter --configuration Release --verbosity quiet --nologo
 
 dotnet run --project examples/Gallery --configuration Release --verbosity quiet -- --out "$out"
 

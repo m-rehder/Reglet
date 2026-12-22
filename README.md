@@ -14,6 +14,8 @@ libraries.
 
 **Guides with examples:** [m-rehder.github.io/Reglet](https://m-rehder.github.io/Reglet/) — HTML to PDF, Word, conversion to PDF, PDF forms, PDF/UA and Excel.
 
+**Try it:** the [converter](https://m-rehder.github.io/Reglet/convert/) reads, previews and converts documents in the browser; files never leave the computer.
+
 **Other platforms:** [Reglet for Java](https://github.com/m-rehder/Reglet-Java) and [Reglet for Swift](https://github.com/m-rehder/Reglet-Swift) port the same library.
 
 *A reglet is the strip of wood a printer puts between paragraphs of metal type.*

@@ -1,5 +1,12 @@
 # Reglet – Release notes
 
+## Unreleased
+
+- The [browser converter](https://m-rehder.github.io/Reglet/convert/) (`apps/Reglet.Converter`, Blazor WebAssembly) reads,
+  previews and converts documents without a server. It is an application on the project site, not a package.
+- The package descriptions name the library "Reglet for .NET", and the package project URL is the project site; the
+  repository URL is unchanged.
+
 ## 1.19.0
 
 ### Tables and lists in text boxes

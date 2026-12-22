@@ -28,7 +28,9 @@ At runtime no Office programs, browsers or external processes are started.
 - `src/Reglet.Validation`
 
 The MCP server under `apps/Reglet.Mcp` is an application, not a library: it depends on the MCP C# SDK and on
-Microsoft.Extensions hosting, and its package carries their licences (ADR-0045). Nothing under `src/` depends on it.
+Microsoft.Extensions hosting, and its package carries their licences (ADR-0045). The browser converter under
+`apps/Reglet.Converter` is one too: it depends on Blazor WebAssembly, and the published page carries the licences. Nothing
+under `src/` depends on them.
 
 ## Machine-readable statement
 
