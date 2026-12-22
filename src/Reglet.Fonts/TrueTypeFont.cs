@@ -171,7 +171,30 @@ internal sealed class TrueTypeFont
 
     /// <summary>Maps a Unicode code point to a glyph ID via the cmap.</summary>
     public ushort GetGlyphId(int codePoint)
-        => _cmapFormat == 12 ? LookupFormat12(codePoint) : LookupFormat4(codePoint);
+    {
+        if (_cmapFormat == 12)
+        {
+            return LookupFormat12(codePoint);
+        }
+
+        // The segments are sorted by their end; a binary search finds the first that does not end before the code point.
+        var segment = 0;
+        var high = ReadU16(_data, _cmapOffset + 6) / 2;
+        while (segment < high)
+        {
+            var middle = (segment + high) / 2;
+            if (ReadU16(_data, _cmapOffset + 14 + middle * 2) < codePoint)
+            {
+                segment = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return LookupFormat4(codePoint, ref segment);
+    }
 
     /// <summary>Enumerates all (code point, glyph) pairs of the cmap.</summary>
     public IEnumerable<(int CodePoint, ushort GlyphId)> EnumerateMappings()
@@ -195,9 +218,10 @@ internal sealed class TrueTypeFont
             yield break;
         }
 
+        var segment = 0; // the segment of a code point never lies before that of the previous one
         for (var codePoint = 0; codePoint <= 0xFFFF; codePoint++)
         {
-            var glyph = LookupFormat4(codePoint);
+            var glyph = LookupFormat4(codePoint, ref segment);
             if (glyph != 0)
             {
                 yield return (codePoint, glyph);
@@ -553,7 +577,8 @@ internal sealed class TrueTypeFont
         throw new UnsupportedFeatureException("No cmap subtable in format 4 or 12 found.");
     }
 
-    private ushort LookupFormat4(int codePoint)
+    /// <summary>The glyph of the code point; the search starts at <paramref name="segment"/> and leaves the segment found there.</summary>
+    private ushort LookupFormat4(int codePoint, ref int segment)
     {
         if (codePoint is < 0 or > 0xFFFF)
         {
@@ -566,8 +591,9 @@ internal sealed class TrueTypeFont
         var deltaBase = startBase + segCount * 2;
         var rangeBase = deltaBase + segCount * 2;
 
-        for (var i = 0; i < segCount; i++)
+        for (; segment < segCount; segment++)
         {
+            var i = segment;
             var end = ReadU16(_data, endBase + i * 2);
             if (codePoint > end)
             {
