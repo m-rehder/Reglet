@@ -15,7 +15,7 @@
 
   <div class="toolbar">
     <label class="drop" id="drop">
-      <InputFile OnChange="LoadAsync" accept=".docx,.doc,.odt,.pdf,.rtf,.html,.htm,.md,.markdown,.txt,.xml" />
+      <InputFile OnChange="LoadAsync" disabled="@_busy" accept=".docx,.doc,.odt,.pdf,.rtf,.html,.htm,.md,.markdown,.txt,.xml" />
       @if (_name is null)
       {
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3"/></svg>
@@ -53,8 +53,12 @@
   {
     <p class="message" aria-live="polite">@if (_busy) { <span class="spinner"></span> }@_status</p>
   }
+  @if (_warnings.Count > 0)
+  {
+    <ul class="message warnings" role="status">@foreach (var warning in _warnings.Distinct()) { <li>@warning</li> }</ul>
+  }
 
-  <div class="preview" @ref="_preview" role="region" aria-label="Preview" hidden="@(_name is null)"></div>
+  <div class="preview" @ref="_preview" role="region" aria-label="Preview" hidden="@(_document is null && !_busy)"></div>
 </main>
 
 @code {
@@ -79,27 +83,38 @@
     private DocumentFormat _target = DocumentFormat.Pdf;
     private string _status = "";
     private string? _error;
+    private readonly List<string> _warnings = [];
     private bool _busy;
     private ElementReference _preview;
 
     private async Task LoadAsync(InputFileChangeEventArgs e)
     {
+        if (_busy) return; // two loads at once would mix one file's name with the other's content
         _name = e.File.Name;
-        _size = e.File.Size < 1024 * 1024 ? $"{e.File.Size / 1024.0:0.#} KB" : $"{e.File.Size / 1048576.0:0.#} MB";
+        _size = FormatSize(e.File.Size);
         _document = null;
         await RunAsync("Reading …", async () =>
         {
+            await JS.InvokeVoidAsync("clearPreview", _preview);
             var format = DocumentReader.FormatFromPath(_name);
             using var input = new MemoryStream();
             await e.File.OpenReadStream(MaxBytes).CopyToAsync(input);
             input.Position = 0;
             var read = DocumentReader.Read(input, format);
             _document = read.Document;
+            _warnings.AddRange(read.Warnings.Select(w => w.Message));
 
-            // A PDF is shown as it is; everything else as the PDF Reglet makes from it.
-            var pdf = format == DocumentFormat.Pdf ? input.ToArray() : await WriteAsync(DocumentFormat.Pdf);
-            await JS.InvokeVoidAsync("showPdf", _preview, pdf);
-            return read.Warnings.Count == 0 ? "" : $"Ready, {read.Warnings.Count} warning(s): {read.Warnings[0].Message}";
+            try
+            {
+                // A PDF is shown as it is; everything else as the PDF Reglet makes from it.
+                var pdf = format == DocumentFormat.Pdf ? input.ToArray() : await WriteAsync(DocumentFormat.Pdf);
+                await JS.InvokeVoidAsync("showPdf", _preview, pdf);
+            }
+            catch (Exception exception) // the document is read all the same and can be saved
+            {
+                _warnings.Add($"No preview: {exception.Message.Split('\n')[0]}"); // a JSException carries its stack trace
+            }
+            return "";
         });
     }
 
@@ -108,20 +123,25 @@
         var extension = Targets.First(t => t.Format == _target).Extension;
         var bytes = await WriteAsync(_target);
         await JS.InvokeVoidAsync("download", Path.ChangeExtension(_name, extension), bytes);
-        return $"Saved {bytes.Length / 1024.0:0.0} KB";
+        return $"Saved {FormatSize(bytes.Length)}";
     });
 
     private async Task<byte[]> WriteAsync(DocumentFormat format)
     {
         using var output = new MemoryStream();
-        await DocumentWriter.WriteAsync(_document!, output, format);
+        var result = await DocumentWriter.WriteAsync(_document!, output, format);
+        _warnings.AddRange(result.Warnings.Select(w => w.Message));
         return output.ToArray();
     }
+
+    private static string FormatSize(long bytes)
+        => bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB" : $"{bytes / 1048576.0:0.#} MB";
 
     private async Task RunAsync(string working, Func<Task<string>> work)
     {
         _busy = true;
         _error = null;
+        _warnings.Clear();
         _status = working;
         StateHasChanged();
         await Task.Delay(1); // let the status paint before the single browser thread is busy

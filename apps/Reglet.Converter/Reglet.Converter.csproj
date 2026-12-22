@@ -4,7 +4,6 @@
     <!-- Converter in the browser: files are read and written locally, nothing goes to a server (dotnet run). -->
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <IsPackable>false</IsPackable>
-    <EnablePackageValidation>false</EnablePackageValidation>
   </PropertyGroup>
 
   <ItemGroup>

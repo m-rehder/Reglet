@@ -23,6 +23,7 @@
   <script>
     // Native viewer on desktop; pdf.js where the browser has none or shows only page 1
     // (iOS Safari reports a viewer but renders the iframe as a static image). ?viewer=pdfjs forces it.
+    // apps/Reglet.Converter loads the same pdf.js: change version and hashes in both.
     const pdfjsUrl = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
     const forced = new URLSearchParams(location.search).get("viewer");
     const useNative = forced ? forced === "native"

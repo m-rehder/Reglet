@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Reglet converter – convert DOCX, ODT, PDF, RTF and Markdown in your browser</title>
   <meta name="description" content="Free document converter that runs entirely in your browser: Word, LibreOffice, PDF, RTF, HTML and Markdown. Files never leave your computer." />
+  <link rel="canonical" href="https://m-rehder.github.io/Reglet/convert/" />
   <base href="/" />
   <link rel="icon" href="reglet-128.png" />
   <style>
@@ -30,6 +31,7 @@
 
     .drop { position: relative; display: flex; align-items: center; gap: 0.75rem; border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
     .drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+    .drop input:disabled { cursor: progress; }
     .start .drop { flex: 1; flex-direction: column; gap: 0.35rem; padding: 3rem 1.5rem; background: #fff; border: 2px dashed #b7c3cc; }
     .start .drop .icon { width: 3rem; height: 3rem; color: var(--teal); stroke-width: 1.5; margin-bottom: 0.5rem; }
     .start .drop strong { font-size: 1.25rem; }
@@ -59,13 +61,14 @@
 
     .message { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--muted); font-size: 0.875rem; }
     .error { color: #b00020; white-space: pre-wrap; }
+    .warnings { display: block; max-height: 6rem; overflow: auto; padding-left: 1.25rem; }
     .spinner { width: 0.9rem; height: 0.9rem; border: 2px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: spin .7s linear infinite; }
     @keyframes spin { to { transform: rotate(1turn); } }
 
     .preview { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 300px; border: 1px solid var(--line); border-radius: 12px; background: #525659; }
     .preview[hidden] { display: none; }
     .preview iframe { flex: 1; border: 0; background: #fff; }
-    .preview canvas { display: block; width: 100%; background: #fff; }
+    .preview canvas { display: block; flex: none; width: 100%; background: #fff; }
 
     @media (max-width: 720px) {
       .private { display: none; }
@@ -82,20 +85,29 @@
     // Highlight the drop zone while a file is dragged over it (CSS cannot see drag state).
     for (const type of ["dragenter", "dragleave", "drop"])
       document.addEventListener(type, e => e.target.closest?.(".drop")?.classList.toggle("over", type === "dragenter"));
+    // Beside the zone, or on it while it is busy, the browser would open the dropped file itself.
+    for (const type of ["dragover", "drop"])
+      document.addEventListener(type, e => {
+        if (e.target.matches?.(".drop input:enabled")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "none";
+      });
 
     window.download = (name, bytes) => {
       const url = URL.createObjectURL(new Blob([bytes]));
       Object.assign(document.createElement("a"), { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 40_000); // iOS Safari reads it only after its download prompt
     };
     // Native viewer on desktop; pdf.js where the browser has none or shows only page 1
     // (iOS Safari reports a viewer but renders the iframe as a static image). ?viewer=pdfjs forces it.
+    // examples/LivePreview loads the same pdf.js: change version and hashes in both.
     const pdfjsUrl = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
     const forced = new URLSearchParams(location.search).get("viewer");
     const useNative = forced ? forced === "native"
       : navigator.pdfViewerEnabled && !matchMedia("(pointer: coarse)").matches;
     let pdfjs;
-    let generation = 0;
+    let frameUrl; // the PDF in the native viewer
+    let shown;    // the document pdf.js shows and the observer that draws its pages
 
     // A dynamic import takes no integrity attribute, so the CDN file is checked here (SHA-256, base64).
     async function verified(file, expected) {
@@ -105,39 +117,48 @@
       return URL.createObjectURL(new Blob([content], { type: "text/javascript" }));
     }
 
+    window.clearPreview = host => {
+      host.replaceChildren();
+      URL.revokeObjectURL(frameUrl);
+      shown?.observer.disconnect();
+      shown?.doc.destroy();
+      shown = null;
+    };
+
+    // The app clears the preview first and shows one PDF at a time.
     window.showPdf = async (host, bytes) => {
       if (useNative) {
-        const frame = host.querySelector("iframe") ?? host.appendChild(Object.assign(document.createElement("iframe"), { title: "PDF preview" }));
-        const old = frame.dataset.url;
-        frame.dataset.url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-        frame.src = frame.dataset.url + "#view=FitH";
-        if (old) URL.revokeObjectURL(old);
+        frameUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        host.append(Object.assign(document.createElement("iframe"), { title: "PDF preview", src: frameUrl + "#view=FitH" }));
         return;
       }
 
-      const run = ++generation;
       pdfjs ??= await import(await verified("pdf.min.mjs", "J/wqBXoA+SpDNK0G4X29clmRKVTp+392QAvMpf0ZCpw=")).then(async module => {
         module.GlobalWorkerOptions.workerSrc = await verified("pdf.worker.min.mjs", "G6oYRMicgKWyeXyRbnWrKSVL5G2OnLU8tjZNeq2EvjY=");
         return module;
       });
       const doc = await pdfjs.getDocument({ data: bytes }).promise;
-      try {
-        // Render off-screen and swap at the end so the preview does not flicker while typing.
-        const pages = [];
-        for (let number = 1; number <= doc.numPages; number++) {
-          const page = await doc.getPage(number);
-          const scale = host.clientWidth / page.getViewport({ scale: 1 }).width * devicePixelRatio;
-          const viewport = page.getViewport({ scale });
-          const canvas = Object.assign(document.createElement("canvas"), { width: viewport.width, height: viewport.height });
-          canvas.setAttribute("role", "img");
-          canvas.setAttribute("aria-label", `Page ${number} of ${doc.numPages}`);
-          await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-          if (run !== generation) return; // a newer PDF is on its way
-          pages.push(canvas);
-        }
-        host.replaceChildren(...pages);
-      } finally {
-        doc.destroy();
+      // Only pages in or near the window hold pixels: iOS Safari stops drawing at a few hundred MB of canvas.
+      const observer = new IntersectionObserver(entries => entries.forEach(e => e.target.show(e.isIntersecting)), { rootMargin: "50%" });
+      shown = { doc, observer };
+      for (let number = 1; number <= doc.numPages; number++) {
+        const page = await doc.getPage(number);
+        const { width, height } = page.getViewport({ scale: 1 });
+        const canvas = Object.assign(document.createElement("canvas"), { width: 0, height: 0 });
+        canvas.style.aspectRatio = `${width} / ${height}`;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", `Page ${number} of ${doc.numPages}`);
+        let task;
+        canvas.show = visible => {
+          task?.cancel();
+          const viewport = page.getViewport({ scale: visible ? canvas.clientWidth / width * devicePixelRatio : 0 });
+          Object.assign(canvas, { width: viewport.width, height: viewport.height });
+          if (!visible) return;
+          task = page.render({ canvasContext: canvas.getContext("2d"), viewport });
+          task.promise.catch(error => { if (error.name !== "RenderingCancelledException") console.error(error); });
+        };
+        host.append(canvas);
+        observer.observe(canvas);
       }
     };
   </script>
